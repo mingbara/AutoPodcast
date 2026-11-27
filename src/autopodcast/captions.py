@@ -16,6 +16,10 @@ def _cue_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if any(ord(char) < 32 and char not in "\n\t" or ord(char) == 127 for char in text):
         raise ValueError("caption text contains unsupported control characters")
+    # FFmpeg/libass may interpret braces or backslashes even in literal text.
+    # SRT has no portable escape that preserves their visible representation.
+    if any(char in text for char in "{}\\"):
+        raise ValueError("caption text contains unsupported ASS markup characters")
     # Blank lines terminate a cue in both formats; never let raw text inject one.
     lines = [line for line in text.split("\n") if line.strip()]
     if not lines:
@@ -35,13 +39,14 @@ def _segments(transcript: Transcript) -> list[tuple[int, int, str]]:
 
 
 def render_srt(transcript: Transcript) -> str:
-    """Render raw text chronologically with literal subtitle markup escaped."""
+    """Render literal SRT text, rejecting markup with no portable escape."""
     cues = []
     for index, (start, end, text) in enumerate(_segments(transcript), start=1):
-        cues.append(
-            f"{index}\n{_timestamp(start, ',')} --> {_timestamp(end, ',')}\n"
-            f"{escape(text, quote=False)}\n"
-        )
+        # SRT players do not consistently decode entities, so escaping would
+        # change visible text. Reject markup and timing arrows instead.
+        if "<" in text or ">" in text:
+            raise ValueError("SRT text contains unsupported markup or timing syntax")
+        cues.append(f"{index}\n{_timestamp(start, ',')} --> {_timestamp(end, ',')}\n{text}\n")
     return "\n".join(cues)
 
 

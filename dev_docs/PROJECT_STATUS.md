@@ -17,21 +17,24 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Shared development checks** (`c3ebd1e`): added `./scripts/check` for local development and GitHub Actions, with separate static and test modes for the mandatory independent review workflow in `AGENTS.md`.
 - **Commit message format** (`22e3849`): require a bulleted body for every commit and document the format with an example.
 - **Makefile checks** (`8c5879d`): replace the check script with `make check` for local development and GitHub Actions; keep separate `make static` and `make test` targets for independent review.
-- **Subtitle rendering** (this change): pure SRT and WebVTT renderers use raw transcript text and millisecond offsets, revalidate mutable models, and escape cue markup. This produces strings only; it does not persist transcript files or implement ASR.
+- **Subtitle rendering** (`4725bac`): pure SRT and WebVTT renderers use raw transcript text and millisecond offsets and revalidate mutable models. This produces strings only; it does not persist transcript files or implement ASR.
+- **Subtitle literal-text safety** (this change): SRT preserves literal ampersands instead of writing HTML entities. Both formats conservatively reject braces and backslashes; SRT additionally rejects angle brackets. This is a breaking change for affected inputs, documented in the README.
 
 ## Verification snapshot
 
-The subtitle-rendering checks ran on x86_64 Linux in the project Nix development shell.
+The subtitle literal-text fixes were checked on x86_64 Linux in the project Nix development shell.
 
 | Check | Result |
 |---|---|
-| `make static` | Passed Ruff format and lint and mypy before review and again after fixes |
-| Independent review | Found SRT markup/timing-line injection risks and an undocumented FFmpeg prerequisite. Escaped SRT cue text, added a parser regression test, documented `ffmpeg`/`ffprobe`, and obtained a separate re-review with no actionable findings |
-| `make test` and `make check` | Both passed all 71 offline tests; FFmpeg/ffprobe parsed synthetic SRT and WebVTT fixtures |
+| `make static` | Passed before independent review and after both review-driven repairs |
+| Independent review | Found an ASS override bypass and then an FFmpeg filter-path portability issue. Rejected braces/backslashes, added regression coverage and switched the test to a controlled basename. Final separate re-review found no actionable issues |
+| `make test` and `make check` | Both passed all 93 offline tests. FFmpeg/libass rendered literal ampersands and demonstrated the ASS positioning bypass using synthetic SRT |
 | Project documentation links | Relative links checked locally |
 | Hosted GitHub Actions, other subtitle players, real ASR, GPU, live Codex and full episode | Not run for this change |
 
 ### Previous checks
+
+For the initial subtitle renderer, `make static`, `make test` and `make check` passed with 71 tests. Its separate review missed the reported FFmpeg/libass literal-ampersand and ASS-override behavior, which was corrected in the current change.
 
 For the Makefile checks, `make static`, `make test` and `make check` passed in a fresh temporary Python environment; 56 tests passed. Independent review found a `--keep-going` ordering issue, which was fixed and independently re-reviewed. GNU Make was confirmed available from the pinned Nix shell.
 
@@ -53,7 +56,7 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 ## Open work and limitations
 
 - **Phase 0 — incomplete:** a local inventory showed x86_64, AMD Ryzen 7 6800H, about 13 GiB RAM, NixOS 26.11 and about 181 GB free disk; GPU/VRAM capability and target hardware suitability are not verified. Establish a consented benchmark set and compare ASR options; perform a real full-episode transcription and verify timestamps. Verify current Codex terms, subscription authentication, non-interactive JSON output and billing before enabling automation. No live authorization or paid API use has been established.
-- **Phase 1 — started, not complete:** the CLI can ingest and hash local files, and in-memory SRT/VTT rendering exists. It does not yet validate playable media, persist episode metadata or transcript artifacts, clean temporary files after a crash, or provide an audio preprocessing service, real ASR adapter, summary task/package, Codex or manual provider, evidence validation, or Markdown/Obsidian export. SRT entity rendering outside FFmpeg remains unverified. Storage assumes a trusted private data directory and hard-link-capable filesystem.
+- **Phase 1 — started, not complete:** the CLI can ingest and hash local files, and in-memory SRT/VTT rendering exists. It does not yet validate playable media, persist episode metadata or transcript artifacts, clean temporary files after a crash, or provide an audio preprocessing service, real ASR adapter, summary task/package, Codex or manual provider, evidence validation, or Markdown/Obsidian export. Both formats currently reject braces/backslashes and SRT rejects angle brackets; behavior in players other than FFmpeg remains unverified. Storage assumes a trusted private data directory and hard-link-capable filesystem.
 - Transcript raw-text immutability, revision history and persistence are **not implemented**. Word-level semantics are unspecified; non-JSON or non-finite metadata is rejected. Cross-field and metadata constraints require Pydantic validation in addition to JSON Schema. `.env.example` lists proposed settings; application code does not yet load or enforce them.
 - RSS and persistent workers (Phase 2), private web UI (Phase 3), diarization/local-provider quality work (Phase 4), and RAG/production operations (Phase 5) have not been implemented. Do not require these services for the default test suite.
 
