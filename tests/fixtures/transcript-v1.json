@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "episode_id": "ep_001",
+  "transcript_id": "tr_001",
+  "asr_model": "large-v3",
+  "segments": [
+    {
+      "id": "s0001",
+      "start_ms": 1500,
+      "end_ms": 8200,
+      "speaker": null,
+      "raw_text": "今天討論 AI Agent 的 reliability。",
+      "cleaned_text": null,
+      "words": []
+    }
+  ]
+}

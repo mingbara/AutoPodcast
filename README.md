@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. The repository currently contains a development environment and CLI smoke test, **not** an implemented transcription or summarization pipeline. See the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. The repository currently contains a development environment, CLI smoke test and transcript contract, **not** an implemented transcription or summarization pipeline. See the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
@@ -35,7 +35,11 @@ uv run --locked mypy
 uv run --locked pytest -m 'not live and not benchmark and not services'
 ```
 
-The existing tests use a generated silent audio fixture and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite currently contains only environment and CLI smoke tests; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+
+## Transcript contract
+
+`autopodcast.transcript.Transcript` validates version 1.0 transcript objects, including unique per-transcript segment IDs and non-negative, ordered integer millisecond timestamps. `Transcript.model_validate_json(...)` accepts JSON, and `Transcript.model_json_schema()` generates its JSON Schema. JSON Schema alone does not express cross-field timestamp order or unique segment IDs: always run the Pydantic validator at ingestion. Word objects are retained but their contents are not yet defined or validated. The model separates `raw_text` and `cleaned_text`; immutable raw versions and edit history must be enforced by the future persistence layer.
 
 ## Configuration and safety
 
