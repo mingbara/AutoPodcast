@@ -1,0 +1,37 @@
+# Contributing to AutoPodcast
+
+This guide applies to every contributor, including coding agents. The [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) defines behavior and safety constraints. The [development strategy](dev_docs/DEVELOPMENT.md) defines how we build it; the [verification plan](dev_docs/VERIFICATION.md) defines what counts as evidence. Where the spec's overview and roadmap differ on timing, use the detailed roadmap (§17): local-file CLI first, RSS automation next, web UI after that.
+
+**Repository status:** the initial Nix/Python environment, check configuration and smoke tests exist; podcast processing and provider integrations do not. See [README.md](README.md) for setup and the strategy for outstanding bootstrap and Phase 0 gates.
+
+## Workflow for each change
+
+1. Name the roadmap phase, user-visible outcome, and acceptance test before coding. Keep one reviewable outcome per change; avoid scaffolding future services.
+2. Check existing contracts and fixtures. If changing a schema, persistent state, authorization boundary, provider, or toolchain, describe the compatibility and security effects first. Record significant decisions in `dev_docs/` with context, alternatives, decision, and verification or rollback plan. Update the spec if behavior changes; do not quietly resolve a conflict in code.
+3. Implement the smallest complete change, including failure behavior and tests. Use synthetic or consented redistributable fixtures. Never commit private audio, transcripts, credentials, or a real vault.
+4. Run the applicable [checks](dev_docs/VERIFICATION.md). In the change description list what changed, how to verify it, actual results, and anything not run and why. Do not label a mocked run a live acceptance test.
+5. Merge only when required checks pass, changed behavior is documented, and a maintainer has reviewed the change. For a solo project, record the same checklist in a self-review. A missing live prerequisite can defer a milestone; it is not a passing milestone.
+
+## Commits
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```text
+<type>[(scope)][!]: <imperative summary>
+
+[optional body: why the change was made and important consequences]
+
+[optional BREAKING CHANGE: migration instructions]
+```
+
+Use lowercase types: `feat` for user-visible functionality, `fix` for a bug, `test` for tests, `docs` for documentation, `build` for build/dependency changes, `ci` for CI, `refactor` for behavior-preserving code changes, `perf` for performance, and `chore` for other maintenance. Scope is optional and identifies the affected component, for example `feat(transcript): validate segment timestamps`. Keep the summary concise and imperative, with no trailing period. Add `!` and a `BREAKING CHANGE:` footer when compatibility breaks.
+
+Commit one coherent, reviewed milestone at a time, including its tests and documentation. Do not commit every edit separately or combine unrelated milestones into a large change. Before committing, inspect the staged diff, run the applicable checks, check for secrets and generated data, and verify references. Never include unrelated user changes. Record skipped verification honestly in the handoff.
+
+## Definition of done
+
+- [ ] Acceptance case and relevant failure cases pass; regressions have fixtures or tests.
+- [ ] Format, lint, type and applicable test gates pass. Docs-only changes instead verify paths, commands against their stated status, and consistency with the spec.
+- [ ] Dependency changes include manifest and lock updates; data changes include migrations, compatibility notes, and tests on old data.
+- [ ] Logs and artifacts are redacted. Consent, local-only operation, and paid-provider defaults have not been weakened.
+- [ ] Setup instructions, examples and contracts match the change. Any residual risk has an owner and follow-up; security or billing failures block release.

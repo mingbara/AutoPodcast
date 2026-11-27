@@ -1,0 +1,44 @@
+# AutoPodcast
+
+A local-first podcast intelligence system. The repository currently contains a development environment and CLI smoke test, **not** an implemented transcription or summarization pipeline. See the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and [development strategy](dev_docs/DEVELOPMENT.md).
+
+## Setup (Linux / Nix)
+
+Requires Nix with `nix-command` and `flakes` enabled, plus access to Nix and Python package sources for initial installation. The flake defines x86_64-linux and aarch64-linux shells; only x86_64-linux has been tested so far. In a fresh checkout:
+
+```sh
+nix develop
+uv sync --locked
+uv run --locked podcast-ai --help
+uv run --locked podcast-ai version
+```
+
+The shell supplies pinned Python 3.12, uv, Git, FFmpeg and ffprobe. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
+
+To install the optional ASR Python dependencies for experiments:
+
+```sh
+uv sync --locked --extra asr
+uv run --locked --extra asr python -c 'import faster_whisper; print(faster_whisper.__version__)'
+```
+
+Keep `--extra asr` on `uv run` or `uv sync` when using those packages; the default sync can remove optional dependencies. This installs the backend, not model weights. Model download requires network and storage; CPU transcription, GPU compatibility, model selection and the full benchmark are **not yet verified**. No audio is uploaded by these commands.
+
+## Checks
+
+From the Nix shell, before submitting changes:
+
+```sh
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked mypy
+uv run --locked pytest -m 'not live and not benchmark and not services'
+```
+
+The existing tests use a generated silent audio fixture and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite currently contains only environment and CLI smoke tests; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+
+## Configuration and safety
+
+`.env.example` documents proposed settings only; the current stub does not load them or implement authorization. Do not treat it as an operational security control. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.

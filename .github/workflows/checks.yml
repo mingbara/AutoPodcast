@@ -1,0 +1,24 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Install locked dependencies and run offline checks
+        run: |
+          nix develop --command bash -e -c '
+            uv sync --locked
+            uv run --locked ruff format --check .
+            uv run --locked ruff check .
+            uv run --locked mypy
+            uv run --locked pytest -m "not live and not benchmark and not services"
+          '

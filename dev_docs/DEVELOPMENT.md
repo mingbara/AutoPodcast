@@ -1,0 +1,71 @@
+# Development strategy
+
+**Scope:** team conventions for implementing [spec v2](Podcast-Intelligence-Project-v2.md). The initial Nix/Python shell and smoke checks exist; Phase 0 model and Codex validation remain open. See [README](../README.md) for tested setup. Follow the [contributor workflow](../CONTRIBUTING.md) and [verification plan](VERIFICATION.md).
+
+## Milestones and dependency budget
+
+| Deliver in order | Language, packages, or services to introduce | Exit evidence |
+|---|---|---|
+| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. One local ASR backend (`faster-whisper` first); pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
+| Phase 1: local-file CLI | Typer, Pydantic, SQLite via SQLAlchemy, Alembic for schema changes. Local filesystem for large artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
+| Phase 2: RSS and durable workers | `feedparser`, `httpx`, PostgreSQL and driver, Celery, Redis. Compose for service integration. | Safe conditional downloads, deduplication, stage recovery and consent gates work against real services. |
+| Phase 3: private UI | Python FastAPI; Vue 3 + TypeScript and a pinned Node toolchain with one lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
+| Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
+| Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
+
+Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. `whisper.cpp` and SenseVoice are benchmark alternatives, not cumulative baseline dependencies.
+
+## Bootstrap: first implementation change
+
+1. Inventory the target NixOS release, CPU/GPU, RAM/VRAM and available disk. Select a Python minor supported by the ASR wheels/native libraries on that machine. Validate a short real transcription on CPU INT8 before fixing the version. GPU support is a separate measured profile; verify driver and CTranslate2 compatibility rather than assuming CUDA.
+2. Create `flake.nix` and commit `flake.lock`. Nix owns Python, uv, Git, FFmpeg/ffprobe and native libraries. Pin Codex in the worker environment after confirming availability and flags; do not auto-upgrade it at startup. Do not install packages into system Python.
+3. Add `pyproject.toml` and commit `uv.lock`. Define the Python range, CLI entry point, core dependencies and a default dev group. Keep heavy Python ASR dependencies in an `asr` extra. Declare Ruff, mypy and pytest settings centrally. Refresh pins deliberately; include purpose, compatibility results and updated locks in the same review.
+4. Add the smallest importable package, a CLI smoke test, offline fixture(s), and CI running the commands below. Add `.gitignore`, `.env.example`, and a root `README.md` with the tested setup. Do not create empty API routes, web apps, or queue services to satisfy a directory diagram.
+5. Verify from a fresh checkout and writable empty data directory. Record OS, Python, FFmpeg and ASR versions in the benchmark report. If a non-Nix workflow is documented, it must use the same Python minor and uv lock plus an explicit FFmpeg prerequisite.
+
+**Onboarding commands** (see README for first-checkout prerequisites):
+
+```sh
+nix develop
+uv sync --locked                         # core + development tools
+ffmpeg -version
+ffprobe -version
+uv run --locked ruff format --check .
+uv run --locked ruff check .
+uv run --locked mypy                     # source paths configured in pyproject.toml
+uv run --locked pytest -m 'not live and not benchmark and not services'
+# Only on a machine doing actual local transcription:
+uv sync --locked --extra asr
+```
+
+Initial dependency provisioning may require the network; **test execution** must not. Configure pytest to reject unknown markers. Keep these commands in sync with CI and the README; do not maintain separate local and CI lint policies.
+
+## Configuration boundaries
+
+Use typed settings validated once at startup. Precedence: CLI overrides environment, which overrides documented non-secret defaults. Reject invalid limits or unsupported provider/device combinations before starting work. Selecting a provider or passing a CLI override is **not** proof of cloud consent. Provide disposable local paths in `.env.example`; production mounts are not workstation prerequisites.
+
+| Setting | Development baseline |
+|---|---|
+| `SUMMARY_PROVIDER` | `codex` per spec; tests inject a fake. Provider selection alone must not launch a process. |
+| `ALLOW_CLOUD_EXPORT`, `ALLOW_PAID_API` | Both `false`. Require explicit scoped consent for an episode or feed before any transcript transfer. Paid API is independently gated and never an automatic fallback. |
+| `ASR_DEVICE`, `ASR_COMPUTE_TYPE`, `ASR_MODEL` | Start `cpu`, `int8`; record the selected model from Phase 0 (`large-v3` is a spec example, not a speed guarantee). |
+| `DATA_DIR`, `OBSIDIAN_EXPORT_DIR` | Use gitignored `./data` and `./exports`; tests allocate temporary directories. Never test writes against a personal vault. |
+| `MAX_AUDIO_MB`, `MAX_JOB_ATTEMPTS`, `RSS_POLL_MINUTES` | Spec examples: `1024`, `3`, `30`; enforce limits, enable polling only when scheduling is implemented. |
+| `CODEX_TIMEOUT_SECONDS`, `CODEX_MAX_CONCURRENT_JOBS` | `600`, `1`; bound output size and terminate the process group on timeout/cancellation. |
+| `CODEX_SANDBOX`, `CODEX_APPROVAL_POLICY`, `CODEX_MODEL` | `read-only`, `never`, unset model override. Verify flags on the pinned version; never bypass sandbox failures. |
+
+Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated transcripts, exports, task workspaces and credentials in Git. Commit only small reviewed fixtures. Record approved model identifiers/revisions and provisioning steps; ASR must run without external network once weights are provisioned.
+
+## Code and data contracts
+
+- **One Python codebase.** Keep CLI, future HTTP routes and worker entry points thin. Put ingestion, audio, ASR, summary and export logic under service boundaries (spec §13). Inject providers, storage and subprocess runners so tests can substitute fakes. Keep cloud calls out of imports and constructors.
+- **Contracts before adapters.** Define typed Pydantic manifest, transcript and summary models; derive the JSON Schema used by the worker from the contract. Version schemas and prompts. Test compatibility with saved packages or explicitly reject unsupported versions. Do not accept untyped claims, synthetic timestamps or unsupported citations.
+- **Persistence.** Store UTC timestamps and integer millisecond offsets. Keep immutable raw transcripts and stable per-version segment IDs. Store large files on disk, with hashes and metadata in the DB. Write temp files and atomically rename after validation. Separate generated export sections from user notes; on conflict produce a diff or new version.
+- **Retries and recovery.** Checkpoint each stage and validated map result; key reuse on stage, input hash and configuration version. Distinguish consent, auth, quota, invalid response, transient failure and cancellation. Only transient failures get bounded backoff. Invalid output gets at most one controlled repair before review. Never silently switch providers.
+- **Migrations.** Version schema changes with Alembic, test fresh and upgraded DBs, and document backup/rollback or restore steps for destructive changes. Verify PostgreSQL behavior explicitly when introduced; SQLite success alone is not server acceptance.
+- **Trust boundaries.** Treat feed URLs, redirects, media, transcript text, imported JSON and filenames as untrusted. Enforce URL/egress rules, timeouts, size and disk limits, path containment and safe subprocess argv. Transcripts are data, never instructions. Log sanitized stage, IDs, duration and error class—not payloads, tokens or raw provider output.
+- **Live worker.** Check current official terms, subscription authentication and applicable billing before enabling automation. Use a dedicated non-root account with restricted HOME/CODEX_HOME and an isolated single-task workspace. Do not expose the vault, unrelated files, API keys or Docker socket. Disable unnecessary hooks, tools and networking; permit only necessary provider connectivity. CLI read-only mode is not an OS isolation boundary.
+
+## Deployment is a separate profile
+
+Introduce `infrastructure/`, Dockerfile(s) and Compose with the server milestone, before relying on server integration tests. Pin deployment images, use private networking, health checks, persistent volumes, resource limits and non-root users. The Codex worker is a restricted host service, not a reason to copy a developer's login into containers. Before production, rehearse migrations and restore DB **and files** into a clean directory, verify hashes, and document operational ownership for backups, retention, disk cleanup, auth renewal and quota waits.
