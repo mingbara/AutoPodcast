@@ -26,14 +26,13 @@ Keep `--extra asr` on `uv run` or `uv sync` when using those packages; the defau
 
 ## Checks
 
-From the Nix shell, before submitting changes:
+After `uv sync --locked`, run the same offline checks as CI from the Nix shell.
 
 ```sh
-uv run --locked ruff format --check .
-uv run --locked ruff check .
-uv run --locked mypy
-uv run --locked pytest -m 'not live and not benchmark and not services'
+./scripts/check
 ```
+
+Use `./scripts/check static` for Ruff formatting, Ruff linting and mypy. Use `./scripts/check test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark` or `services`.
 
 The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, local ingestion and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
 

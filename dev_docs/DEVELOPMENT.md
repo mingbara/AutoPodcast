@@ -30,15 +30,12 @@ nix develop
 uv sync --locked                         # core + development tools
 ffmpeg -version
 ffprobe -version
-uv run --locked ruff format --check .
-uv run --locked ruff check .
-uv run --locked mypy                     # source paths configured in pyproject.toml
-uv run --locked pytest -m 'not live and not benchmark and not services'
+./scripts/check
 # Only on a machine doing actual local transcription:
 uv sync --locked --extra asr
 ```
 
-Initial dependency provisioning may require the network; **test execution** must not. Configure pytest to reject unknown markers. Keep these commands in sync with CI and the README; do not maintain separate local and CI lint policies.
+Initial dependency provisioning may require the network. The shared `./scripts/check` entry point runs Ruff, mypy and the default pytest suite offline in both local development and CI. Pytest rejects unknown markers.
 
 ## Configuration boundaries
 

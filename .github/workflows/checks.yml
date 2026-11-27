@@ -17,8 +17,5 @@ jobs:
         run: |
           nix develop --command bash -e -c '
             uv sync --locked
-            uv run --locked ruff format --check .
-            uv run --locked ruff check .
-            uv run --locked mypy
-            uv run --locked pytest -m "not live and not benchmark and not services"
+            ./scripts/check
           '

@@ -13,18 +13,19 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Status handoff** (`8ffb80a`): added this snapshot, contributor requirement to update it on every commit, and `AGENTS.md` instructions.
 - **Local file ingestion** (`3f0e4bf`): CLI copies a regular local file into a SHA-256-addressed store with a size limit, safe publication and verified reuse. This copies bytes only; it does not validate audio or create an episode record.
 - **Ingestion reliability** (`cf1b9e4`): verify an existing hash before allocating a temporary copy; warn on cleanup failure without masking the import result or an earlier error. New imports are hashed again while copying to detect changes.
-- **Transcript metadata safety** (this change): reject non-finite and non-JSON word metadata at validation and serialization, including changes made after validation. This tightens schema 1.0 acceptance for previously accepted invalid metadata; no persisted-data migration exists yet.
+- **Transcript metadata safety** (`229c693`): reject non-finite and non-JSON word metadata at validation and serialization, including changes made after validation. This tightens schema 1.0 acceptance for previously accepted invalid metadata. No persisted-data migration exists yet.
+- **Shared development checks** (this change): added `./scripts/check` for local development and GitHub Actions, with separate static and test modes for the mandatory independent review workflow in `AGENTS.md`. Product implementation status remains at early bootstrap and Phase 1 contract work.
 
 ## Verification snapshot
 
-For the transcript-metadata fix, run in the Nix shell with `uv run --locked --offline`:
+For the shared check entry point, all local gates ran in the project Nix development shell with `nix develop --offline`.
 
 | Check | Result |
 |---|---|
-| `ruff format --check .` | Passed |
-| `ruff check .` | Passed |
-| `mypy` | Passed |
-| `pytest -m 'not live and not benchmark and not services'` | Passed: 50 tests, including simulated disk-full, cleanup failures and non-finite metadata |
+| `uv sync --locked --offline --check` | Passed. The existing environment matched the lock |
+| `./scripts/check static` | Passed Ruff format and lint and mypy |
+| Independent agent review | Passed. The reviewer found no actionable issues in the final implementation |
+| `./scripts/check test` and `./scripts/check` | Both passed 57 tests after one repair. The first test run failed because the test stub read the wrong argument. Seven tests cover check selection, invalid arguments and failure propagation |
 | Project documentation links | Relative links checked locally |
 | GitHub Actions, real ASR, GPU, live Codex and full episode | Not run for this change; not established as passing |
 

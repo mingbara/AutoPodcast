@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: ./scripts/check [all|static|test]' >&2
+    exit 2
+}
+
+if [ "$#" -gt 1 ]; then
+    usage
+fi
+mode=${1-all}
+case "$mode" in
+    all|static|test) ;;
+    *) usage ;;
+esac
+
+CDPATH= cd "$(dirname "$0")/.."
+
+if [ "$mode" != test ]; then
+    uv run --locked --offline ruff format --check .
+    uv run --locked --offline ruff check .
+    uv run --locked --offline mypy
+fi
+
+if [ "$mode" != static ]; then
+    uv run --locked --offline pytest -m 'not live and not benchmark and not services'
+fi

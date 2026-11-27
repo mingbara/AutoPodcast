@@ -9,8 +9,8 @@ For current progress, verification and next steps, read [project status](dev_doc
 1. Name the roadmap phase, user-visible outcome, and acceptance test before coding. Keep one reviewable outcome per change; avoid scaffolding future services.
 2. Check existing contracts and fixtures. If changing a schema, persistent state, authorization boundary, provider, or toolchain, describe the compatibility and security effects first. Record significant decisions in `dev_docs/` with context, alternatives, decision, and verification or rollback plan. Update the spec if behavior changes; do not quietly resolve a conflict in code.
 3. Implement the smallest complete change, including failure behavior and tests. Use synthetic or consented redistributable fixtures. Never commit private audio, transcripts, credentials, or a real vault.
-4. Run the applicable [checks](dev_docs/VERIFICATION.md). In the change description list what changed, how to verify it, actual results, and anything not run and why. Do not label a mocked run a live acceptance test.
-5. Merge only when required checks pass, changed behavior is documented, and a maintainer has reviewed the change. For a solo project, record the same checklist in a self-review. A missing live prerequisite can defer a milestone; it is not a passing milestone.
+4. For code changes, follow the [mandatory workflow](AGENTS.md#mandatory-development-workflow). Run `./scripts/check static` before independent review, address actionable findings, then run `./scripts/check test` and any additional [verification gates](dev_docs/VERIFICATION.md) that apply. Record the actual results and explain any checks that could not run.
+5. Merge only when required checks pass, changed behavior is documented, and a maintainer has reviewed the change. For a solo project, record the merge checklist in a self-review after independent code review. Record any milestone deferred for a missing live prerequisite as blocked.
 
 ## Commits
 

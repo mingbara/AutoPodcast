@@ -3,3 +3,19 @@
 Before planning or changing this repository, read `CONTRIBUTING.md`, `dev_docs/DEVELOPMENT.md`, `dev_docs/VERIFICATION.md`, and `dev_docs/PROJECT_STATUS.md`. Read the relevant sections of `dev_docs/Podcast-Intelligence-Project-v2.md` for behavior and acceptance requirements. If instructions conflict, surface the conflict rather than silently changing behavior.
 
 For every commit, update `dev_docs/PROJECT_STATUS.md` in that same commit with the milestone, current state, actual verification results and any remaining work. Follow the Conventional Commits and verification rules in `CONTRIBUTING.md`. Do not claim a test, live integration or milestone passed unless it actually did.
+
+## Mandatory development workflow
+
+Follow these steps for every task involving code changes.
+
+1. Implement the requested change. Follow SOLID, DRY, KISS and YAGNI.
+2. Add or update relevant automated tests.
+3. Run `./scripts/check static` for formatting, linting and type checks.
+4. Have a separate agent or session independently review the change.
+5. Fix all actionable findings and repeat the affected checks and independent review for changes made in response.
+6. Run the default automated suite with `./scripts/check test` and any additional gates required by [VERIFICATION.md](dev_docs/VERIFICATION.md).
+7. If a check fails, fix the issue and repeat verification. Allow at most three repair attempts. If required verification cannot be completed, stop and report the blockers.
+8. Commit only after all required checks pass. Use Conventional Commits, let Git hooks run, and exclude unrelated changes, secrets and credentials. Never push automatically.
+9. Report the changes, independent review findings and their resolution, actual test results, and commit hash.
+
+After `nix develop` and `uv sync --locked`, use `./scripts/check` to run the full default offline gate. CI uses the same entry point. Follow project-specific testing and validation rules. Never skip required checks, bypass Git hooks, or fabricate results. Do not commit for read-only, research, or planning tasks.
