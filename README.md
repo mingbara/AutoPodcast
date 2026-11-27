@@ -13,7 +13,7 @@ uv run --locked podcast-ai --help
 uv run --locked podcast-ai version
 ```
 
-The shell supplies pinned Python 3.12, uv, Git, FFmpeg, ffprobe and GNU Make. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
+The shell supplies pinned Python 3.12, uv, Git, FFmpeg, ffprobe and GNU Make. Both `ffmpeg` and `ffprobe` must be available on `PATH` for the default tests, including subtitle parser integration tests. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
 
 To install the optional ASR Python dependencies for experiments:
 
@@ -49,6 +49,10 @@ Use a private, trusted data directory, on a filesystem that supports hard links.
 ## Transcript contract
 
 `autopodcast.transcript.Transcript` validates version 1.0 transcript objects, including unique per-transcript segment IDs and non-negative, ordered integer millisecond timestamps. `Transcript.model_validate_json(...)` accepts JSON, and `Transcript.model_json_schema()` generates its JSON Schema. JSON Schema alone does not express cross-field timestamp order or unique segment IDs: always run the Pydantic validator at ingestion. Word object semantics are not yet defined, but their nested values must be JSON-compatible with finite numbers and string object keys; validation and serialization reject non-finite, cyclic or non-JSON metadata rather than silently changing it. Previously accepted non-finite or Python-only metadata must be corrected before import; there is no persisted-data migration yet. This does not preserve the original lexical representation or arbitrary precision of JSON numbers. The model separates `raw_text` and `cleaned_text`; immutable raw versions and edit history must be enforced by the future persistence layer.
+
+## Subtitle rendering
+
+`autopodcast.captions.render_srt(transcript)` and `render_vtt(transcript)` render a validated transcript's **raw** segment text in chronological order without writing files or changing the transcript. They format integer-millisecond timestamps and escape `&`, `<` and `>` in cue text; blank lines are removed so transcript text cannot create additional cues. Empty or zero-duration cues and unsupported control characters are rejected rather than silently omitted. SRT player support for text entities varies; FFmpeg parser compatibility is tested, but other players need separate verification. Subtitle output is untrusted content and must not be inserted into HTML without appropriate escaping. Generating transcript files and integrating subtitles into an ASR pipeline are not implemented yet.
 
 ## Configuration and safety
 
