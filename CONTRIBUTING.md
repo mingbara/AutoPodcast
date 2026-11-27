@@ -14,14 +14,24 @@ For current progress, verification and next steps, read [project status](dev_doc
 
 ## Commits
 
-Use [Conventional Commits](https://www.conventionalcommits.org/):
+Use [Conventional Commits](https://www.conventionalcommits.org/) with a required bulleted body for every commit. Leave a blank line after the subject, then use `- ` bullets to summarize the main changes. Write one bullet per distinct change and include the reason or impact where it matters. One bullet is enough for a commit with a single change.
 
 ```text
 <type>[(scope)][!]: <imperative summary>
 
-[optional body: why the change was made and important consequences]
+- <main change and its purpose or impact>
 
 [optional BREAKING CHANGE: migration instructions]
+```
+
+For example, a commit that introduces the shared check command could read as follows.
+
+```text
+build: unify offline project checks
+
+- Add ./scripts/check for lockfile-pinned formatting, linting, type checks and offline tests.
+- Let contributors run static checks before review and pytest afterward.
+- Use the same entry point in GitHub Actions and local development.
 ```
 
 Use lowercase types: `feat` for user-visible functionality, `fix` for a bug, `test` for tests, `docs` for documentation, `build` for build/dependency changes, `ci` for CI, `refactor` for behavior-preserving code changes, `perf` for performance, and `chore` for other maintenance. Scope is optional and identifies the affected component, for example `feat(transcript): validate segment timestamps`. Keep the summary concise and imperative, with no trailing period. Add `!` and a `BREAKING CHANGE:` footer when compatibility breaks.
