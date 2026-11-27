@@ -2,7 +2,7 @@
 
 This guide applies to every contributor, including coding agents. The [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) defines behavior and safety constraints. The [development strategy](dev_docs/DEVELOPMENT.md) defines how we build it; the [verification plan](dev_docs/VERIFICATION.md) defines what counts as evidence. Where the spec's overview and roadmap differ on timing, use the detailed roadmap (§17): local-file CLI first, RSS automation next, web UI after that.
 
-**Repository status:** the initial Nix/Python environment, check configuration and smoke tests exist; podcast processing and provider integrations do not. See [README.md](README.md) for setup and the strategy for outstanding bootstrap and Phase 0 gates.
+For current progress, verification and next steps, read [project status](dev_docs/PROJECT_STATUS.md). See [README.md](README.md) for setup.
 
 ## Workflow for each change
 
@@ -26,7 +26,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 
 Use lowercase types: `feat` for user-visible functionality, `fix` for a bug, `test` for tests, `docs` for documentation, `build` for build/dependency changes, `ci` for CI, `refactor` for behavior-preserving code changes, `perf` for performance, and `chore` for other maintenance. Scope is optional and identifies the affected component, for example `feat(transcript): validate segment timestamps`. Keep the summary concise and imperative, with no trailing period. Add `!` and a `BREAKING CHANGE:` footer when compatibility breaks.
 
-Commit one coherent, reviewed milestone at a time, including its tests and documentation. Do not commit every edit separately or combine unrelated milestones into a large change. Before committing, inspect the staged diff, run the applicable checks, check for secrets and generated data, and verify references. Never include unrelated user changes. Record skipped verification honestly in the handoff.
+Commit one coherent, reviewed milestone at a time, including its tests and documentation. Do not commit every edit separately or combine unrelated milestones into a large change. **Every commit must update [project status](dev_docs/PROJECT_STATUS.md) in that same commit**, including docs, tests, dependency changes and fixes. Update the milestone summary, current state, actual verification and remaining work as applicable; explicitly note when a change does not alter implementation status. Record checks as passed, failed, not run or blocked, never as planned results. Do not put the commit's own hash in the status update: its hash is unknown until the commit exists; use `git log` for authoritative history. Before committing, inspect the staged diff, run the applicable checks, check for secrets and generated data, and verify references. Never include unrelated user changes. Record skipped verification honestly in the handoff.
 
 ## Definition of done
 
@@ -35,3 +35,4 @@ Commit one coherent, reviewed milestone at a time, including its tests and docum
 - [ ] Dependency changes include manifest and lock updates; data changes include migrations, compatibility notes, and tests on old data.
 - [ ] Logs and artifacts are redacted. Consent, local-only operation, and paid-provider defaults have not been weakened.
 - [ ] Setup instructions, examples and contracts match the change. Any residual risk has an owner and follow-up; security or billing failures block release.
+- [ ] `dev_docs/PROJECT_STATUS.md` is updated in this commit with the change and truthful verification state.

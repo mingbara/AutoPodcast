@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. The repository currently contains a development environment, CLI smoke test and transcript contract, **not** an implemented transcription or summarization pipeline. See the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. The repository currently contains a development environment, CLI smoke test and transcript contract, **not** an implemented transcription or summarization pipeline. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
