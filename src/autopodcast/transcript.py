@@ -4,6 +4,7 @@ Raw transcript immutability is enforced by the future persistence layer, not by
 these in-memory models. Timestamps are integer milliseconds from audio start.
 """
 
+import math
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -11,12 +12,41 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_serializer,
     field_validator,
     model_validator,
 )
 
 Identifier = Annotated[str, StringConstraints(min_length=1)]
 Milliseconds = Annotated[int, Field(ge=0, strict=True)]
+
+
+def _validate_json_metadata(value: object) -> None:
+    """Reject metadata that cannot be represented as JSON without conversion."""
+    active: set[int] = set()
+    stack: list[tuple[object, bool]] = [(value, False)]
+    while stack:
+        item, leaving = stack.pop()
+        if leaving:
+            active.remove(id(item))
+        elif isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("word metadata numbers must be finite")
+        elif item is None or isinstance(item, str | bool | int):
+            continue
+        elif isinstance(item, list | dict):
+            if id(item) in active:
+                raise ValueError("word metadata must not contain cycles")
+            active.add(id(item))
+            stack.append((item, True))
+            if isinstance(item, dict):
+                if not all(isinstance(key, str) for key in item):
+                    raise ValueError("word metadata object keys must be strings")
+                stack.extend((child, False) for child in item.values())
+            else:
+                stack.extend((child, False) for child in item)
+        else:
+            raise ValueError("word metadata must contain only JSON values")
 
 
 class TranscriptSegment(BaseModel):
@@ -30,9 +60,20 @@ class TranscriptSegment(BaseModel):
     speaker: str | None = None
     raw_text: str
     cleaned_text: str | None = None
-    # The spec does not yet define a word-level contract. Preserve word objects
-    # without claiming to validate their content or calculate timing from them.
+    # Word semantics remain unspecified, but values must be safe JSON.
     words: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("words", mode="before")
+    @classmethod
+    def validate_words(cls, value: object) -> object:
+        _validate_json_metadata(value)
+        return value
+
+    @field_serializer("words")
+    def serialize_words(self, value: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Nested values are mutable; validate again in case they changed.
+        _validate_json_metadata(value)
+        return value
 
     @field_validator("id")
     @classmethod
