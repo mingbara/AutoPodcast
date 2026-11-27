@@ -9,7 +9,7 @@ For current progress, verification and next steps, read [project status](dev_doc
 1. Name the roadmap phase, user-visible outcome, and acceptance test before coding. Keep one reviewable outcome per change; avoid scaffolding future services.
 2. Check existing contracts and fixtures. If changing a schema, persistent state, authorization boundary, provider, or toolchain, describe the compatibility and security effects first. Record significant decisions in `dev_docs/` with context, alternatives, decision, and verification or rollback plan. Update the spec if behavior changes; do not quietly resolve a conflict in code.
 3. Implement the smallest complete change, including failure behavior and tests. Use synthetic or consented redistributable fixtures. Never commit private audio, transcripts, credentials, or a real vault.
-4. For code changes, follow the [mandatory workflow](AGENTS.md#mandatory-development-workflow). Run `./scripts/check static` before independent review, address actionable findings, then run `./scripts/check test` and any additional [verification gates](dev_docs/VERIFICATION.md) that apply. Record the actual results and explain any checks that could not run.
+4. For code changes, follow the [mandatory workflow](AGENTS.md#mandatory-development-workflow). Run `make static` before independent review, address actionable findings, then run `make test` and any additional [verification gates](dev_docs/VERIFICATION.md) that apply. Record the actual results and explain any checks that could not run.
 5. Merge only when required checks pass, changed behavior is documented, and a maintainer has reviewed the change. For a solo project, record the merge checklist in a self-review after independent code review. Record any milestone deferred for a missing live prerequisite as blocked.
 
 ## Commits
@@ -29,7 +29,7 @@ For example, a commit that introduces the shared check command could read as fol
 ```text
 build: unify offline project checks
 
-- Add ./scripts/check for lockfile-pinned formatting, linting, type checks and offline tests.
+- Add make check for lockfile-pinned formatting, linting, type checks and offline tests.
 - Let contributors run static checks before review and pytest afterward.
 - Use the same entry point in GitHub Actions and local development.
 ```

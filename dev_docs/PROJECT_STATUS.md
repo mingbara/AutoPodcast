@@ -15,9 +15,24 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Ingestion reliability** (`cf1b9e4`): verify an existing hash before allocating a temporary copy; warn on cleanup failure without masking the import result or an earlier error. New imports are hashed again while copying to detect changes.
 - **Transcript metadata safety** (`229c693`): reject non-finite and non-JSON word metadata at validation and serialization, including changes made after validation. This tightens schema 1.0 acceptance for previously accepted invalid metadata. No persisted-data migration exists yet.
 - **Shared development checks** (`c3ebd1e`): added `./scripts/check` for local development and GitHub Actions, with separate static and test modes for the mandatory independent review workflow in `AGENTS.md`.
-- **Commit message format** (this change): require a bulleted body for every commit and document the format with an example. This documentation change does not alter implementation status or open roadmap work.
+- **Commit message format** (`22e3849`): require a bulleted body for every commit and document the format with an example.
+- **Makefile checks** (this change): replace the check script with `make check` for local development and GitHub Actions. Keep separate `make static` and `make test` targets for independent review. The pinned Nix development shell already provides GNU Make. Product implementation status and open roadmap work remain as listed below.
 
 ## Verification snapshot
+
+The Makefile checks ran on x86_64 Linux in the project Nix development shell.
+
+| Check | Result |
+|---|---|
+| GNU Make in `nix develop --offline --ignore-environment` | Found pinned GNU Make 4.4.1 in the Nix store |
+| `uv sync --locked --offline` | Passed in a fresh temporary Python environment |
+| `make static` | Passed Ruff format and lint and mypy |
+| Independent review | Found that `--keep-going` could run pytest after a static failure. Fixed the target dependency and confirmed the repair in an independent re-review |
+| `make test` and `make check` | Both passed all 56 tests in the fresh environment. Makefile tests cover target selection, check order, test selection and failure propagation |
+| Project documentation and CI configuration | Verified 25 relative links and the shared `make check` command |
+| Hosted GitHub Actions, real ASR, GPU, live Codex and full episode | Not run for this change |
+
+### Previous checks
 
 For the commit message format update, relative links, the example and diff whitespace passed checks in the project Nix development shell. The Python suite was not run for this documentation-only change.
 

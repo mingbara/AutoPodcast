@@ -30,12 +30,12 @@ nix develop
 uv sync --locked                         # core + development tools
 ffmpeg -version
 ffprobe -version
-./scripts/check
+make check
 # Only on a machine doing actual local transcription:
 uv sync --locked --extra asr
 ```
 
-Initial dependency provisioning may require the network. The shared `./scripts/check` entry point runs Ruff, mypy and the default pytest suite offline in both local development and CI. Pytest rejects unknown markers.
+Initial dependency provisioning may require the network. The shared `make check` target runs Ruff, mypy and the default pytest suite offline in both local development and CI. The Nix dev shell provides GNU Make through its standard environment. Pytest rejects unknown markers.
 
 ## Configuration boundaries
 

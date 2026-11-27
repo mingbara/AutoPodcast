@@ -13,7 +13,7 @@ uv run --locked podcast-ai --help
 uv run --locked podcast-ai version
 ```
 
-The shell supplies pinned Python 3.12, uv, Git, FFmpeg and ffprobe. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
+The shell supplies pinned Python 3.12, uv, Git, FFmpeg, ffprobe and GNU Make. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
 
 To install the optional ASR Python dependencies for experiments:
 
@@ -29,10 +29,10 @@ Keep `--extra asr` on `uv run` or `uv sync` when using those packages; the defau
 After `uv sync --locked`, run the same offline checks as CI from the Nix shell.
 
 ```sh
-./scripts/check
+make check
 ```
 
-Use `./scripts/check static` for Ruff formatting, Ruff linting and mypy. Use `./scripts/check test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark` or `services`.
+Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark` or `services`.
 
 The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, local ingestion and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
 

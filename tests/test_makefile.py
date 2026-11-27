@@ -1,4 +1,4 @@
-"""Exercise the local and CI check entry point with an offline uv stub."""
+"""Exercise the Makefile targets with an offline uv stub."""
 
 import os
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "check"
+MAKE = ["make", "--silent", "--no-print-directory", "-C", str(ROOT)]
 FORMAT = "<run><--locked><--offline><ruff><format><--check><.>"
 LINT = "<run><--locked><--offline><ruff><check><.>"
 TYPE_CHECK = "<run><--locked><--offline><mypy>"
@@ -36,41 +36,35 @@ def check_env(tmp_path: Path) -> dict[str, str]:
     ("args", "expected"),
     [
         ([], [FORMAT, LINT, TYPE_CHECK, TEST]),
-        (["all"], [FORMAT, LINT, TYPE_CHECK, TEST]),
+        (["--jobs=4", "check"], [FORMAT, LINT, TYPE_CHECK, TEST]),
         (["static"], [FORMAT, LINT, TYPE_CHECK]),
         (["test"], [TEST]),
     ],
 )
-def test_check_modes(
+def test_make_targets(
     tmp_path: Path, check_env: dict[str, str], args: list[str], expected: list[str]
 ) -> None:
     result = subprocess.run(
-        [SCRIPT, *args], cwd=tmp_path, env=check_env, capture_output=True, text=True, timeout=10
+        [*MAKE, *args], cwd=tmp_path, env=check_env, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == expected
 
 
-@pytest.mark.parametrize("args", [["unknown"], ["static", "test"]])
-def test_rejects_invalid_arguments(
-    tmp_path: Path, check_env: dict[str, str], args: list[str]
+@pytest.mark.parametrize(
+    ("tool", "expected"),
+    [("mypy", [FORMAT, LINT, TYPE_CHECK]), ("pytest", [FORMAT, LINT, TYPE_CHECK, TEST])],
+)
+def test_make_check_propagates_failures(
+    tmp_path: Path, check_env: dict[str, str], tool: str, expected: list[str]
 ) -> None:
     result = subprocess.run(
-        [SCRIPT, *args], cwd=tmp_path, env=check_env, capture_output=True, text=True, timeout=10
-    )
-    assert result.returncode == 2
-    assert result.stdout == ""
-    assert "Usage:" in result.stderr
-
-
-def test_stops_on_first_failure(tmp_path: Path, check_env: dict[str, str]) -> None:
-    result = subprocess.run(
-        [SCRIPT],
+        [*MAKE, "--jobs=4", "--keep-going", "check"],
         cwd=tmp_path,
-        env={**check_env, "AUTOPODCAST_TEST_FAIL": "mypy"},
+        env={**check_env, "AUTOPODCAST_TEST_FAIL": tool},
         capture_output=True,
         text=True,
         timeout=10,
     )
-    assert result.returncode == 17
-    assert result.stdout.splitlines() == [FORMAT, LINT, TYPE_CHECK]
+    assert result.returncode != 0
+    assert result.stdout.splitlines() == expected

@@ -17,5 +17,5 @@ jobs:
         run: |
           nix develop --command bash -e -c '
             uv sync --locked
-            ./scripts/check
+            make check
           '
