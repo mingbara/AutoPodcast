@@ -47,6 +47,7 @@ def ingest(
                 "size_bytes": result.size_bytes,
                 "path": str(result.path),
                 "reused": result.reused,
+                "cleanup_warning": result.cleanup_warning,
             }
         )
     )

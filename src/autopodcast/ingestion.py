@@ -5,14 +5,16 @@ root must be a trusted, private directory controlled by the current user.
 """
 
 import hashlib
+import logging
 import os
 import stat
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 _CHUNK_SIZE = 1024 * 1024
+_LOG = logging.getLogger(__name__)
 
 
 class IngestionError(Exception):
@@ -25,6 +27,7 @@ class IngestedFile:
     size_bytes: int
     path: Path
     reused: bool
+    cleanup_warning: bool = False
 
 
 def _open_regular(path: Path) -> BinaryIO:
@@ -56,16 +59,43 @@ def _verify_existing(path: Path, digest: str, expected_size: int) -> None:
         raise IngestionError("cannot safely verify existing stored file") from exc
 
 
-def ingest_file(source: Path, data_dir: Path, *, max_bytes: int) -> IngestedFile:
-    """Copy a regular file atomically, never replacing existing stored content.
+def _check_source(incoming: BinaryIO, initial: os.stat_result, size: int) -> None:
+    current = os.fstat(incoming.fileno())
+    if (
+        size != initial.st_size
+        or current.st_size != initial.st_size
+        or current.st_mtime_ns != initial.st_mtime_ns
+        or current.st_ctime_ns != initial.st_ctime_ns
+    ):
+        raise IngestionError("input file changed during ingestion")
 
-    The size limit applies during copying even if the source grows. Existing
-    files are verified before reuse. Failed copies leave no published artifact.
+
+def _hash_source(
+    incoming: BinaryIO, max_bytes: int, output: IO[bytes] | None = None
+) -> tuple[str, int]:
+    hasher = hashlib.sha256()
+    size = 0
+    while chunk := incoming.read(_CHUNK_SIZE):
+        size += len(chunk)
+        if size > max_bytes:
+            raise IngestionError("input file exceeds the size limit")
+        hasher.update(chunk)
+        if output is not None:
+            output.write(chunk)
+    return hasher.hexdigest(), size
+
+
+def ingest_file(source: Path, data_dir: Path, *, max_bytes: int) -> IngestedFile:
+    """Hash first to reuse existing files without allocating a temporary copy.
+
+    For new files, hash again while copying and reject a changed source before
+    publishing. Cleanup failures are warned about without changing the outcome.
     """
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
 
     temp_path: Path | None = None
+    cleanup_warning = False
     try:
         with _open_regular(source) as incoming:
             initial = os.fstat(incoming.fileno())
@@ -79,41 +109,44 @@ def ingest_file(source: Path, data_dir: Path, *, max_bytes: int) -> IngestedFile
             if audio_dir.is_symlink() or not audio_dir.is_dir():
                 raise IngestionError("audio storage must be a real directory")
 
-            hasher = hashlib.sha256()
-            size = 0
-            with tempfile.NamedTemporaryFile(mode="wb", dir=audio_dir, delete=False) as temp:
-                temp_path = Path(temp.name)
-                while chunk := incoming.read(_CHUNK_SIZE):
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise IngestionError("input file exceeds the size limit")
-                    hasher.update(chunk)
-                    temp.write(chunk)
-                temp.flush()
-                os.fsync(temp.fileno())
-
-            final_stat = os.fstat(incoming.fileno())
-            if (
-                size != initial.st_size
-                or final_stat.st_size != initial.st_size
-                or final_stat.st_mtime_ns != initial.st_mtime_ns
-                or final_stat.st_ctime_ns != initial.st_ctime_ns
-            ):
-                raise IngestionError("input file changed during ingestion")
-
-            digest = hasher.hexdigest()
+            digest, size = _hash_source(incoming, max_bytes)
+            _check_source(incoming, initial, size)
             destination = audio_dir / digest
             try:
-                # A hard link publishes without replacing a concurrent writer's
-                # file; temporary and destination are on the same filesystem.
-                os.link(temp_path, destination)
-                reused = False
-            except FileExistsError:
+                destination.lstat()
+            except FileNotFoundError:
+                exists = False
+            else:
+                exists = True
+            if not exists:
+                incoming.seek(0)
+                with tempfile.NamedTemporaryFile(mode="wb", dir=audio_dir, delete=False) as temp:
+                    temp_path = Path(temp.name)
+                    copied_digest, copied_size = _hash_source(incoming, max_bytes, temp.file)
+                    temp.flush()
+                    os.fsync(temp.fileno())
+                _check_source(incoming, initial, copied_size)
+                if copied_digest != digest:
+                    raise IngestionError("input file changed during ingestion")
+                try:
+                    # Hard-link publication never replaces a concurrent writer.
+                    os.link(temp_path, destination)
+                    reused = False
+                except FileExistsError:
+                    _verify_existing(destination, digest, size)
+                    reused = True
+            else:
                 _verify_existing(destination, digest, size)
+                _check_source(incoming, initial, size)
                 reused = True
-            return IngestedFile(digest, size, destination, reused)
+            result = IngestedFile(digest, size, destination, reused)
     except OSError as exc:
         raise IngestionError(f"file ingestion failed: {exc.strerror or 'I/O error'}") from exc
     finally:
         if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                cleanup_warning = True
+                _LOG.warning("Temporary file cleanup failed; manual cleanup may be required")
+    return replace(result, cleanup_warning=cleanup_warning)

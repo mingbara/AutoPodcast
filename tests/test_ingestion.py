@@ -6,7 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import TracebackType
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 import pytest
 from typer.testing import CliRunner
@@ -14,6 +14,100 @@ from typer.testing import CliRunner
 import autopodcast.ingestion as ingestion
 from autopodcast.cli import app
 from autopodcast.ingestion import IngestionError, ingest_file
+
+
+def test_repeat_import_succeeds_without_temporary_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"existing content")
+    first = ingest_file(source, tmp_path / "data", max_bytes=1024)
+
+    def no_space(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("autopodcast.ingestion.tempfile.NamedTemporaryFile", no_space)
+    result = ingest_file(source, tmp_path / "data", max_bytes=1024)
+    assert result.reused
+    assert result.sha256 == first.sha256
+    assert result.path.read_bytes() == b"existing content"
+
+
+def test_new_import_reports_full_disk_without_publishing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"new content")
+
+    def no_space(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("autopodcast.ingestion.tempfile.NamedTemporaryFile", no_space)
+    with pytest.raises(IngestionError, match="No space left on device"):
+        ingest_file(source, tmp_path / "data", max_bytes=1024)
+    assert list((tmp_path / "data" / "audio").iterdir()) == []
+
+
+def test_source_change_between_hash_and_copy_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"before")
+    original_hash = ingestion._hash_source
+
+    def mutate_before_copy(
+        incoming: BinaryIO, max_bytes: int, output: IO[bytes] | None = None
+    ) -> tuple[str, int]:
+        if output is not None:
+            source.write_bytes(b"after!")
+        return original_hash(incoming, max_bytes, output)
+
+    # Isolate the second hash check even if metadata does not reveal a change.
+    monkeypatch.setattr("autopodcast.ingestion._check_source", lambda *args: None)
+    monkeypatch.setattr("autopodcast.ingestion._hash_source", mutate_before_copy)
+    with pytest.raises(IngestionError, match="changed during ingestion"):
+        ingest_file(source, tmp_path / "data", max_bytes=1024)
+    assert list((tmp_path / "data" / "audio").iterdir()) == []
+
+
+def test_cleanup_failure_after_publication_is_reported_without_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"valid bytes")
+    original_unlink = Path.unlink
+
+    def fail_temp_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path.parent.name == "audio" and path.name.startswith("tmp"):
+            raise PermissionError("simulated cleanup failure")
+        original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fail_temp_unlink)
+    result = CliRunner().invoke(app, ["ingest", str(source), "--data-dir", str(tmp_path / "data")])
+    assert result.exit_code == 0, result.output
+    output = json.loads(result.stdout)
+    assert Path(output["path"]).read_bytes() == b"valid bytes"
+    assert output["cleanup_warning"] is True
+    assert "cleanup" in caplog.text.lower()
+
+
+def test_cleanup_failure_does_not_mask_publish_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"valid bytes")
+
+    def fail_link(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    def fail_unlink(path: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("simulated cleanup failure")
+
+    monkeypatch.setattr("autopodcast.ingestion.os.link", fail_link)
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    with pytest.raises(IngestionError, match="No space left on device"):
+        ingest_file(source, tmp_path / "data", max_bytes=1024)
+    assert "cleanup" in caplog.text.lower()
 
 
 def test_ingest_and_reuse_without_replacing_existing_file(tmp_path: Path) -> None:
@@ -186,6 +280,7 @@ def test_cli_ingest_and_error(tmp_path: Path) -> None:
     assert output["sha256"] == hashlib.sha256(b"sample").hexdigest()
     assert output["size_bytes"] == 6
     assert output["reused"] is False
+    assert output["cleanup_warning"] is False
     assert Path(output["path"]).read_bytes() == b"sample"
     assert json.loads(runner.invoke(app, args).stdout)["reused"] is True
     missing = runner.invoke(app, ["ingest", str(tmp_path / "missing")])
