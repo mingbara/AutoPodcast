@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. The repository currently contains a development environment, CLI smoke test and transcript contract, **not** an implemented transcription or summarization pipeline. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. The repository currently contains a development environment, local-file ingestion and transcript contract, **not** an implemented transcription or summarization pipeline. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
@@ -35,7 +35,17 @@ uv run --locked mypy
 uv run --locked pytest -m 'not live and not benchmark and not services'
 ```
 
-The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, local ingestion and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+
+## Local file ingestion
+
+```sh
+uv run --locked podcast-ai ingest /path/to/episode.mp3 --data-dir ./data --max-mib 1024
+```
+
+The command copies a non-empty regular file to `data/audio/<sha256>`, with a default limit of 1024 MiB. It returns JSON with the SHA-256, byte size, stored path and whether an existing verified copy was reused. The source is not removed. This step accepts local file bytes only: it **does not validate that they contain playable audio**, create an episode record, transcribe anything or upload data. Media inspection and processing are future milestones.
+
+Use a private, trusted data directory, on a filesystem that supports hard links. Ingestion rejects a symlink as the source or stored object and does not use source filenames as destination paths. The data directory is a trust boundary, not a sandbox against other processes able to modify it. A normal failed copy removes its temporary file; an abrupt process or machine failure may leave an unpublished temporary file for manual cleanup. `.env.example` is not loaded, so use CLI options to change these defaults.
 
 ## Transcript contract
 
@@ -43,6 +53,6 @@ The existing tests use synthetic fixtures and make no cloud calls. Python socket
 
 ## Configuration and safety
 
-`.env.example` documents proposed settings only; the current stub does not load them or implement authorization. Do not treat it as an operational security control. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
+`.env.example` documents proposed settings only; the application does not load them or implement authorization. Do not treat it as an operational security control. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
