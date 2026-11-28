@@ -20,14 +20,27 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Subtitle rendering** (`4725bac`): pure SRT and WebVTT renderers use raw transcript text and millisecond offsets and revalidate mutable models. This produces strings only; it does not persist transcript files or implement ASR.
 - **Subtitle literal-text safety** (`1c26715`): SRT preserves literal ampersands instead of writing HTML entities. Both formats conservatively reject braces and backslashes. SRT additionally rejects angle brackets. This is a breaking change for affected inputs, documented in the README.
 - **Local speech datasets**: the Phase 0 fixture layer pins ASCEND's official test split, fetches selected Parquet ranges, verifies local WAVs and human references, and tracks human review locally. The optional local Whisper benchmark uses approved fixtures and reports CER, WER, MER and terminology overlap. See the [dataset guide](TEST_DATA.md).
+- **Local audio decoding**: `autopodcast.audio.decode_pcm` decodes an open local regular file to bounded in-memory 16 kHz mono PCM using FFmpeg. It is not connected to the CLI or ASR. Non-seekable inputs can reject some valid containers; untrusted inputs still require OS isolation. See [README](../README.md#local-audio-decoding).
 
 ## Verification snapshot
+
+The local audio decoding helper was checked on x86_64 Linux in the pinned Nix shell.
+
+| Check | Result |
+|---|---|
+| Targeted audio tests | 22 passed, including actual FFmpeg PCM output, invalid media, limits, process cleanup, SIGCHLD and synthetic truncated-WAV behavior. An aligned truncated WAV was accepted; decoding does not prove completeness. |
+| `make static`, `make test`, `make check` | Static checks passed. Both full default test runs passed 143 tests, with two dataset/benchmark tests deselected. |
+| Independent review | Multiple separate reviews identified decode-error handling, timeout bounds, platform support, incomplete WAV detection, SIGCHLD/reaping races and cleanup-test hazards. Repairs and explicit limitations were re-reviewed; the final review found no actionable findings. |
+| Real fixtures | `make test-integration` passed for cached non-rejected fixtures. Separately, three human-approved samples spanning all language groups decoded with the new helper and matched recorded duration within 0.01 seconds. No transcription was run. |
+| Limitations | Linux only; in-memory output and non-seekable input are not a full-episode service. Decoder success is not a completeness guarantee; resource isolation, egress audit and escaped-descendant cleanup need external OS controls. Default SIGCHLD flags and exclusive child reaping are a caller requirement. Live ASR, GPU and cloud tests were not run. |
+
+### ASCEND fixture milestone checks
 
 The ASCEND workflow was checked on x86_64 Linux in the pinned project Nix shell.
 
 | Check | Result |
 |---|---|
-| ASCEND download and integrity | 20 mixed, five Mandarin and five English clips. 202.29 seconds of mono 16 kHz WAV and 6,477,221 payload bytes. The initial successful run consumed 46,631,287 HTTP response-body bytes. All 30 samples are pending human review. |
+| ASCEND download and integrity | 20 mixed, five Mandarin and five English clips. 202.29 seconds of mono 16 kHz WAV and 6,477,221 payload bytes. The initial successful run consumed 46,631,287 HTTP response-body bytes. The initial run had all 30 samples pending human review; later reviews are recorded only in the local ignored manifest. |
 | Repeat, offline and repair | Dry-run, repeat download, verification and offline reuse left the lock and manifest hashes unchanged. Repeat download read zero network bytes. A disposable text-only repair restored the reference byte-for-byte after reading 72,520 response-body bytes. Managed cleanup passed in that workspace. |
 | `make static`, `make test`, `make check` | Ruff and mypy passed. Both default test runs passed 121 tests with two real-fixture tests deselected. |
 | `make test-integration` | Passed. Ingested and preprocessed the 30 cached WAVs with FFmpeg and verified duration and fixture integrity. |
@@ -70,12 +83,12 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 ## Open work and limitations
 
 - **Phase 0 — incomplete:** a local inventory showed x86_64, AMD Ryzen 7 6800H, about 13 GiB RAM, NixOS 26.11 and about 181 GB free disk; GPU/VRAM capability and target hardware suitability are not verified. Establish a consented benchmark set and compare ASR options; perform a real full-episode transcription and verify timestamps. Verify current Codex terms, subscription authentication, non-interactive JSON output and billing before enabling automation. No live authorization or paid API use has been established.
-- **Phase 1 — started, not complete:** the CLI can ingest and hash local files, and in-memory SRT/VTT rendering exists. It does not yet validate playable media, persist episode metadata or transcript artifacts, clean temporary files after a crash, or provide an audio preprocessing service, real ASR adapter, summary task/package, Codex or manual provider, evidence validation, or Markdown/Obsidian export. Both formats currently reject braces/backslashes and SRT rejects angle brackets; behavior in players other than FFmpeg remains unverified. Storage assumes a trusted private data directory and hard-link-capable filesystem.
+- **Phase 1 — started, not complete:** the CLI can ingest and hash local files, and in-memory SRT/VTT rendering exists. It does not yet validate playable media, persist episode metadata or transcript artifacts, clean temporary files after a crash, or provide a CLI-integrated audio preprocessing service, real ASR adapter, summary task/package, Codex or manual provider, evidence validation, or Markdown/Obsidian export. Both formats currently reject braces/backslashes and SRT rejects angle brackets; behavior in players other than FFmpeg remains unverified. Storage assumes a trusted private data directory and hard-link-capable filesystem.
 - Transcript raw-text immutability, revision history and persistence are **not implemented**. Word-level semantics are unspecified; non-JSON or non-finite metadata is rejected. Cross-field and metadata constraints require Pydantic validation in addition to JSON Schema. `.env.example` lists proposed settings; application code does not yet load or enforce them.
 - RSS and persistent workers (Phase 2), private web UI (Phase 3), diarization/local-provider quality work (Phase 4), and RAG/production operations (Phase 5) have not been implemented. Do not require these services for the default test suite.
 
 ## Recommended next steps
 
 1. Complete and record Phase 0's hardware/ASR benchmark and the separately authorized Codex eligibility/smoke test. Treat unavailable hardware, consent or account eligibility as a blocker, not a pass.
-2. Add isolated media validation and FFmpeg preprocessing, then a testable ASR adapter in separate coherent Phase 1 milestones. Keep test fixtures synthetic or appropriately licensed.
+2. Complete isolated media validation and scalable FFmpeg preprocessing, then add a testable ASR adapter in separate coherent Phase 1 milestones. The current in-memory helper is not a sandbox or full-episode solution. Keep test fixtures synthetic or appropriately licensed.
 3. Continue toward transcript artifacts, validated summary packages and safe export; do not enable cloud transfer or paid-provider fallback without the spec's explicit gates.
