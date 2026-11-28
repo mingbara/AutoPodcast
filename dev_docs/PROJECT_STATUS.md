@@ -4,7 +4,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Where we are
 
-**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. Production ASR and summarization are still open. Roadmap exit gates remain open.
+**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. An experimental model-independent ASR interface uses fake backends in tests; production ASR and summarization are still open. Roadmap exit gates remain open.
 
 ## Completed milestones
 
@@ -22,8 +22,20 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Local speech datasets**: the Phase 0 fixture layer pins ASCEND's official test split, fetches selected Parquet ranges, verifies local WAVs and human references, and tracks human review locally. The optional local Whisper benchmark uses approved fixtures and reports CER, WER, MER and terminology overlap. See the [dataset guide](TEST_DATA.md).
 - **Local audio decoding**: `autopodcast.audio.decode_pcm` decodes an open local regular file to bounded in-memory 16 kHz mono PCM using FFmpeg. It is not connected to the CLI or ASR. Non-seekable inputs can reject some valid containers; untrusted inputs still require OS isolation. See [README](../README.md#local-audio-decoding).
 - **Audio timeline and failure handling**: FFmpeg retains timestamps and compensates tested gaps and overlaps; synthetic tests cover leading and internal gaps, overlap samples, size limits and compound cleanup failures. Existing derived output for discontinuous media may need regeneration. Timing depends on input timestamps, resampler precision and codec/container behavior; it is not universally verified.
+- **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. Tests use a fake backend only; no model, word-level metadata, transcript persistence or CLI integration is provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+The model-independent ASR interface was checked on x86_64 Linux in the pinned Nix shell.
+
+| Check | Result |
+|---|---|
+| Synthetic ASR tests | 36 passed, including mixed-language JSON round-trip, empty results, PCM/identifier/text limits, invalid timestamps and sanitized formatted backend errors. A synthetic WAV passed through the real FFmpeg decoder into a fake backend. |
+| `make static`, `make test`, `make check` | Static checks passed. Both default test runs passed 197 tests, with five dataset/benchmark tests deselected. |
+| Independent review | Identified overridable PCM lengths, unbounded result text and Python exception-context privacy. Exact-byte and text limits were added; traceback-only sanitization and the remaining context risk were documented. Final re-review reported no actionable findings. |
+| Not run / limitations | Cached fixture integration, model-based ASR, ASR accuracy, GPU and cloud tests were not run for this interface. The protocol trusts the injected backend; it does not enforce OS-level egress restrictions or verify PCM format. No real model or transcription CLI is provided. |
+
+### Previous audio timeline and failure-handling checks
 
 The audio timeline and failure-handling follow-up was checked on x86_64 Linux in the pinned Nix shell.
 
