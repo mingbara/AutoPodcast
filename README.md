@@ -32,7 +32,7 @@ After `uv sync --locked`, run the same offline checks as CI from the Nix shell.
 make check
 ```
 
-Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark` or `services`.
+Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark`, `services` or `dataset`.
 
 The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, local ingestion and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
 
@@ -59,3 +59,7 @@ Use a private, trusted data directory, on a filesystem that supports hard links.
 `.env.example` documents proposed settings only; the application does not load them or implement authorization. Do not treat it as an operational security control. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
+
+## Local speech test datasets
+
+ASCEND provides human-annotated Mandarin, English and code-switched clips for local testing. Run `uv sync --locked --extra test-data` inside the Nix shell, then `make test-data` and `make test-data-verify`. Downloaded data and review decisions stay under the Git-ignored `.test-data/` directory. See the [dataset guide](dev_docs/TEST_DATA.md) for licensing, reproducible selection, review, offline integration tests and the opt-in local ASR benchmark.

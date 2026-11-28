@@ -7,8 +7,10 @@ from typing import Annotated
 import typer
 
 from autopodcast.ingestion import IngestionError, ingest_file
+from autopodcast.test_data_cli import test_data
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
+app.command("test-data")(test_data)
 
 
 @app.callback()

@@ -4,7 +4,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Where we are
 
-**Early bootstrap / Phase 0; Phase 1 local ingestion and contract work have started.** The development environment, local content-addressed file storage and a transcript data contract exist. This is not yet a usable podcast-processing application. No roadmap exit gate has been met.
+**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. Production ASR and summarization are still open. Roadmap exit gates remain open.
 
 ## Completed milestones
 
@@ -18,9 +18,25 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Commit message format** (`22e3849`): require a bulleted body for every commit and document the format with an example.
 - **Makefile checks** (`8c5879d`): replace the check script with `make check` for local development and GitHub Actions; keep separate `make static` and `make test` targets for independent review.
 - **Subtitle rendering** (`4725bac`): pure SRT and WebVTT renderers use raw transcript text and millisecond offsets and revalidate mutable models. This produces strings only; it does not persist transcript files or implement ASR.
-- **Subtitle literal-text safety** (this change): SRT preserves literal ampersands instead of writing HTML entities. Both formats conservatively reject braces and backslashes; SRT additionally rejects angle brackets. This is a breaking change for affected inputs, documented in the README.
+- **Subtitle literal-text safety** (`1c26715`): SRT preserves literal ampersands instead of writing HTML entities. Both formats conservatively reject braces and backslashes. SRT additionally rejects angle brackets. This is a breaking change for affected inputs, documented in the README.
+- **Local speech datasets**: the Phase 0 fixture layer pins ASCEND's official test split, fetches selected Parquet ranges, verifies local WAVs and human references, and tracks human review locally. The optional local Whisper benchmark uses approved fixtures and reports CER, WER, MER and terminology overlap. See the [dataset guide](TEST_DATA.md).
 
 ## Verification snapshot
+
+The ASCEND workflow was checked on x86_64 Linux in the pinned project Nix shell.
+
+| Check | Result |
+|---|---|
+| ASCEND download and integrity | 20 mixed, five Mandarin and five English clips. 202.29 seconds of mono 16 kHz WAV and 6,477,221 payload bytes. The initial successful run consumed 46,631,287 HTTP response-body bytes. All 30 samples are pending human review. |
+| Repeat, offline and repair | Dry-run, repeat download, verification and offline reuse left the lock and manifest hashes unchanged. Repeat download read zero network bytes. A disposable text-only repair restored the reference byte-for-byte after reading 72,520 response-body bytes. Managed cleanup passed in that workspace. |
+| `make static`, `make test`, `make check` | Ruff and mypy passed. Both default test runs passed 121 tests with two real-fixture tests deselected. |
+| `make test-integration` | Passed. Ingested and preprocessed the 30 cached WAVs with FFmpeg and verified duration and fixture integrity. |
+| Independent review | Fixed cleanup ownership, bounded replacement reads, interrupted selection changes, custom lock recovery, rejected-fixture filtering, CLI review routing and quota reporting, and the multilingual model gate. The separate re-review found no remaining actionable issues. |
+| Git exclusion | The dataset root and representative audio and reference paths match the ignore rule. The index has no dataset entries. |
+| `make test-e2e` | Explicit invocation stopped at the human-review gate. No ASR or external provider ran. A provisioned multilingual local model is also required. |
+| CS-Dialogue and long-form evaluation | Optional command reported the absence of an independently accessible aligned long-audio index. No archive or excerpts were downloaded. Summary and diarization evaluation remain blocked. |
+
+### Previous checks
 
 The subtitle literal-text fixes were checked on x86_64 Linux in the project Nix development shell.
 
@@ -32,9 +48,7 @@ The subtitle literal-text fixes were checked on x86_64 Linux in the project Nix 
 | Project documentation links | Relative links checked locally |
 | Hosted GitHub Actions, other subtitle players, real ASR, GPU, live Codex and full episode | Not run for this change |
 
-### Previous checks
-
-For the initial subtitle renderer, `make static`, `make test` and `make check` passed with 71 tests. Its separate review missed the reported FFmpeg/libass literal-ampersand and ASS-override behavior, which was corrected in the current change.
+For the initial subtitle renderer, `make static`, `make test` and `make check` passed with 71 tests. Its separate review missed the reported FFmpeg/libass literal-ampersand and ASS-override behavior, which was corrected in the subtitle follow-up.
 
 For the Makefile checks, `make static`, `make test` and `make check` passed in a fresh temporary Python environment; 56 tests passed. Independent review found a `--keep-going` ordering issue, which was fixed and independently re-reviewed. GNU Make was confirmed available from the pinned Nix shell.
 

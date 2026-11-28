@@ -11,7 +11,10 @@ MAKE = ["make", "--silent", "--no-print-directory", "-C", str(ROOT)]
 FORMAT = "<run><--locked><--offline><ruff><format><--check><.>"
 LINT = "<run><--locked><--offline><ruff><check><.>"
 TYPE_CHECK = "<run><--locked><--offline><mypy>"
-TEST = "<run><--locked><--offline><pytest><-m><not live and not benchmark and not services>"
+TEST = (
+    "<run><--locked><--offline><pytest><-m>"
+    "<not live and not benchmark and not services and not dataset>"
+)
 
 
 @pytest.fixture

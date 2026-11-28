@@ -19,6 +19,10 @@ dist/
 /exports/
 /models/
 /task-workspaces/
+
+# Downloaded test datasets, caches, and test outputs
+/.test-data/
+
 *.sqlite
 *.sqlite3
 *.db
