@@ -15,7 +15,7 @@ uv run --locked podcast-ai version
 
 The shell supplies pinned Python 3.12, uv, Git, FFmpeg, ffprobe and GNU Make. Both `ffmpeg` and `ffprobe` must be available on `PATH` for the default tests, including subtitle parser integration tests. Python dependencies are pinned in `uv.lock` and installed to the ignored `.venv`. `flake.lock` pins Nixpkgs. When setting up an uncommitted new repository, Nix's Git flake source sees only Git-tracked files: add at least `flake.nix` and `flake.lock` to the index before `nix develop`. Do not use a `path:` flake to work around this in a directory containing secrets; it may copy local files into the world-readable Nix store.
 
-To install the optional ASR Python dependencies for experiments:
+To install the optional faster-whisper Python dependencies for the existing benchmark experiment:
 
 ```sh
 uv sync --locked --extra asr
@@ -58,7 +58,9 @@ The decoder reads through an already-open file descriptor and restricts FFmpeg p
 
 `autopodcast.asr.transcribe_pcm` connects explicitly supplied, trusted in-process backends to the existing `Transcript` v1.0 contract. It accepts non-empty, plain 16 kHz mono signed 16-bit little-endian PCM bytes up to 64 MiB and expects at most 10,000 `ASRSegment` values with UTF-8 text and ordered, in-range integer-millisecond offsets. Identifiers, individual segment text and total transcript text are length-limited; see the decision document for the limits. It cannot verify the declared audio format. Empty segment sequences are valid for no detected speech. It preserves raw text, allows ordered overlapping segments, and produces empty word metadata with no speaker or cleaned text. It returns an in-memory object without persisting it; invalid input, backend failures and invalid results have separate `ASRError` subclasses.
 
-There is **no production ASR backend, model loader or transcription CLI** in this interface yet. Tests use a fake backend; the existing optional benchmark is a separate experiment. A supplied backend is trusted code and can access the network or other resources; the protocol is not an egress sandbox or cloud-consent gate. Backend exception messages are hidden from ordinary formatted tracebacks but may remain in exception context; do not export exception chains. Real model provisioning and accuracy remain unverified. See the [ASR interface decision](dev_docs/ASR_INTERFACE.md) for limits and follow-up.
+There is **no production ASR backend, model loader or transcription CLI** in this interface yet. Tests use a fake backend; the existing optional faster-whisper benchmark is a separate experiment. The runtime decision is open: sherpa-onnx also provides model-loading and recognition APIs, so evaluate it before committing to a production adapter or retaining an unnecessary abstraction. Sherpa-onnx is not currently a declared dependency. See the [ASR interface decision and evaluation plan](dev_docs/ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate).
+
+A supplied backend is trusted code and can access the network or other resources; the protocol is not an egress sandbox or cloud-consent gate. Backend exception messages are hidden from ordinary formatted tracebacks but may remain in exception context; do not export exception chains. Real model provisioning and accuracy remain unverified.
 
 ## Transcript contract
 

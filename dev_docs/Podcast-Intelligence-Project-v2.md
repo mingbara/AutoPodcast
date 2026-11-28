@@ -57,8 +57,8 @@ flowchart TD
 | Database | SQLite（CLI）或 PostgreSQL（Server） | metadata、任務、版本 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
-| ASR | faster-whisper / whisper.cpp | 本地辨識 |
-| Alternative ASR | SenseVoice | 中文與混語比較 |
+| ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
+| ASR model 候選 | Whisper / SenseVoice | 中文、英文與混語比較 |
 | Audio | FFmpeg / ffprobe | 解碼與檢查 |
 | RSS | feedparser / HTTPX | 訂閱與下載 |
 | Diarization | pyannote / WhisperX | 講者分群，選用 |
@@ -102,6 +102,8 @@ segments, info = model.transcribe(
 for i, s in enumerate(segments):
     print(i, s.start, s.end, s.text)
 ```
+
+上述 faster-whisper 範例不是已選定的正式實作。sherpa-onnx 本身提供多個模型家族的本地推論介面，應先依 [ASR 介面與評估計畫](ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate) 比較，避免重做現有功能；其模型格式與設定不保證可直接沿用 faster-whisper 檔案。各候選的時間戳粒度、授權與本機執行能力都要實測，沒有時間戳的輸出不得虛構精確時間。
 
 基準模式使用自動語言偵測。另測試中文主導的 `language='zh'`、支援版本的 `multilingual=True`、技術詞彙 initial prompt。不得把語言偵測視為每字語種識別，也不應強制翻譯。保留英文縮寫、人名、公司名及原始中文；繁體轉換僅作用在可選 cleaned version。
 
@@ -430,7 +432,7 @@ RTF = 處理秒數 / 音訊秒數，越小越快。測試中記錄下載、ASR�
 - [ ] 確認 CPU、GPU 廠牌、VRAM、RAM、磁碟、NixOS 版本。
 - [ ] 安裝 FFmpeg 與一個 ASR backend。
 - [ ] 建立中英文、混語、技術名詞和多人對談測試樣本。
-- [ ] 比較 large-v3、turbo、SenseVoice（可按硬體縮減）。
+- [ ] 評估 sherpa-onnx、faster-whisper 等 runtime 與相容模型，依硬體及授權選擇候選，再比較中英混語、時間戳與資源使用（可按硬體縮減）。
 - [ ] 驗證 Codex 訂閱登入、官方用途限制、非互動 JSON 輸出及無額外 API 費用。
 - [ ] 保存 benchmark CSV 及人工校對結果。
 

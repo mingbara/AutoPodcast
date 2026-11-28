@@ -4,7 +4,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Where we are
 
-**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. An experimental model-independent ASR interface uses fake backends in tests; production ASR and summarization are still open. Roadmap exit gates remain open.
+**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. An experimental model-independent ASR interface uses fake backends in tests; production ASR and summarization are still open. The ASR runtime choice is under reassessment: evaluate sherpa-onnx alongside the existing faster-whisper benchmark before choosing an adapter or whether to keep the current interface. Roadmap exit gates remain open.
 
 ## Completed milestones
 
@@ -25,6 +25,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. Tests use a fake backend only; no model, word-level metadata, transcript persistence or CLI integration is provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**Documentation-only backend reassessment:** reviewed the official sherpa-onnx project and Whisper/SenseVoice documentation and checked local dependency declarations and relative documentation links. No application behavior or dependency lock changed. Python tests and independent code review were not run for this documentation-only update. Sherpa-onnx installation, model download, local ASR, performance and egress testing remain not run; selecting a runtime remains open. See [evaluation plan](ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate).
+
+### Previous model-independent ASR interface checks
 
 The model-independent ASR interface was checked on x86_64 Linux in the pinned Nix shell.
 
@@ -115,6 +119,7 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 
 ## Recommended next steps
 
-1. Complete and record Phase 0's hardware/ASR benchmark and the separately authorized Codex eligibility/smoke test. Treat unavailable hardware, consent or account eligibility as a blocker, not a pass.
-2. Complete isolated media validation and scalable FFmpeg preprocessing, then add a testable ASR adapter in separate coherent Phase 1 milestones. The current in-memory helper is not a sandbox or full-episode solution. Keep test fixtures synthetic or appropriately licensed.
-3. Continue toward transcript artifacts, validated summary packages and safe export; do not enable cloud transfer or paid-provider fallback without the spec's explicit gates.
+1. Evaluate sherpa-onnx and the existing faster-whisper benchmark for local runtime/model compatibility, timestamp fidelity, quality, CPU resources, packaging and licensing using the [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates). Obtain explicit permission before required package or model downloads; no audio or transcripts may be uploaded without scoped consent. Decide whether the existing protocol is useful only after evaluating overlap.
+2. Complete Phase 0's consented hardware/ASR benchmark and full-episode gate, and separately verify Codex eligibility before an explicitly authorized smoke test. Treat unavailable hardware, consent or account eligibility as a blocker, not a pass.
+3. Complete isolated media validation and scalable FFmpeg preprocessing, then integrate the selected local runtime in separate coherent Phase 1 milestones. The current in-memory helper is not a sandbox or full-episode solution. Keep test fixtures synthetic or appropriately licensed.
+4. Continue toward transcript artifacts, validated summary packages and safe export; do not enable cloud transfer or paid-provider fallback without the spec's explicit gates.

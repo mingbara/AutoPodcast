@@ -6,14 +6,14 @@
 
 | Deliver in order | Language, packages, or services to introduce | Exit evidence |
 |---|---|---|
-| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. One local ASR backend (`faster-whisper` first); pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
+| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. Evaluate local ASR runtimes (`faster-whisper` and `sherpa-onnx`) before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
 | Phase 1: local-file CLI | Typer, Pydantic, SQLite via SQLAlchemy, Alembic for schema changes. Local filesystem for large artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
 | Phase 2: RSS and durable workers | `feedparser`, `httpx`, PostgreSQL and driver, Celery, Redis. Compose for service integration. | Safe conditional downloads, deduplication, stage recovery and consent gates work against real services. |
 | Phase 3: private UI | Python FastAPI; Vue 3 + TypeScript and a pinned Node toolchain with one lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
 | Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
 | Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
 
-Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. `whisper.cpp` and SenseVoice are benchmark alternatives, not cumulative baseline dependencies.
+Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. `faster-whisper`, `sherpa-onnx` and `whisper.cpp` are runtime candidates; SenseVoice and Whisper are model families. These are evaluation alternatives, not cumulative baseline dependencies. The currently locked `asr` extra contains faster-whisper for the existing benchmark, not sherpa-onnx. No production runtime has been selected; see the [ASR interface decision and evaluation plan](ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate).
 
 ## Bootstrap: first implementation change
 
@@ -31,7 +31,7 @@ uv sync --locked                         # core + development tools
 ffmpeg -version
 ffprobe -version
 make check
-# Only on a machine doing actual local transcription:
+# Only for the existing optional faster-whisper experiment (not sherpa-onnx):
 uv sync --locked --extra asr
 ```
 
