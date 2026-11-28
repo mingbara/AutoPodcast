@@ -8,11 +8,28 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import BinaryIO
 
 
 class AudioError(ValueError):
     """Audio could not be safely decoded under the requested limits."""
+
+
+_FILE_CLEANUP_NOTE = "Audio file cleanup failed"
+_SELECTOR_CLEANUP_NOTE = "FFmpeg selector cleanup failed"
+_DECODER_CLEANUP_NOTE = "FFmpeg cleanup failed; external supervision may be required"
+_GROUP_CLEANUP_NOTE = "FFmpeg process-group cleanup failed"
+_STDOUT_CLEANUP_NOTE = "FFmpeg stdout cleanup failed"
+_CHILD_WAIT_NOTE = "FFmpeg child wait failed"
+_CLEANUP_TIMEOUT_NOTE = "FFmpeg cleanup timed out; external supervision required"
+_SAFE_CLEANUP_NOTES = (
+    _FILE_CLEANUP_NOTE,
+    _SELECTOR_CLEANUP_NOTE,
+    _DECODER_CLEANUP_NOTE,
+    _GROUP_CLEANUP_NOTE,
+    _STDOUT_CLEANUP_NOTE,
+    _CHILD_WAIT_NOTE,
+    _CLEANUP_TIMEOUT_NOTE,
+)
 
 
 def decode_pcm(
@@ -26,7 +43,10 @@ def decode_pcm(
 
     Output is held in memory. This limits Python's output buffer, not FFmpeg's
     internal memory or CPU usage; run untrusted media in an OS sandbox as well.
-    Successful decoding does not establish input completeness or duration.
+    Timestamp gaps are compensated using FFmpeg's audio resampler. Timing is
+    subject to stream timestamps and resampling; completeness is not verified.
+    The timeout starts after opening the file and excludes cleanup; use an
+    external supervisor for a hard deadline on the entire operation.
     The caller must leave SIGCHLD at its default disposition and flags and must
     not reap the decoder through another thread or a native signal handler.
     """
@@ -47,25 +67,39 @@ def decode_pcm(
 
     try:
         fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        active_error: BaseException | None = None
+        try:
+            metadata = os.fstat(fd)
+            if not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= max_input_bytes:
+                raise AudioError("Audio must be a non-empty regular file within the input limit")
+            return _decode(fd, max_output_bytes, timeout_seconds)
+        except BaseException as exc:
+            active_error = exc
+            raise
+        finally:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                if active_error is None:
+                    exc.add_note(_FILE_CLEANUP_NOTE)
+                    raise
+                active_error.add_note(_FILE_CLEANUP_NOTE)
     except OSError as exc:
-        raise AudioError("Cannot open local audio file") from exc
-    try:
-        metadata = os.fstat(fd)
-        if not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= max_input_bytes:
-            raise AudioError("Audio must be a non-empty regular file within the input limit")
-        with os.fdopen(fd, "rb", closefd=False) as audio:
-            return _decode(audio, max_output_bytes, timeout_seconds)
-    finally:
-        os.close(fd)
+        error = AudioError("Local audio I/O failed")
+        for note in getattr(exc, "__notes__", ()):
+            if note in _SAFE_CLEANUP_NOTES:
+                error.add_note(note)
+        raise error from None
 
 
-def _decode(audio: BinaryIO, limit: int, timeout: float) -> bytes:
+def _decode(audio: int, limit: int, timeout: float) -> bytes:
     command = [
         "ffmpeg",
         "-nostdin",
         "-v",
         "error",
         "-xerror",
+        "-copyts",
         "-protocol_whitelist",
         "pipe",
         "-i",
@@ -75,6 +109,8 @@ def _decode(audio: BinaryIO, limit: int, timeout: float) -> bytes:
         "-vn",
         "-sn",
         "-dn",
+        "-af",
+        "aresample=16000:async=1:first_pts=0:min_hard_comp=0.001",
         "-ar",
         "16000",
         "-ac",
@@ -94,12 +130,15 @@ def _decode(audio: BinaryIO, limit: int, timeout: float) -> bytes:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-    except OSError as exc:
-        raise AudioError("Cannot start FFmpeg") from exc
+    except OSError:
+        raise AudioError("Cannot start FFmpeg") from None
     assert process.stdout is not None
     result = bytearray()
+    active_error: BaseException | None = None
     try:
-        with selectors.DefaultSelector() as selector:
+        selector = selectors.DefaultSelector()
+        selector_error: BaseException | None = None
+        try:
             selector.register(process.stdout, selectors.EVENT_READ)
             while True:
                 remaining = deadline - time.monotonic()
@@ -111,13 +150,24 @@ def _decode(audio: BinaryIO, limit: int, timeout: float) -> bytes:
                 result.extend(chunk)
                 if len(result) > limit:
                     raise AudioError("Decoded audio exceeds the output limit")
+        except BaseException as exc:
+            selector_error = exc
+            raise
+        finally:
+            try:
+                selector.close()
+            except OSError as exc:
+                if selector_error is None:
+                    exc.add_note(_SELECTOR_CLEANUP_NOTE)
+                    raise
+                selector_error.add_note(_SELECTOR_CLEANUP_NOTE)
         # Observe the leader without reaping it: its PID must remain reserved
         # until after group cleanup, so killpg cannot target a recycled group ID.
         while True:
             try:
                 status = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            except ChildProcessError as exc:
-                raise AudioError("FFmpeg child status is unavailable") from exc
+            except ChildProcessError:
+                raise AudioError("FFmpeg child status is unavailable") from None
             if status is not None:
                 break
             remaining = deadline - time.monotonic()
@@ -132,13 +182,57 @@ def _decode(audio: BinaryIO, limit: int, timeout: float) -> bytes:
         ):
             raise AudioError("Audio decoding failed or produced invalid PCM")
         return bytes(result)
+    except BaseException as exc:
+        active_error = exc
+        raise
     finally:
-        # The group may still contain descendants even if FFmpeg has exited.
         try:
-            # If another component reaped the leader, its PID may be reused.
-            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ChildProcessError, ProcessLookupError):
-            pass
+            _cleanup(process)
+        except (OSError, AudioError) as exc:
+            if active_error is None:
+                raise
+            active_error.add_note(_DECODER_CLEANUP_NOTE)
+            for note in getattr(exc, "__notes__", ()):
+                if note in _SAFE_CLEANUP_NOTES:
+                    active_error.add_note(note)
+
+
+def _cleanup(process: subprocess.Popen[bytes]) -> None:
+    """Attempt group termination and bounded reaping without masking earlier failures."""
+    assert process.stdout is not None
+    failure: OSError | AudioError | None = None
+    group_failed = False
+
+    def record(error: OSError | AudioError, note: str) -> None:
+        nonlocal failure
+        if failure is None:
+            failure = error
+        failure.add_note(note)
+
+    try:
+        # If another component reaped the leader, its PID may be reused.
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ChildProcessError, ProcessLookupError):
+        pass
+    except OSError as exc:
+        group_failed = True
+        record(exc, _GROUP_CLEANUP_NOTE)
+
+    try:
         process.stdout.close()
-        process.wait()
+    except OSError as exc:
+        record(exc, _STDOUT_CLEANUP_NOTE)
+
+    try:
+        process.wait(timeout=0 if group_failed else 1)
+    except subprocess.TimeoutExpired:
+        record(
+            AudioError(_CLEANUP_TIMEOUT_NOTE),
+            _CLEANUP_TIMEOUT_NOTE,
+        )
+    except OSError as exc:
+        record(exc, _CHILD_WAIT_NOTE)
+
+    if failure is not None:
+        raise failure

@@ -21,8 +21,22 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Subtitle literal-text safety** (`1c26715`): SRT preserves literal ampersands instead of writing HTML entities. Both formats conservatively reject braces and backslashes. SRT additionally rejects angle brackets. This is a breaking change for affected inputs, documented in the README.
 - **Local speech datasets**: the Phase 0 fixture layer pins ASCEND's official test split, fetches selected Parquet ranges, verifies local WAVs and human references, and tracks human review locally. The optional local Whisper benchmark uses approved fixtures and reports CER, WER, MER and terminology overlap. See the [dataset guide](TEST_DATA.md).
 - **Local audio decoding**: `autopodcast.audio.decode_pcm` decodes an open local regular file to bounded in-memory 16 kHz mono PCM using FFmpeg. It is not connected to the CLI or ASR. Non-seekable inputs can reject some valid containers; untrusted inputs still require OS isolation. See [README](../README.md#local-audio-decoding).
+- **Audio timeline and failure handling**: FFmpeg retains timestamps and compensates tested gaps and overlaps; synthetic tests cover leading and internal gaps, overlap samples, size limits and compound cleanup failures. Existing derived output for discontinuous media may need regeneration. Timing depends on input timestamps, resampler precision and codec/container behavior; it is not universally verified.
 
 ## Verification snapshot
+
+The audio timeline and failure-handling follow-up was checked on x86_64 Linux in the pinned Nix shell.
+
+| Check | Result |
+|---|---|
+| Synthetic audio | 40 targeted tests passed. Generated Matroska tests cover a 0.5 s internal gap and leading offset, a 40 ms gap, overlapping timestamps and the decoded output limit. The overlap test checks sample content against a continuous baseline. |
+| Failures and privacy | Tests cover deferred file opening, runtime I/O and compound cleanup failures, caller exception isolation, sanitized exception tracebacks, and redacted integration failure paths. Timeout covers the decode phase only; blocked OS calls and cleanup require an external supervisor for a hard whole-call deadline. |
+| `make static`, `make test`, `make check` | Static checks passed. Both default test runs passed 161 tests, with five dataset/benchmark tests deselected. |
+| `make test-integration` | Four tests passed. On Linux the cached non-rejected fixtures now compare `decode_pcm` against the existing preprocessing output; synthetic failure cases verify redacted errors. |
+| Independent review | Separate reviews identified primary/cleanup exception masking, caller exception contamination, insufficient overlap assertions, traceback and test-output privacy, and a non-Linux test assumption. Repairs were tested and independently re-reviewed; the final review found no concrete actionable defects. |
+| Remaining limitations | Timestamp fidelity across all codecs, sub-millisecond discrepancies, FFmpeg memory/CPU isolation, full-episode handling and hard end-to-end deadlines remain unverified. Model-based ASR, GPU and cloud tests were not run. |
+
+### Previous local audio decoding checks
 
 The local audio decoding helper was checked on x86_64 Linux in the pinned Nix shell.
 

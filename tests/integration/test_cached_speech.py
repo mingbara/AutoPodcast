@@ -3,15 +3,17 @@
 import json
 import os
 import subprocess
+import sys
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
 
+from autopodcast.audio import decode_pcm
 from autopodcast.dataset_evaluation import score
 from autopodcast.dataset_http import DatasetError
 from autopodcast.dataset_sync import read_lock, require_approved
@@ -70,6 +72,41 @@ def preprocess(path: Path, entry: Entry) -> bytes:
     return result.stdout
 
 
+def check_cached_preprocessing(path: Path, entry: Entry) -> None:
+    """Compare local paths without rendering fixture PCM or exception details in failures."""
+    try:
+        reference_pcm = preprocess(path, entry)
+        matches = sys.platform != "linux" or decode_pcm(path) == reference_pcm
+    except Exception:
+        pytest.fail("Cached audio preprocessing failed", pytrace=False)
+    if not matches:
+        pytest.fail("Decoded PCM differs from the reference preprocessing", pytrace=False)
+
+
+@pytest.mark.parametrize("failure", ["preprocess", "exception", "mismatch"])
+def test_cached_preprocessing_failures_are_redacted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    def reference(path: Path, entry: Entry) -> bytes:
+        if failure == "preprocess":
+            raise OSError("private preprocessing detail")
+        return b"private audio sentinel"
+
+    def decode(path: Path) -> bytes:
+        if failure == "exception":
+            raise OSError("private decoder detail")
+        return b"different audio sentinel"
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys.modules[__name__], "preprocess", reference)
+    monkeypatch.setattr(sys.modules[__name__], "decode_pcm", decode)
+    with pytest.raises(pytest.fail.Exception) as error:
+        check_cached_preprocessing(tmp_path, cast(Entry, None))
+    assert not error.value.pytrace
+    assert "private" not in str(error.value)
+    assert "sentinel" not in str(error.value)
+
+
 def test_ingest_and_decode_cached_audio(cached: tuple[Store, Lock, Manifest]) -> None:
     store, lock, _ = cached
     seen = set()
@@ -87,7 +124,7 @@ def test_ingest_and_decode_cached_audio(cached: tuple[Store, Lock, Manifest]) ->
                 assert store.path(entry.transcript_path).read_text(encoding="utf-8").strip()
                 ingested = ingest_file(path, Path(temporary), max_bytes=16 * 1024 * 1024)
                 assert ingested.sha256 == entry.audio_sha256
-                preprocess(ingested.path, entry)
+                check_cached_preprocessing(ingested.path, entry)
                 seen.add(entry.language)
     assert seen == set(lock.selection.counts), (
         "At least one non-rejected clip per language is needed"
