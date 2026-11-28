@@ -4,7 +4,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Where we are
 
-**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. An experimental model-independent ASR interface uses fake backends in tests; production ASR and summarization are still open. The ASR runtime choice is under reassessment: evaluate sherpa-onnx alongside the existing faster-whisper benchmark before choosing an adapter or whether to keep the current interface. Roadmap exit gates remain open.
+**Early bootstrap / Phase 0, with Phase 1 local ingestion and contract work underway.** The development environment, local content-addressed storage, transcript contract and reproducible ASCEND fixture management exist. An experimental model-independent ASR interface uses fake backends in tests. Production ASR and summarization are still open. The first planned CPU comparison is X-ASR zh-en versus multilingual Whisper in sherpa-onnx. The existing faster-whisper benchmark is available if a same-model runtime comparison is needed.
 
 ## Completed milestones
 
@@ -26,7 +26,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
-**Documentation-only backend reassessment:** reviewed the official sherpa-onnx project and Whisper/SenseVoice documentation and checked local dependency declarations and relative documentation links. No application behavior or dependency lock changed. Python tests and independent code review were not run for this documentation-only update. Sherpa-onnx installation, model download, local ASR, performance and egress testing remain not run; selecting a runtime remains open. See [evaluation plan](ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate).
+**Documentation-only ASR evaluation update.** Verified relative documentation links and checked the updated faster-whisper example with Bash syntax validation and a stub recognizer. The example rejected missing tokenizer files and an English-only checkpoint, then passed local-only arguments to the stub with complete local files. The default Python suite, sherpa-onnx installation, model downloads, real inference, performance and egress tests were not run. Runtime selection remains open. [Evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
 ### Previous model-independent ASR interface checks
 
@@ -119,7 +119,7 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 
 ## Recommended next steps
 
-1. Evaluate sherpa-onnx and the existing faster-whisper benchmark for local runtime/model compatibility, timestamp fidelity, quality, CPU resources, packaging and licensing using the [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates). Obtain explicit permission before required package or model downloads; no audio or transcripts may be uploaded without scoped consent. Decide whether the existing protocol is useful only after evaluating overlap.
+1. Verify sherpa-onnx CPU compatibility on NixOS and compare X-ASR zh-en `punct-int8` and multilingual Whisper `small` using the same approved audio. If needed, use the existing faster-whisper benchmark for a comparison with the same upstream Whisper checkpoint. See the [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates) for download authorization, measures and runtime selection.
 2. Complete Phase 0's consented hardware/ASR benchmark and full-episode gate, and separately verify Codex eligibility before an explicitly authorized smoke test. Treat unavailable hardware, consent or account eligibility as a blocker, not a pass.
 3. Complete isolated media validation and scalable FFmpeg preprocessing, then integrate the selected local runtime in separate coherent Phase 1 milestones. The current in-memory helper is not a sandbox or full-episode solution. Keep test fixtures synthetic or appropriately licensed.
 4. Continue toward transcript artifacts, validated summary packages and safe export; do not enable cloud transfer or paid-provider fallback without the spec's explicit gates.

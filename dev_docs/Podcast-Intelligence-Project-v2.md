@@ -58,7 +58,7 @@ flowchart TD
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
 | ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
-| ASR model 候選 | Whisper / SenseVoice | 中文、英文與混語比較 |
+| ASR model 候選 | X-ASR zh-en `punct-int8` / 多語 Whisper `small` | 第一輪用 sherpa-onnx 在本機 CPU 比較；SenseVoice 為備選 |
 | Audio | FFmpeg / ffprobe | 解碼與檢查 |
 | RSS | feedparser / HTTPX | 訂閱與下載 |
 | Diarization | pyannote / WhisperX | 講者分群，選用 |
@@ -82,28 +82,43 @@ flowchart TD
 
 ### 5.1 安裝與實驗
 
-在 NixOS 優先固定 Python/Nixpkgs 版本或使用容器，避免直接污染系統 Python。下列 command 為開發環境示例，尚未在目標硬體驗證。
+第一輪評估在同一套 sherpa-onnx 環境比較 X-ASR zh-en 和多語 Whisper，並依[評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)使用同一批中英混語樣本。需要比較推論框架時，再用同一個 Whisper 模型測試兩種匯出格式。
+
+以下為 faster-whisper 對照實驗範例。從專案根目錄進入 `nix develop`，使用鎖定的 Python 依賴。同步依賴可能需要網路，套件與模型下載須先取得明確授權。執行推論前先準備本機的多語 Whisper `small` CTranslate2 模型目錄和已核准的本機音檔。完整模型推論仍待實測。
 
 ```bash
+uv sync --locked --extra asr
 ffmpeg -i input.mp3 -ar 16000 -ac 1 -c:a pcm_s16le input.wav
-python -m venv .venv
-source .venv/bin/activate
-pip install faster-whisper
 ```
 
-```python
+```bash
+uv run --locked --offline --extra asr python - /path/to/whisper-small-ct2 input.wav <<'PY'
+import sys
+from pathlib import Path
+
 from faster_whisper import WhisperModel
 
-model = WhisperModel('large-v3', device='cpu', compute_type='int8')
-segments, info = model.transcribe(
-    'input.wav', task='transcribe', language=None,
+model_dir = Path(sys.argv[1]).resolve()
+required_files = ("model.bin", "config.json", "tokenizer.json")
+if not all((model_dir / name).is_file() for name in required_files):
+    raise SystemExit("Provision model.bin, config.json and tokenizer.json locally.")
+
+model = WhisperModel(
+    str(model_dir), device="cpu", compute_type="int8", local_files_only=True
+)
+if not model.model.is_multilingual:
+    raise SystemExit("Provision a multilingual Whisper checkpoint.")
+
+segments, _ = model.transcribe(
+    sys.argv[2], task="transcribe", language=None,
     vad_filter=True, word_timestamps=True, beam_size=5,
 )
 for i, s in enumerate(segments):
     print(i, s.start, s.end, s.text)
+PY
 ```
 
-上述 faster-whisper 範例不是已選定的正式實作。sherpa-onnx 本身提供多個模型家族的本地推論介面，應先依 [ASR 介面與評估計畫](ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate) 比較，避免重做現有功能；其模型格式與設定不保證可直接沿用 faster-whisper 檔案。各候選的時間戳粒度、授權與本機執行能力都要實測，沒有時間戳的輸出不得虛構精確時間。
+`tokenizer.json` 也必須在本機，因為 faster-whisper 在缺少該檔案時會嘗試從 Hugging Face 取得 tokenizer。要跑現有的選用 Whisper benchmark，請依[資料集指南](TEST_DATA.md#integration-local-asr-and-metrics)準備已審核的 ASCEND 片段。正式 ASR runtime 仍待選定。
 
 基準模式使用自動語言偵測。另測試中文主導的 `language='zh'`、支援版本的 `multilingual=True`、技術詞彙 initial prompt。不得把語言偵測視為每字語種識別，也不應強制翻譯。保留英文縮寫、人名、公司名及原始中文；繁體轉換僅作用在可選 cleaned version。
 
@@ -111,7 +126,7 @@ for i, s in enumerate(segments):
 
 | 硬體 | 首選 | 備註 |
 |---|---|---|
-| CPU only | small / SenseVoice / large-v3 INT8 測試 | 可能較慢 |
+| CPU only | X-ASR zh-en `punct-int8` / 多語 Whisper `small` | 先量測中英混語表現、耗時和峰值記憶體 |
 | NVIDIA 8GB | turbo INT8 | 需驗證 CUDA/CTranslate2 版本 |
 | NVIDIA 12GB+ | large-v3 FP16 或 INT8 | 實測記憶體 |
 | AMD | whisper.cpp Vulkan / ROCm 評估 | 不假設 CUDA 可用 |
@@ -432,7 +447,7 @@ RTF = 處理秒數 / 音訊秒數，越小越快。測試中記錄下載、ASR�
 - [ ] 確認 CPU、GPU 廠牌、VRAM、RAM、磁碟、NixOS 版本。
 - [ ] 安裝 FFmpeg 與一個 ASR backend。
 - [ ] 建立中英文、混語、技術名詞和多人對談測試樣本。
-- [ ] 評估 sherpa-onnx、faster-whisper 等 runtime 與相容模型，依硬體及授權選擇候選，再比較中英混語、時間戳與資源使用（可按硬體縮減）。
+- [ ] 依 [ASR 評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)在 sherpa-onnx 比較 X-ASR zh-en 與多語 Whisper；需要比較 runtime 時，再用同版本 Whisper 跑 faster-whisper。
 - [ ] 驗證 Codex 訂閱登入、官方用途限制、非互動 JSON 輸出及無額外 API 費用。
 - [ ] 保存 benchmark CSV 及人工校對結果。
 
