@@ -1,5 +1,13 @@
 # ASR interface decision
 
+## Experimental first adapter
+
+The first local-file transcription CLI provisionally uses sherpa-onnx 1.13.8 and the pinned X-ASR zh-en `punct-int8` 2026-06-03 export on x86_64 Linux. This is an implementation choice for the first usable path, not a production model-selection or Phase 0 sign-off. `XASRBackend` implements the existing `ASRBackend` contract; ingestion, decoding and JSON publication do not depend on sherpa types. Future adapters can replace it without changing the orchestration. No model-selection interface or hotword API is promised or implemented yet.
+
+This adapter uses CPU greedy search and 20-second non-overlapping audio windows. Segment times are window bounds, not verified sentence or word alignments; empty windows are omitted. It validates the expected local model-file hashes, but the model directory and process are trusted and may not be changed concurrently. The 64 MiB decoded PCM cap remains; this is not streaming or an untrusted-media sandbox. Output is a new transcript JSON file published without overwriting an existing path. Transcript history, SRT/VTT persistence, robust boundary handling and a complete egress audit remain open. The CLI does not enforce OS networking restrictions; a separate network-restricted environment is required by the security design.
+
+The original interface and evaluation decision below are retained as history. The earlier statement that no model had been benchmarked describes the state when that decision was made.
+
 ## Context
 
 Phase 1 needs a reusable boundary between local audio decoding and the existing transcript contract. The benchmark currently calls faster-whisper directly inside a test; it is not a production adapter. No model has been benchmarked on the target hardware. A full episode and network isolation remain separate, open gates.
@@ -14,7 +22,7 @@ Only trusted in-process backends may be supplied. A protocol is an interface, no
 
 ## Backend reassessment: sherpa-onnx candidate
 
-**Status: evaluate before choosing or implementing a production adapter.** The earlier faster-whisper-first recommendation is not a selection decision. The existing interface and tests remain unchanged. The repository declares optional faster-whisper dependencies for the separate benchmark; it does not declare or lock `sherpa-onnx`. An `onnxruntime` transitive dependency is not sherpa-onnx. No sherpa-onnx installation, model download, NixOS compatibility test or transcription has been performed for this decision.
+**Historical evaluation proposal:** the earlier faster-whisper-first recommendation was not a selection decision. The subsequent experimental first adapter is described above; the `sherpa` extra now pins sherpa-onnx. The following gates remain relevant before a production model selection.
 
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) provides one local recognition API for multiple model families, including [X-ASR](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html), [Whisper](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/export-onnx.html#available-models) and [SenseVoice](https://k2-fsa.github.io/sherpa/onnx/sense-voice/python-api.html), with model-specific configuration. Its model loading and inference overlap with work otherwise needed in individual adapters. AutoPodcast still needs episode IDs, transcript validation, provenance, safe persistence and exports. Evaluate whether a direct mapping to `Transcript` is sufficient before deciding whether to keep the experimental `ASRBackend` protocol.
 

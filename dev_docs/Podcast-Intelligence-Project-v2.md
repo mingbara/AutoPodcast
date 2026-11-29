@@ -82,6 +82,8 @@ flowchart TD
 
 ### 5.1 安裝與實驗
 
+實驗性第一版 CLI 暫以本機 sherpa-onnx 和已備妥的 X-ASR zh-en `punct-int8` 為 CPU 辨識器，透過模型獨立的 ASR 介面串接音訊與 JSON。此暫定實作不代表已通過完整一集或正式選型驗收。20 秒固定音訊窗口的邊界只代表輸入範圍，不是句子或詞級時間；可能有切點錯誤。目前不支援模型切換、術語提示、SRT/VTT 檔案或長集串流。詳見 [ASR 介面決策](ASR_INTERFACE.md#experimental-first-adapter)及 [CLI 指南](../README.md#local-transcription-experimental)。
+
 第一輪評估在同一套 sherpa-onnx 環境比較 X-ASR zh-en 和多語 Whisper，並依[評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)使用同一批中英混語樣本。需要比較推論框架時，再用同一個 Whisper 模型測試兩種匯出格式。
 
 以下為 faster-whisper 對照實驗範例。從專案根目錄進入 `nix develop`，使用鎖定的 Python 依賴。同步依賴可能需要網路，套件與模型下載須先取得明確授權。執行推論前先準備本機的多語 Whisper `small` CTranslate2 模型目錄和已核准的本機音檔。完整模型推論仍待實測。
@@ -118,7 +120,7 @@ for i, s in enumerate(segments):
 PY
 ```
 
-`tokenizer.json` 也必須在本機，因為 faster-whisper 在缺少該檔案時會嘗試從 Hugging Face 取得 tokenizer。要跑現有的選用 Whisper benchmark，請依[資料集指南](TEST_DATA.md#integration-local-asr-and-metrics)準備已審核的 ASCEND 片段。正式 ASR runtime 仍待選定。
+`tokenizer.json` 也必須在本機，因為 faster-whisper 在缺少該檔案時會嘗試從 Hugging Face 取得 tokenizer。要跑現有的選用 Whisper benchmark，請依[資料集指南](TEST_DATA.md#integration-local-asr-and-metrics)準備已審核的 ASCEND 片段。正式 ASR runtime 選型驗收仍待完成。
 
 基準模式使用自動語言偵測。另測試中文主導的 `language='zh'`、支援版本的 `multilingual=True`、技術詞彙 initial prompt。不得把語言偵測視為每字語種識別，也不應強制翻譯。保留英文縮寫、人名、公司名及原始中文；繁體轉換僅作用在可選 cleaned version。
 

@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. The repository currently contains a development environment, local-file ingestion and transcript contract, **not** an implemented transcription or summarization pipeline. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with a provisioned X-ASR model; summarization and Obsidian export are not implemented yet. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
@@ -24,6 +24,43 @@ uv run --locked --extra asr python -c 'import faster_whisper; print(faster_whisp
 
 Keep `--extra asr` on `uv run` or `uv sync` when using those packages; the default sync can remove optional dependencies. This installs the backend, not model weights. Model download requires network and storage; CPU transcription, GPU compatibility, model selection and the full benchmark are **not yet verified**. No audio is uploaded by these commands.
 
+## Local transcription (experimental)
+
+On x86_64 Linux, the first adapter uses the X-ASR zh-en `punct-int8` 2026-06-03 export with sherpa-onnx 1.13.8 on CPU. This is a provisional implementation, not a completed model-selection or full-episode quality gate. The optional runtime and model files must already be provisioned; neither the CLI nor inference downloads weights. Obtain permission before downloading packages or models. To install the locked extra when package downloads are authorized:
+
+```sh
+uv sync --locked --extra sherpa
+```
+
+A fresh `uv sync --locked --offline --extra sherpa` additionally requires the locked registry artifacts in uv's cache. Merely passing a directory of local wheels with `--find-links` did not satisfy the registry-based lock in a clean environment. If the artifacts are not cached, provision them with authorization before disconnecting; do not assume the local model directory includes the Python runtime.
+
+Provide the model directory and a **new** JSON output path in a trusted private directory. Before loading the model, the adapter verifies the SHA-256 of its encoder, decoder, joiner and token files against the pinned values in [`src/autopodcast/xasr.py`](src/autopodcast/xasr.py); a missing, different or symlinked file is rejected. This assumes the model directory cannot be changed concurrently. The output parent directory must exist, and the filesystem must support hard links. For example, on a system with user systemd available, disable networking for the entire CLI process and its FFmpeg child:
+
+```sh
+mkdir -p -m 700 ./data
+systemd-run --user --wait --pipe -p PrivateNetwork=yes --working-directory="$PWD" \
+  env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" uv run --locked --offline --extra sherpa \
+  podcast-ai transcribe /path/to/episode.mp3 \
+  --model-dir /path/to/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03 \
+  --data-dir ./data --output ./data/transcript.json
+```
+
+`PrivateNetwork=yes` needs a working user systemd manager and is not a complete egress audit or media sandbox. The CLI itself does not enforce network isolation: run it with an appropriate OS-level restriction and supervise untrusted media. The source is copied into the existing content-addressed store; a failed decode or inference can leave that copy. The JSON is published without overwriting an existing path, including a symlink. The output and data directory must be private and trusted against concurrent mutation; an interrupted operation or cleanup failure can leave a temporary file. Standard output reports identifiers and the path, not recognized text.
+
+The current decoder retains the 64 MiB in-memory PCM cap (roughly 35 minutes at 16 kHz mono), input cap and other [decoding limitations](#local-audio-decoding). X-ASR transcribes fixed, non-overlapping 20-second windows. Each non-empty segment's timestamps are **window bounds**, not verified word or sentence boundaries; cuts can miss or duplicate recognition around a boundary. No timestamps are synthesized from token emissions. The command does not generate subtitles, corrected text, summaries or notes; it does not yet provide model selection, terminology prompts or streaming long-episode support. Future adapters can implement the same `ASRBackend` boundary without changing the orchestration.
+
+The opt-in real-model smoke test requires explicit consent for the specified local audio; it copies audio and transcript into a temporary private directory that it removes on normal completion. For example, with the runtime and model already provisioned:
+
+```sh
+systemd-run --user --wait --pipe -p PrivateNetwork=yes --working-directory="$PWD" \
+  env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
+  AUTOPODCAST_XASR_CONSENT=1 AUTOPODCAST_XASR_MODEL_DIR=/path/to/model \
+  AUTOPODCAST_XASR_AUDIO=/path/to/consented/audio.mp3 \
+  uv run --locked --offline --extra sherpa pytest -q -m benchmark tests/integration/test_xasr_cli.py
+```
+
+The smoke test checks that the local CLI runs and produces nonempty, bounded windows. It is not an accuracy, full-episode, resilience or egress-audit gate.
+
 ## Checks
 
 After `uv sync --locked`, run the same offline checks as CI from the Nix shell.
@@ -34,7 +71,7 @@ make check
 
 Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark`, `services` or `dataset`.
 
-The existing tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, local ingestion and transcript validation; it does not validate the future pipeline. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+The existing default tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, ingestion, transcript validation and the file-to-JSON transcription path with a fake backend. It does not measure real ASR accuracy. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
 
 ## Local file ingestion
 
@@ -52,13 +89,13 @@ On Linux, `autopodcast.audio.decode_pcm(path)` decodes a local regular file to i
 
 The helper checks the initial input size (default 1 GiB) and bounds decoded output (default 64 MiB); callers may set explicit limits. The output limit bounds returned samples, not total process memory: both FFmpeg and Python need additional memory. Its decoding timeout (default 300 seconds, maximum 86400) starts after the input is opened and checked, just before starting FFmpeg. It is checked while collecting output and waiting for decoder exit, but does not interrupt a blocked process launch or OS operation and excludes file opening, metadata checks and cleanup, including the final wait. It is **not a hard deadline for the whole call**; use an external supervisor for one. Cleanup attempts a bounded child wait; if group signaling fails, the decoder may remain running and external supervision is needed. Invalid limits raise `ValueError`; operational I/O and decoding failures raise `AudioError` without including FFmpeg stderr or transcript content in the message. Wrapped operational `OSError` details are suppressed from formatted tracebacks. If cleanup also fails, the primary error is retained and annotated with sanitized cleanup stages.
 
-The decoder reads through an already-open file descriptor and restricts FFmpeg protocols to `pipe`. Final-component symlinks, empty files and non-regular files are rejected. Input is a non-seekable stream, so some containers that require seeking may fail. The source and parent directories must be trusted against concurrent mutation: the input limit is checked before decoding and is not a guard against a growing file. On timeout the helper kills the FFmpeg process group, not descendants that escape that group. It requires Linux's default `SIGCHLD` disposition and flags throughout decoding; callers must not change them or reap its child from another thread or native handler. It rejects a nondefault Python-visible disposition, and avoids signaling the group if the leader is already reaped. Changes made concurrently or through native APIs cannot be fully checked by this helper. These measures are **not** an OS sandbox, CPU/RAM quota, ffprobe inspection, or proof of zero network egress. Run untrusted media inside an appropriately restricted OS sandbox and use an external supervisor when complete process-tree cleanup is required. There is not yet a CLI, persistent audio artifact, full-episode processing, or ASR integration for this helper.
+The decoder reads through an already-open file descriptor and restricts FFmpeg protocols to `pipe`. Final-component symlinks, empty files and non-regular files are rejected. Input is a non-seekable stream, so some containers that require seeking may fail. The source and parent directories must be trusted against concurrent mutation: the input limit is checked before decoding and is not a guard against a growing file. On timeout the helper kills the FFmpeg process group, not descendants that escape that group. It requires Linux's default `SIGCHLD` disposition and flags throughout decoding; callers must not change them or reap its child from another thread or native handler. It rejects a nondefault Python-visible disposition, and avoids signaling the group if the leader is already reaped. Changes made concurrently or through native APIs cannot be fully checked by this helper. These measures are **not** an OS sandbox, CPU/RAM quota, ffprobe inspection, or proof of zero network egress. Run untrusted media inside an appropriately restricted OS sandbox and use an external supervisor when complete process-tree cleanup is required. The experimental transcription CLI uses this helper and inherits these limits; it is not a scalable full-episode decoder.
 
 ## Experimental ASR interface
 
 `autopodcast.asr.transcribe_pcm` connects explicitly supplied, trusted in-process backends to the existing `Transcript` v1.0 contract. It accepts non-empty, plain 16 kHz mono signed 16-bit little-endian PCM bytes up to 64 MiB and expects at most 10,000 `ASRSegment` values with UTF-8 text and ordered, in-range integer-millisecond offsets. Identifiers, individual segment text and total transcript text are length-limited; see the decision document for the limits. It cannot verify the declared audio format. Empty segment sequences are valid for no detected speech. It preserves raw text, allows ordered overlapping segments, and produces empty word metadata with no speaker or cleaned text. It returns an in-memory object without persisting it; invalid input, backend failures and invalid results have separate `ASRError` subclasses.
 
-There is **no production ASR backend, model loader or transcription CLI** in this interface yet. Tests use a fake backend; the existing optional faster-whisper benchmark is a separate experiment. The runtime decision is open: sherpa-onnx also provides model-loading and recognition APIs, so evaluate it before committing to a production adapter or retaining an unnecessary abstraction. Sherpa-onnx is not currently a declared dependency. See the [ASR interface decision and evaluation plan](dev_docs/ASR_INTERFACE.md#backend-reassessment-sherpa-onnx-candidate).
+The experimental X-ASR adapter implements this interface and is used by the [local transcription CLI](#local-transcription-experimental). The default tests inject fakes; the optional faster-whisper benchmark is a separate experiment. The `sherpa` extra pins sherpa-onnx for x86_64 Linux. Model selection and the design of additional adapters or terminology hints remain open. See the [ASR interface decision](dev_docs/ASR_INTERFACE.md).
 
 A supplied backend is trusted code and can access the network or other resources; the protocol is not an egress sandbox or cloud-consent gate. Backend exception messages are hidden from ordinary formatted tracebacks but may remain in exception context; do not export exception chains. Real model provisioning and accuracy remain unverified.
 
@@ -68,7 +105,7 @@ A supplied backend is trusted code and can access the network or other resources
 
 ## Subtitle rendering
 
-`autopodcast.captions.render_srt(transcript)` and `render_vtt(transcript)` render a validated transcript's **raw** segment text in chronological order without writing files or changing the transcript. They format integer-millisecond timestamps and remove blank lines so transcript text cannot create additional cues. SRT preserves ordinary text, including `&`, without HTML-entity escaping; because SRT has no reliably portable literal-markup escape, it rejects `<` and `>` (including timing arrows) rather than changing or interpreting them. WebVTT escapes `&`, `<` and `>`. Both renderers reject braces (`{` and `}`) and backslashes because FFmpeg/libass can consume literal braced text or interpret ASS positioning and escape sequences. They also reject blank or zero-duration cues and unsupported control characters. These checks are a conservative compatibility change: some inputs previously accepted now raise `ValueError`; the original transcript is unchanged. WebVTT can be used for literal angle brackets, but neither format accepts braces or backslashes. FFmpeg/libass rendering tests check literal ampersands and ASS positioning; other players remain unverified. Subtitle output is untrusted content and must not be inserted into HTML without appropriate escaping. Generating transcript files and integrating subtitles into an ASR pipeline are not implemented yet.
+`autopodcast.captions.render_srt(transcript)` and `render_vtt(transcript)` render a validated transcript's **raw** segment text in chronological order without writing files or changing the transcript. They format integer-millisecond timestamps and remove blank lines so transcript text cannot create additional cues. SRT preserves ordinary text, including `&`, without HTML-entity escaping; because SRT has no reliably portable literal-markup escape, it rejects `<` and `>` (including timing arrows) rather than changing or interpreting them. WebVTT escapes `&`, `<` and `>`. Both renderers reject braces (`{` and `}`) and backslashes because FFmpeg/libass can consume literal braced text or interpret ASS positioning and escape sequences. They also reject blank or zero-duration cues and unsupported control characters. These checks are a conservative compatibility change: some inputs previously accepted now raise `ValueError`; the original transcript is unchanged. WebVTT can be used for literal angle brackets, but neither format accepts braces or backslashes. FFmpeg/libass rendering tests check literal ampersands and ASS positioning; other players remain unverified. Subtitle output is untrusted content and must not be inserted into HTML without appropriate escaping. The transcription CLI persists JSON only; it does not yet publish SRT or WebVTT files.
 
 ## Configuration and safety
 

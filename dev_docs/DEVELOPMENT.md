@@ -13,7 +13,7 @@
 | Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
 | Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
 
-Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The first CPU model comparison uses X-ASR zh-en and multilingual Whisper in sherpa-onnx. The locked `asr` extra supplies faster-whisper for the optional Whisper runtime comparison. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
+Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra and an explicitly provisioned X-ASR model on x86_64 Linux. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
 ## Bootstrap: first implementation change
 
@@ -31,7 +31,9 @@ uv sync --locked                         # core + development tools
 ffmpeg -version
 ffprobe -version
 make check
-# Only for the existing optional faster-whisper experiment (not sherpa-onnx):
+# Only when authorized and needed, install the experimental CLI runtime:
+uv sync --locked --extra sherpa
+# Or install the separate optional faster-whisper experiment:
 uv sync --locked --extra asr
 ```
 

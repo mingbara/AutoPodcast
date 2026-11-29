@@ -6,8 +6,12 @@ from typing import Annotated
 
 import typer
 
+from autopodcast.asr import ASRError
+from autopodcast.audio import AudioError
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.test_data_cli import test_data
+from autopodcast.transcription import TranscriptionOutputError, check_output_path, transcribe_file
+from autopodcast.xasr import XASRBackend
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
@@ -50,6 +54,37 @@ def ingest(
                 "path": str(result.path),
                 "reused": result.reused,
                 "cleanup_warning": result.cleanup_warning,
+            }
+        )
+    )
+
+
+@app.command()
+def transcribe(
+    source: Annotated[Path, typer.Argument(help="Local audio file to transcribe.")],
+    model_dir: Annotated[Path, typer.Option(help="Directory containing the pinned X-ASR model.")],
+    output: Annotated[Path, typer.Option(help="New transcript JSON file; never overwritten.")],
+    data_dir: Annotated[
+        Path, typer.Option(help="Trusted local audio storage; defaults to ./data.")
+    ] = Path("data"),
+) -> None:
+    """Transcribe local audio with the provisioned X-ASR model on CPU."""
+    try:
+        check_output_path(output)
+        backend = XASRBackend(model_dir)
+        audio, transcript = transcribe_file(source, output, data_dir, backend)
+    except (ASRError, AudioError, IngestionError, TranscriptionOutputError) as exc:
+        typer.echo(f"Transcription failed: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        json.dumps(
+            {
+                "audio_sha256": audio.sha256,
+                "transcript_id": transcript.transcript_id,
+                "output": str(output),
+                "segments": len(transcript.segments),
+                "reused_audio": audio.reused,
+                "cleanup_warning": audio.cleanup_warning,
             }
         )
     )

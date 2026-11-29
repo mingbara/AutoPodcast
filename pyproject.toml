@@ -14,6 +14,10 @@ dependencies = [
 
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.1,<2"]
+sherpa = [
+    "numpy>=2,<3",
+    "sherpa-onnx==1.13.8; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 test-data = ["pyarrow>=19,<27"]
 
 [project.scripts]
