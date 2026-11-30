@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -50,6 +51,47 @@ def decode_pcm(
     The caller must leave SIGCHLD at its default disposition and flags and must
     not reap the decoder through another thread or a native signal handler.
     """
+    return _decode_source(source, max_input_bytes, max_output_bytes, timeout_seconds)
+
+
+def decode_pcm_chunks(
+    source: Path,
+    on_chunk: Callable[[bytes], None],
+    *,
+    chunk_bytes: int = 20 * 32_000,
+    max_input_bytes: int = 1024 * 1024 * 1024,
+    max_output_bytes: int = 12 * 60 * 60 * 32_000,
+    timeout_seconds: float = 86_400,
+) -> None:
+    """Decode into bounded 16 kHz PCM windows, calling ``on_chunk`` synchronously.
+
+    The callback may run before FFmpeg has successfully exited; callers must not
+    publish results until this function returns. Full windows are followed by at
+    most one shorter, sample-aligned final window. The deadline includes time
+    spent in the callback but cannot interrupt it. Process isolation, trusted
+    directories and external supervision have the same requirements as
+    ``decode_pcm``. No temporary PCM file is written by this function.
+    """
+    if (
+        not callable(on_chunk)
+        or type(chunk_bytes) is not int
+        or not 0 < chunk_bytes <= 64 * 1024 * 1024
+        or chunk_bytes % 32
+    ):
+        raise ValueError("Chunk size must be a positive whole millisecond within 64 MiB")
+    _decode_source(
+        source, max_input_bytes, max_output_bytes, timeout_seconds, on_chunk, chunk_bytes
+    )
+
+
+def _decode_source(
+    source: Path,
+    max_input_bytes: int,
+    max_output_bytes: int,
+    timeout_seconds: float,
+    on_chunk: Callable[[bytes], None] | None = None,
+    chunk_bytes: int = 0,
+) -> bytes:
     if sys.platform != "linux":
         raise AudioError("Audio decoding currently requires Linux")
     if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
@@ -65,6 +107,17 @@ def decode_pcm(
     ):
         raise ValueError("Audio limits must be positive and finite")
 
+    callback_failure: OSError | None = None
+
+    def invoke_callback(pcm: bytes) -> None:
+        nonlocal callback_failure
+        assert on_chunk is not None
+        try:
+            on_chunk(pcm)
+        except OSError as exc:
+            callback_failure = exc
+            raise
+
     try:
         fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         active_error: BaseException | None = None
@@ -72,7 +125,9 @@ def decode_pcm(
             metadata = os.fstat(fd)
             if not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= max_input_bytes:
                 raise AudioError("Audio must be a non-empty regular file within the input limit")
-            return _decode(fd, max_output_bytes, timeout_seconds)
+            if on_chunk is None:
+                return _decode(fd, max_output_bytes, timeout_seconds)
+            return _decode(fd, max_output_bytes, timeout_seconds, invoke_callback, chunk_bytes)
         except BaseException as exc:
             active_error = exc
             raise
@@ -85,6 +140,8 @@ def decode_pcm(
                     raise
                 active_error.add_note(_FILE_CLEANUP_NOTE)
     except OSError as exc:
+        if exc is callback_failure:
+            raise
         error = AudioError("Local audio I/O failed")
         for note in getattr(exc, "__notes__", ()):
             if note in _SAFE_CLEANUP_NOTES:
@@ -92,7 +149,13 @@ def decode_pcm(
         raise error from None
 
 
-def _decode(audio: int, limit: int, timeout: float) -> bytes:
+def _decode(
+    audio: int,
+    limit: int,
+    timeout: float,
+    on_chunk: Callable[[bytes], None] | None = None,
+    chunk_bytes: int = 0,
+) -> bytes:
     command = [
         "ffmpeg",
         "-nostdin",
@@ -134,6 +197,7 @@ def _decode(audio: int, limit: int, timeout: float) -> bytes:
         raise AudioError("Cannot start FFmpeg") from None
     assert process.stdout is not None
     result = bytearray()
+    total_bytes = 0
     active_error: BaseException | None = None
     try:
         selector = selectors.DefaultSelector()
@@ -144,12 +208,20 @@ def _decode(audio: int, limit: int, timeout: float) -> bytes:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not selector.select(remaining):
                     raise AudioError("Audio decoding timed out")
-                chunk = os.read(process.stdout.fileno(), min(65536, limit + 1 - len(result)))
+                chunk = os.read(process.stdout.fileno(), min(65536, limit + 1 - total_bytes))
                 if not chunk:
                     break
-                result.extend(chunk)
-                if len(result) > limit:
+                total_bytes += len(chunk)
+                if total_bytes > limit:
                     raise AudioError("Decoded audio exceeds the output limit")
+                result.extend(chunk)
+                if on_chunk is not None:
+                    while len(result) >= chunk_bytes:
+                        window = bytes(result[:chunk_bytes])
+                        del result[:chunk_bytes]
+                        on_chunk(window)
+                        if time.monotonic() >= deadline:
+                            raise AudioError("Audio decoding timed out")
         except BaseException as exc:
             selector_error = exc
             raise
@@ -177,10 +249,16 @@ def _decode(audio: int, limit: int, timeout: float) -> bytes:
         if (
             status.si_code != os.CLD_EXITED
             or status.si_status != 0
-            or not result
-            or len(result) % 2
+            or not total_bytes
+            or total_bytes % 2
         ):
             raise AudioError("Audio decoding failed or produced invalid PCM")
+        if on_chunk is not None:
+            if result:
+                on_chunk(bytes(result))
+                if time.monotonic() >= deadline:
+                    raise AudioError("Audio decoding timed out")
+            return b""
         return bytes(result)
     except BaseException as exc:
         active_error = exc

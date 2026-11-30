@@ -6,10 +6,17 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from autopodcast.asr import ASRBackend, transcribe_pcm
-from autopodcast.audio import decode_pcm
+from autopodcast.asr import (
+    MAX_SEGMENTS,
+    MAX_TRANSCRIPT_CHARS,
+    ASRBackend,
+    ASRBackendError,
+    ASRResultError,
+    transcribe_pcm,
+)
+from autopodcast.audio import AudioError, decode_pcm_chunks
 from autopodcast.ingestion import IngestedFile, ingest_file
-from autopodcast.transcript import Transcript
+from autopodcast.transcript import Transcript, TranscriptSegment
 
 _LOG = logging.getLogger(__name__)
 
@@ -64,9 +71,45 @@ def transcribe_file(
     """
     check_output_path(output)
     audio = ingest_file(source, data_dir, max_bytes=1024 * 1024 * 1024)
-    pcm = decode_pcm(audio.path)
-    transcript = transcribe_pcm(
-        pcm, backend, episode_id=f"sha256:{audio.sha256}", transcript_id=f"tr-{uuid4().hex}"
+    episode_id = f"sha256:{audio.sha256}"
+    transcript_id = f"tr-{uuid4().hex}"
+    model_id: str | None = None
+    segments: list[TranscriptSegment] = []
+    offset_ms = 0
+    total_chars = 0
+
+    def consume(pcm: bytes) -> None:
+        nonlocal offset_ms, model_id, total_chars
+        part = transcribe_pcm(pcm, backend, episode_id=episode_id, transcript_id=transcript_id)
+        if model_id is None:
+            model_id = part.asr_model
+        elif model_id != part.asr_model:
+            raise ASRBackendError("ASR backend model changed during transcription")
+        for segment in part.segments:
+            total_chars += len(segment.raw_text)
+            if len(segments) >= MAX_SEGMENTS:
+                raise ASRResultError("ASR backend returned too many segments")
+            if total_chars > MAX_TRANSCRIPT_CHARS:
+                raise ASRResultError("ASR backend returned too much text")
+            segments.append(
+                TranscriptSegment(
+                    id=f"segment-{len(segments) + 1}",
+                    start_ms=offset_ms + segment.start_ms,
+                    end_ms=offset_ms + segment.end_ms,
+                    raw_text=segment.raw_text,
+                )
+            )
+        offset_ms += len(pcm) // 32
+
+    decode_pcm_chunks(audio.path, consume)
+    if model_id is None:
+        raise AudioError("Audio decoding produced no PCM windows")
+    transcript = Transcript(
+        schema_version="1.0",
+        episode_id=episode_id,
+        transcript_id=transcript_id,
+        asr_model=model_id,
+        segments=segments,
     )
     _publish(output, transcript)
     return audio, transcript
