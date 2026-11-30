@@ -61,6 +61,8 @@ class XASRBackend:
     """CPU X-ASR; each returned interval is an audio window, not a sentence."""
 
     model_id = MODEL_ID
+    # Bump this value whenever model files, runtime or inference settings change.
+    checkpoint_key = "xasr-2026-06-03-sherpa-1.13.8-cpu-greedy-threads2-v1"
 
     def __init__(self, model_dir: Path) -> None:
         _verify_model(model_dir)

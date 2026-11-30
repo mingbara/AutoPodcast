@@ -49,6 +49,19 @@ systemd-run --user --wait --pipe -p PrivateNetwork=yes --working-directory="$PWD
 
 The CLI streams fixed, non-overlapping 20-second PCM windows to the backend instead of retaining the entire decoded recording. It bounds the source at 1 GiB, decoded audio at 12 hours and metadata inspection, decoding plus callback elapsed time at 24 hours; the latter is not a hard deadline because it cannot interrupt a stuck backend or blocked OS operation. See the other [decoding limitations](#local-audio-decoding). Transcript text and segment metadata are retained in memory within the ASR result limits. Each non-empty X-ASR segment's timestamps are **window bounds**, not verified word or sentence boundaries; cuts can miss or duplicate recognition around a boundary. No timestamps are synthesized from token emissions. The JSON is published only after decoding and all windows succeed. The `transcribe` command does not generate subtitles, corrected text, summaries or notes; use the separate [subtitle command](#subtitle-export) on the saved JSON. Model selection and terminology prompts are not yet available. Future adapters can implement the same `ASRBackend` boundary without changing the orchestration. Long recordings, memory consumption of native libraries and three-hour operational resilience still require separate validation.
 
+### Optional transcription checkpoint
+
+To retain completed windows for a later restart, create a **dedicated private directory** and pass the same checkpoint path each time (the filename must be `checkpoint.sqlite3`):
+
+```sh
+mkdir -p -m 700 ./data/my-job
+uv run --locked --offline --extra sherpa podcast-ai transcribe /path/to/episode.mp3 \
+  --model-dir /path/to/model --data-dir ./data --output ./data/transcript.json \
+  --checkpoint ./data/my-job/checkpoint.sqlite3
+```
+
+The original audio, pinned backend identity and processing settings must match. On restart FFmpeg decodes from the beginning and each cached window's PCM hash is checked before ASR is skipped; changed decoding is rejected rather than silently reused. The final JSON is published only after full decoding and validation, and is never overwritten. Checkpoints contain raw transcript text; protect and remove the **whole dedicated directory** when no longer needed, including SQLite journal and lock files. Existing checkpoint files must be private and not hardlinked. Only one writer is supported; the directory must be trusted against concurrent modification. SQLite transactions support ordinary process interruption, not guaranteed recovery from power failure or disk corruption. Automatic retries, cross-machine recovery and interruption drills on a real long episode remain unverified. An output inside the content-addressed `data/audio` directory is rejected.
+
 The opt-in real-model smoke test requires explicit consent for the specified local audio; it copies audio and transcript into a temporary private directory that it removes on normal completion. For example, with the runtime and model already provisioned:
 
 ```sh

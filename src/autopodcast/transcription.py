@@ -2,6 +2,8 @@
 
 import logging
 import os
+import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -13,9 +15,11 @@ from autopodcast.asr import (
     ASRBackend,
     ASRBackendError,
     ASRResultError,
+    ASRSegment,
     transcribe_pcm,
 )
 from autopodcast.audio import AudioError, decode_pcm_chunks
+from autopodcast.checkpoint import Checkpoint, CheckpointError
 from autopodcast.ingestion import IngestedFile, ingest_file
 from autopodcast.transcript import Transcript, TranscriptSegment
 
@@ -60,8 +64,27 @@ def transcribe_file(
     return result.audio, result.transcript
 
 
+def _check_checkpoint_paths(checkpoint: Path, protected: tuple[Path, ...]) -> None:
+    # SQLite and our advisory lock own these names; never let them alias data.
+    for suffix in ("", ".lock", "-journal", "-wal", "-shm"):
+        candidate = Path(str(checkpoint) + suffix)
+        for path in protected:
+            if candidate.resolve() == path.resolve():
+                raise CheckpointError("Checkpoint or sidecar conflicts with input or output")
+            try:
+                if os.path.samefile(candidate, path):
+                    raise CheckpointError("Checkpoint or sidecar conflicts with input or output")
+            except FileNotFoundError:
+                pass
+
+
 def transcribe_file_with_info(
-    source: Path, output: Path, data_dir: Path, backend: ASRBackend
+    source: Path,
+    output: Path,
+    data_dir: Path,
+    backend: ASRBackend,
+    *,
+    checkpoint_path: Path | None = None,
 ) -> TranscriptionResult:
     """Ingest, decode, transcribe and publish JSON without overwriting existing files.
 
@@ -69,17 +92,41 @@ def transcribe_file_with_info(
     bounded in memory and is not an operating-system sandbox.
     """
     check_output_path(output)
+    if output.resolve().parent == (data_dir / "audio").resolve():
+        raise TranscriptionOutputError("Output must not be inside the audio storage directory")
     audio = ingest_file(source, data_dir, max_bytes=1024 * 1024 * 1024)
     episode_id = f"sha256:{audio.sha256}"
     transcript_id = f"tr-{uuid4().hex}"
     model_id: str | None = None
+    checkpoint: Checkpoint | None = None
     segments: list[TranscriptSegment] = []
     offset_ms = 0
     total_chars = 0
 
     def consume(pcm: bytes) -> None:
         nonlocal offset_ms, model_id, total_chars
-        part = transcribe_pcm(pcm, backend, episode_id=episode_id, transcript_id=transcript_id)
+        cached = checkpoint.get(pcm) if checkpoint is not None else None
+        if cached is not None:
+            if cached.episode_id != episode_id or cached.asr_model != backend.model_id:
+                raise CheckpointError("Checkpoint window identity does not match")
+
+            cached_segments = cached.segments
+
+            class CachedBackend:
+                @property
+                def model_id(self) -> str:
+                    return backend.model_id
+
+                def transcribe(self, samples: bytes) -> Sequence[ASRSegment]:
+                    return [ASRSegment(s.start_ms, s.end_ms, s.raw_text) for s in cached_segments]
+
+            part = transcribe_pcm(
+                pcm, CachedBackend(), episode_id=episode_id, transcript_id=transcript_id
+            )
+        else:
+            part = transcribe_pcm(pcm, backend, episode_id=episode_id, transcript_id=transcript_id)
+            if checkpoint is not None:
+                checkpoint.put(pcm, part)
         if model_id is None:
             model_id = part.asr_model
         elif model_id != part.asr_model:
@@ -100,17 +147,34 @@ def transcribe_file_with_info(
             )
         offset_ms += len(pcm) // 32
 
-    decode_info = decode_pcm_chunks(audio.path, consume)
-    if not decode_info.duration_checked:
-        _LOG.warning("Audio duration metadata unavailable; completeness could not be checked")
-    if model_id is None:
-        raise AudioError("Audio decoding produced no PCM windows")
-    transcript = Transcript(
-        schema_version="1.0",
-        episode_id=episode_id,
-        transcript_id=transcript_id,
-        asr_model=model_id,
-        segments=segments,
-    )
-    _publish(output, transcript)
-    return TranscriptionResult(audio, transcript, decode_info.duration_checked)
+    try:
+        if checkpoint_path is not None:
+            _check_checkpoint_paths(checkpoint_path, (source, output, audio.path))
+            key = getattr(backend, "checkpoint_key", None)
+            if not isinstance(key, str) or not key or len(key) > 256:
+                raise CheckpointError("Backend does not support checkpoint identity")
+            checkpoint = Checkpoint(checkpoint_path, audio.sha256, key)
+        try:
+            decode_info = decode_pcm_chunks(audio.path, consume)
+            if checkpoint is not None:
+                checkpoint.finish()
+            if not decode_info.duration_checked:
+                _LOG.warning(
+                    "Audio duration metadata unavailable; completeness could not be checked"
+                )
+            if model_id is None:
+                raise AudioError("Audio decoding produced no PCM windows")
+            transcript = Transcript(
+                schema_version="1.0",
+                episode_id=episode_id,
+                transcript_id=transcript_id,
+                asr_model=model_id,
+                segments=segments,
+            )
+            _publish(output, transcript)
+            return TranscriptionResult(audio, transcript, decode_info.duration_checked)
+        finally:
+            if checkpoint is not None:
+                checkpoint.close()
+    except (OSError, sqlite3.Error):
+        raise CheckpointError("Checkpoint storage failed") from None

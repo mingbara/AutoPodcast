@@ -8,6 +8,7 @@ import typer
 
 from autopodcast.asr import ASRError
 from autopodcast.audio import AudioError
+from autopodcast.checkpoint import CheckpointError
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
@@ -77,14 +78,19 @@ def transcribe(
     data_dir: Annotated[
         Path, typer.Option(help="Trusted local audio storage; defaults to ./data.")
     ] = Path("data"),
+    checkpoint: Annotated[
+        Path | None, typer.Option(help="Private checkpoint file for resume.")
+    ] = None,
 ) -> None:
     """Transcribe local audio with the provisioned X-ASR model on CPU."""
     try:
         check_output_path(output)
         backend = XASRBackend(model_dir)
-        result = transcribe_file_with_info(source, output, data_dir, backend)
+        result = transcribe_file_with_info(
+            source, output, data_dir, backend, checkpoint_path=checkpoint
+        )
         audio, transcript = result.audio, result.transcript
-    except (ASRError, AudioError, IngestionError, TranscriptionOutputError) as exc:
+    except (ASRError, AudioError, CheckpointError, IngestionError, TranscriptionOutputError) as exc:
         typer.echo(f"Transcription failed: {exc}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(
