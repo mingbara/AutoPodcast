@@ -137,6 +137,11 @@ def episode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Episode:
 
 def test_transcribe_prepare_import_export_and_reuse(episode: Episode) -> None:
     original = episode.transcript.read_bytes()
+    for suffix, separator in ((".srt", ","), (".vtt", ".")):
+        output = episode.transcript.with_suffix(suffix)
+        command("subtitles", str(episode.transcript), "--output", str(output))
+        text = output.read_text(encoding="utf-8")
+        assert f"00:00:00{separator}010 --> 00:00:00{separator}450\n今天討論 AI。" in text
     receipt = json.loads(episode.export())
     note = episode.base
     assert receipt == {"path": str(note), "reused": False}

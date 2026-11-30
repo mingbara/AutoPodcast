@@ -5,19 +5,17 @@ import json
 import os
 import re
 import shutil
-import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
+from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
 from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 from autopodcast.transcript import Transcript
 
-_TRANSCRIPT_LIMIT = 8 * 1024 * 1024
 _RESPONSE_LIMIT = 512 * 1024
 _CHUNK_BYTES = 8000
 _PROMPT = """# Manual summary task (manual-2)
@@ -33,52 +31,17 @@ identities, verify external facts, or invent timestamps. Empty optional sections
 
 
 def _read(path: Path, limit: int) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise SummaryError("Input is not a regular file within the size limit")
-        data = stream.read(limit + 1)
-        if len(data) > limit:
-            raise SummaryError("Input exceeds the size limit")
-        return data
-
-
-def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(items)
-    if len(result) != len(items):
-        raise ValueError("Duplicate JSON key")
-    return result
-
-
-def _invalid_constant(_: str) -> NoReturn:
-    raise ValueError("Invalid JSON constant")
-
-
-def _check_unicode(value: object) -> None:
-    """json.loads accepts escaped lone surrogates, even in object keys."""
-    if isinstance(value, str):
-        value.encode("utf-8")
-    elif isinstance(value, list):
-        for item in value:
-            _check_unicode(item)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            key.encode("utf-8")
-            _check_unicode(item)
+    try:
+        return read_bounded(path, limit)
+    except JSONInputError as exc:
+        raise SummaryError(str(exc)) from None
 
 
 def _parse[T: BaseModel](model: type[T], data: bytes) -> T:
     try:
-        obj = json.loads(
-            data.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_invalid_constant
-        )
-        _check_unicode(obj)
-        return model.model_validate(obj, strict=True)
-    except UnicodeError:
-        raise SummaryError(f"Invalid Unicode in {model.__name__} JSON") from None
-    except (ValueError, RecursionError):
-        raise SummaryError(f"Invalid {model.__name__} JSON or unsupported schema") from None
+        return parse_json(model, data)
+    except JSONInputError as exc:
+        raise SummaryError(str(exc)) from None
 
 
 def _json(value: object) -> bytes:
@@ -127,7 +90,7 @@ def _package_content(transcript: Transcript) -> tuple[bytes, list[str]]:
 
 
 def prepare(transcript_path: Path, data_dir: Path, language: str) -> Package:
-    data = _read(transcript_path, _TRANSCRIPT_LIMIT)
+    data = _read(transcript_path, TRANSCRIPT_JSON_LIMIT)
     transcript = _parse(Transcript, data)
     rows, chunks = _package_content(transcript)
     task_id = f"task_{uuid4().hex}"
@@ -177,7 +140,7 @@ def _load_task(
     if root.is_symlink() or task.is_symlink():
         raise SummaryError("Task store must not be a symlink")
     manifest = _parse(Manifest, _read(task / "manifest.json", 32768))
-    data = _read(transcript_path, _TRANSCRIPT_LIMIT)
+    data = _read(transcript_path, TRANSCRIPT_JSON_LIMIT)
     if manifest.task_id != task_id or hashlib.sha256(data).hexdigest() != manifest.transcript_hash:
         raise SummaryError("Original transcript hash or local task identity mismatch")
     transcript = _parse(Transcript, data)

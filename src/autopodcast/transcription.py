@@ -2,11 +2,11 @@
 
 import logging
 import os
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from autopodcast.artifacts import publish_new_file
 from autopodcast.asr import (
     MAX_SEGMENTS,
     MAX_TRANSCRIPT_CHARS,
@@ -43,30 +43,13 @@ def check_output_path(output: Path) -> None:
 
 def _publish(output: Path, transcript: Transcript) -> None:
     """Write a private temporary file then atomically link without replacing data."""
-    temp_path: Path | None = None
+    contents = transcript.model_dump_json(indent=2, ensure_ascii=False) + "\n"
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=output.parent, delete=False
-        ) as f:
-            temp_path = Path(f.name)
-            f.write(transcript.model_dump_json(indent=2, ensure_ascii=False))
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.link(temp_path, output)
+        publish_new_file(output, contents.encode("utf-8"))
     except FileExistsError:
         raise TranscriptionOutputError("Output already exists; choose a new path") from None
     except OSError:
         raise TranscriptionOutputError("Cannot publish transcript") from None
-    finally:
-        if temp_path is not None:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                # May leave a private temporary file; do not mask the primary outcome.
-                _LOG.warning(
-                    "Transcript temporary file cleanup failed; manual cleanup may be required"
-                )
 
 
 def transcribe_file(

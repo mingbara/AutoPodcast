@@ -9,7 +9,9 @@ import typer
 from autopodcast.asr import ASRError
 from autopodcast.audio import AudioError
 from autopodcast.ingestion import IngestionError, ingest_file
+from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
+from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import SummaryError
 from autopodcast.summary_cli import app as summary_app
 from autopodcast.test_data_cli import test_data
@@ -98,6 +100,23 @@ def transcribe(
             }
         )
     )
+
+
+@app.command("subtitles")
+def subtitles_command(
+    transcript: Annotated[Path, typer.Argument(help="Existing transcript JSON.")],
+    output: Annotated[Path, typer.Option(help="New .srt or .vtt file in a private directory.")],
+) -> None:
+    """Write subtitles from an existing transcript without running ASR."""
+    try:
+        write_subtitles(transcript, output)
+    except (JSONInputError, SubtitleFileError, OSError) as exc:
+        message = (
+            "Cannot read transcript or write subtitles" if isinstance(exc, OSError) else str(exc)
+        )
+        typer.echo(f"Subtitle export failed: {message}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps({"output": str(output)}))
 
 
 @app.command("export")
