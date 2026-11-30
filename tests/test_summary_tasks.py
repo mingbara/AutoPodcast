@@ -77,6 +77,7 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Task:
     assert receipt["size_bytes"] == sum(p.stat().st_size for p in package.iterdir())
     manifest = json.loads((package / "manifest.json").read_bytes())
     assert manifest["transcript_hash"] == hashlib.sha256(original).hexdigest()
+    assert (manifest["schema_version"], manifest["prompt_version"]) == ("2.0", "manual-2")
     assert manifest["transcript_id"] == "tr_001" and manifest["chunk_ids"] == ["c001"]
     assert json.loads((package / "summary.schema.json").read_bytes()) == Summary.model_json_schema()
     rows = [json.loads(line) for line in (package / "transcript.jsonl").read_bytes().splitlines()]
@@ -91,9 +92,12 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Task:
     }
     summary.update(
         coverage={"status": "complete", "chunk_ids": ["c001"]},
-        tldr="討論 AI",
-        executive_summary="摘要",
-        detailed_summary="摘要",
+        tldr=[{"text": "討論 AI", "segment_ids": ["s0001"]}],
+        executive_summary=[{"text": "摘要", "segment_ids": ["s0001"]}],
+        detailed_summary=[
+            {"text": "先談 AI", "segment_ids": ["s0001"]},
+            {"text": "然後轉到下一段", "segment_ids": ["s0002"]},
+        ],
         chapters=[],
         key_points=[{"text": "討論 AI", "segment_ids": ["s0001"]}],
         concepts=[],
@@ -114,10 +118,13 @@ def test_manual_round_trip_and_no_overwrite(task: Task) -> None:
     result = json.loads(output.read_bytes())
     assert result == {
         "summary": task.summary,
-        "locations": [{"segment_id": "s0001", "start_ms": 1500, "end_ms": 8200}],
+        "locations": [
+            {"segment_id": "s0001", "start_ms": 1500, "end_ms": 8200},
+            {"segment_id": "s0002", "start_ms": 9000, "end_ms": 10000},
+        ],
     }
     assert task.transcript.read_bytes() == task.original
-    task.summary["tldr"] = "another response"
+    task.summary["tldr"][0]["text"] = "another response"
     write_json(task.response, task.summary)
     assert "already exists" in task.run_import(ok=False)
     assert json.loads(output.read_bytes()) == result
@@ -126,7 +133,7 @@ def test_manual_round_trip_and_no_overwrite(task: Task) -> None:
 @pytest.mark.parametrize(
     ("field", "bad"),
     [
-        ("schema_version", "2.0"),
+        ("schema_version", "1.0"),
         ("episode_id", "ep_002"),
         ("task_id", "task_" + "1" * 32),
         ("transcript_hash", "a" * 64),
@@ -169,8 +176,84 @@ def test_invalid_input_is_bounded(task: Task, data: bytes) -> None:
     assert not (task.package / "validated.json").exists()
 
 
+@pytest.mark.parametrize("section", ["tldr", "executive_summary", "detailed_summary"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "claim [s9999]",
+        [],
+        [{"text": "claim [s0001]"}],
+        [{"text": "claim", "segment_ids": []}],
+        [
+            {"text": "valid", "segment_ids": ["s0001"]},
+            {"text": "invalid", "segment_ids": ["s9999"]},
+        ],
+        [{"text": "duplicate", "segment_ids": ["s0001", "s0001"]}],
+    ],
+)
+def test_each_core_paragraph_requires_resolvable_evidence(
+    task: Task, section: str, bad: object
+) -> None:
+    task.summary[section] = bad  # key_points still has a valid citation
+    write_json(task.response, task.summary)
+    assert "Summary task failed:" in task.run_import(ok=False)
+    assert not (task.package / "validated.json").exists()
+
+
+def test_legacy_manifest_is_rejected_without_rewriting(task: Task) -> None:
+    path = task.package / "manifest.json"
+    m = json.loads(path.read_bytes())
+    m.update(schema_version="1.0", prompt_version="manual-1")
+    write_json(path, m)
+    before = path.read_bytes()
+    assert "unsupported schema" in task.run_import(ok=False)
+    assert path.read_bytes() == before
+    assert not (task.package / "validated.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("raw_text", "sensitive\ud800"),
+        ("speaker", "sensitive\udfff"),
+        ("words", [{"sensitive\ud800": 1}]),
+        ("words", [{"nested": ["sensitive\ud800"]}]),
+    ],
+)
+def test_prepare_rejects_unpaired_surrogates(tmp_path: Path, field: str, value: object) -> None:
+    source = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source["segments"][0][field] = value
+    src = tmp_path / "source.json"
+    src.write_bytes(json.dumps(source, ensure_ascii=True).encode("ascii"))
+    store = tmp_path / "data"
+    assert call("prepare", str(src), "--data-dir", str(store), ok=False).strip() == (
+        "Summary task failed: Invalid Unicode in Transcript JSON"
+    )
+    assert not store.exists()
+
+
+def test_import_rejects_unpaired_surrogates(task: Task) -> None:
+    task.summary["tldr"][0]["text"] = "sensitive\ud800"
+    task.response.write_bytes(json.dumps(task.summary, ensure_ascii=True).encode("ascii"))
+    assert (
+        task.run_import(ok=False).strip() == "Summary task failed: Invalid Unicode in Summary JSON"
+    )
+    assert not (task.package / "validated.json").exists()
+
+
+def test_prepare_retains_escaped_astral_character_and_literal_escape(tmp_path: Path) -> None:
+    source = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    text = "🎙️ and literal " + r"\ud800"
+    source["segments"][0]["raw_text"] = text
+    src = tmp_path / "source.json"
+    src.write_bytes(json.dumps(source, ensure_ascii=True).encode("ascii"))
+    receipt = json.loads(call("prepare", str(src), "--data-dir", str(tmp_path / "data")))
+    row = json.loads((Path(receipt["package"]) / "transcript.jsonl").read_bytes())
+    assert row["raw_text"] == text
+
+
 def test_ambiguous_duplicate_keys_rejected(task: Task) -> None:
-    task.response.write_bytes(b'{"tldr":"wrong",' + task.response.read_bytes()[1:])
+    task.response.write_bytes(b'{"tldr":[],' + task.response.read_bytes()[1:])
     task.run_import(ok=False)
     assert not (task.package / "validated.json").exists()
 

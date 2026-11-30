@@ -25,8 +25,8 @@ class Contract(BaseModel):
 
 
 class Manifest(Contract):
-    schema_version: Literal["1.0"]
-    prompt_version: Literal["manual-1"]
+    schema_version: Literal["2.0"]
+    prompt_version: Literal["manual-2"]
     task_id: TaskID
     episode_id: ID
     transcript_id: ID
@@ -46,6 +46,9 @@ class Cited(Contract):
 
 class Point(Cited):
     text: Text
+
+
+CitedParagraphs = Annotated[list[Point], Field(min_length=1)]
 
 
 class Chapter(Cited):
@@ -73,17 +76,17 @@ class Quote(Cited):
 
 
 class Summary(Contract):
-    schema_version: Literal["1.0"]
+    schema_version: Literal["2.0"]
     task_id: TaskID
     episode_id: ID
     transcript_hash: Hash
     coverage: Coverage
     language: Language
-    tldr: Text
-    executive_summary: Text
-    detailed_summary: Text
+    tldr: CitedParagraphs
+    executive_summary: CitedParagraphs
+    detailed_summary: CitedParagraphs
     chapters: list[Chapter]
-    key_points: Annotated[list[Point], Field(min_length=1)]
+    key_points: CitedParagraphs
     concepts: list[Concept]
     claims: list[Claim]
     quotes: list[Quote]
@@ -94,6 +97,9 @@ class Summary(Contract):
 
     def citations(self) -> Iterator[list[str]]:
         for section in (
+            self.tldr,
+            self.executive_summary,
+            self.detailed_summary,
             self.chapters,
             self.key_points,
             self.concepts,
