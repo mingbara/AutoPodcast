@@ -9,6 +9,7 @@ import typer
 from autopodcast.asr import ASRError
 from autopodcast.audio import AudioError
 from autopodcast.ingestion import IngestionError, ingest_file
+from autopodcast.summary_cli import app as summary_app
 from autopodcast.test_data_cli import test_data
 from autopodcast.transcription import (
     TranscriptionOutputError,
@@ -19,6 +20,7 @@ from autopodcast.xasr import XASRBackend
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
+app.add_typer(summary_app, name="summary")
 
 
 @app.callback()

@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with a provisioned X-ASR model; summarization and Obsidian export are not implemented yet. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with a provisioned X-ASR model, prepare a local manual summary package and validate a returned summary. Automatic summarization and Obsidian export are not implemented yet. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
@@ -60,6 +60,23 @@ systemd-run --user --wait --pipe -p PrivateNetwork=yes --working-directory="$PWD
 ```
 
 The smoke test checks that the local CLI runs and produces nonempty, bounded windows. It is not an accuracy, full-episode, resilience or egress-audit gate.
+
+## Local manual summaries
+
+No model or provider login is needed. Keep the original transcript JSON unchanged and use private trusted directories. To create a package and then import a separately authored JSON response:
+
+```sh
+uv run --locked --offline podcast-ai summary prepare ./data/transcript.json --language zh-TW
+# Copy the task_id from the receipt. Author response.json according to the generated schema.
+uv run --locked --offline podcast-ai summary import "$TASK_ID" ./data/response.json \
+  --transcript ./data/transcript.json
+```
+
+Both commands accept `--data-dir` (default `./data`). Prepare writes `manifest.json`, `transcript.jsonl`, `prompt.md` and `summary.schema.json` in `summary-tasks/<task_id>/` under that directory. **The package contains raw transcript text.** Preparing it is not consent to share it. Neither command launches a provider or uploads anything; do not replace the retained local manifest with a returned one.
+
+Import binds the response to the task, episode, language and SHA-256 of the original file bytes. It rejects missing or extra chunks, unknown segment IDs, provider-supplied timestamp fields, and quotes not found in their single cited raw segment (case-sensitive after Unicode NFC and whitespace normalization). On success the new `validated.json` contains the response and a lookup of cited segment IDs to local time bounds, not word times. An invalid response can be corrected and retried; a successful result cannot be overwritten. These checks establish citation location and **reported** coverage, not factual accuracy, semantic support or proof that every chunk was read. Human review remains necessary.
+
+The initial manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Incremental map/reduce, provider automation, crash recovery and note export are not part of this command.
 
 ## Checks
 
