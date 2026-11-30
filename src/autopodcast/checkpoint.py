@@ -1,15 +1,21 @@
-"""Private, single-writer local ASR window checkpoints; not a job scheduler."""
+"""Private single-writer ASR checkpoints with atomic per-window publication.
+
+No SQLite files or sidecars are opened. Old SQLite checkpoints are not migrated:
+they cannot provide trustworthy hashes for previously saved results.
+"""
 
 import fcntl
 import hashlib
-import json
 import os
-import sqlite3
+import re
 import stat
+import tempfile
 from pathlib import Path
-from uuid import uuid4
+from typing import Annotated, Literal
 
-from autopodcast.json_input import parse_json
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from autopodcast.json_input import JSONInputError, parse_json
 from autopodcast.transcript import Transcript
 
 
@@ -17,124 +23,181 @@ class CheckpointError(ValueError):
     """Safe checkpoint failure without source or transcript payload."""
 
 
+Hash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+_MAX_RESULT_BYTES = 8 * 1024 * 1024
+_MAX_RECORD_BYTES = 12 * 1024 * 1024
+_WINDOW_NAME = re.compile(r"^(\d{8})\.json$")
+
+
+class Window(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[1]
+    index: int
+    pcm_hash: Hash
+    result_hash: Hash
+    transcript: str
+
+
+class Identity(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: Literal[3]
+    audio_sha256: Hash
+    backend: str
+    pcm: Literal["16000-mono-s16le-window-20000ms-v1"]
+
+
+_TEMP_PREFIX = ".autopodcast-checkpoint-"
+
+
+def _read(path: Path, limit: int) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
+            raise CheckpointError("Checkpoint files must be private regular files")
+        if info.st_nlink != 1:
+            # A kill after link but before temp cleanup leaves precisely one
+            # same-directory temporary alias. Do not delete it or follow symlinks.
+            aliases = 0
+            for sibling in path.parent.iterdir():
+                if sibling.name.startswith(_TEMP_PREFIX):
+                    meta = sibling.lstat()
+                    if stat.S_ISREG(meta.st_mode) and (meta.st_dev, meta.st_ino) == (
+                        info.st_dev,
+                        info.st_ino,
+                    ):
+                        aliases += 1
+            if info.st_nlink != 2 or aliases != 1:
+                raise CheckpointError("Checkpoint file has unexpected hardlinks")
+        if info.st_size > limit:
+            raise CheckpointError("Checkpoint file exceeds the size limit")
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise CheckpointError("Checkpoint file exceeds the size limit")
+        return data
+
+
+def _publish(path: Path, data: bytes) -> None:
+    # Never replace a competing entry. A killed writer may leave a private
+    # temporary alias, recognized by _read on the next run.
+    with tempfile.NamedTemporaryFile(prefix=_TEMP_PREFIX, dir=path.parent) as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+        os.link(file.name, path)
+
+
 class Checkpoint:
-    """SQLite transactions make each complete window reusable after process interruption."""
+    """One immutable result per window. An absent window is never a completed window."""
 
     def __init__(self, path: Path, audio_hash: str, backend_key: str) -> None:
         self.path = path
         self.lock_fd = -1
-        self.connection: sqlite3.Connection | None = None
         self.next_index = 0
+        self.windows = path.parent / "checkpoint-windows"
         try:
-            if path.name != "checkpoint.sqlite3" or not path.parent.is_dir() or path.is_symlink():
+            if path.name != "checkpoint.json" or not path.parent.is_dir() or path.is_symlink():
                 raise CheckpointError(
-                    "Checkpoint must be named checkpoint.sqlite3 in a trusted directory"
+                    "Checkpoint must be named checkpoint.json in a trusted directory"
                 )
-            if not os.path.lexists(path) and any(
-                os.path.lexists(str(path) + suffix) for suffix in ("-journal", "-wal", "-shm")
-            ):
-                raise CheckpointError("New checkpoint cannot use an occupied SQLite sidecar")
             self.lock_fd = os.open(
                 str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
             )
-            if not stat.S_ISREG(os.fstat(self.lock_fd).st_mode):
-                raise CheckpointError("Checkpoint lock must be a regular file")
+            metadata = os.fstat(self.lock_fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                raise CheckpointError("Checkpoint lock must be a regular file without hardlinks")
+            if stat.S_IMODE(metadata.st_mode) & 0o077:
+                raise CheckpointError("Checkpoint lock must be private")
             try:
                 fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise CheckpointError("Checkpoint is already in use") from None
-            fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            identity = Identity(
+                version=3,
+                audio_sha256=audio_hash,
+                backend=backend_key,
+                pcm="16000-mono-s16le-window-20000ms-v1",
+            )
             try:
-                metadata = os.fstat(fd)
-                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
-                    raise CheckpointError("Checkpoint must be a regular file without hardlinks")
-                if stat.S_IMODE(metadata.st_mode) & 0o077:
-                    raise CheckpointError(
-                        "Checkpoint permissions must not allow group or other access"
-                    )
-            finally:
-                os.close(fd)
-            self.connection = sqlite3.connect(path, timeout=0)
-            self.connection.execute("PRAGMA synchronous=FULL")
-            self.connection.execute("CREATE TABLE IF NOT EXISTS identity (value TEXT NOT NULL)")
-            self.connection.execute(
-                "CREATE TABLE IF NOT EXISTS windows "
-                "(idx INTEGER PRIMARY KEY, pcm_hash TEXT NOT NULL, transcript TEXT NOT NULL)"
-            )
-            identity = json.dumps(
-                {
-                    "version": 1,
-                    "audio_sha256": audio_hash,
-                    "backend": backend_key,
-                    "pcm": "16000-mono-s16le-window-20000ms-v1",
-                },
-                sort_keys=True,
-            )
-            rows = self.connection.execute("SELECT value FROM identity LIMIT 2").fetchall()
-            if not rows:
-                if self.connection.execute("SELECT 1 FROM windows LIMIT 1").fetchone():
+                self.windows.mkdir(mode=0o700)
+            except FileExistsError:
+                if self.windows.is_symlink() or not self.windows.is_dir():
+                    raise CheckpointError("Checkpoint windows must be a real directory") from None
+            if stat.S_IMODE(self.windows.stat().st_mode) & 0o077:
+                raise CheckpointError("Checkpoint windows directory must be private")
+            self.indices: set[int] = set()
+            for entry in self.windows.iterdir():
+                match = _WINDOW_NAME.fullmatch(entry.name)
+                if match:
+                    self.indices.add(int(match.group(1)))
+            if not os.path.lexists(path):
+                if self.indices:
                     raise CheckpointError("Checkpoint identity is missing for existing windows")
-                self.connection.execute("INSERT INTO identity VALUES (?)", (identity,))
-                self.connection.commit()
-            elif rows != [(identity,)]:
+                _publish(path, identity.model_dump_json().encode("utf-8"))
+            try:
+                existing = parse_json(Identity, _read(path, 8192))
+            except JSONInputError:
+                raise CheckpointError(
+                    "Unsupported or invalid checkpoint identity; start a new checkpoint"
+                ) from None
+            if existing != identity:
                 raise CheckpointError("Checkpoint input, backend or settings do not match")
-            self.transcript_id = "tr-" + uuid4().hex
         except BaseException:
             self.close()
             raise
 
     def close(self) -> None:
-        try:
-            if self.connection is not None:
-                self.connection.close()
-                self.connection = None
-        finally:
-            if self.lock_fd >= 0:
-                os.close(self.lock_fd)
-                self.lock_fd = -1
+        if self.lock_fd >= 0:
+            os.close(self.lock_fd)
+            self.lock_fd = -1
 
     def get(self, pcm: bytes) -> Transcript | None:
-        assert self.connection is not None
-        row = self.connection.execute(
-            "SELECT pcm_hash, length(CAST(transcript AS BLOB)) FROM windows WHERE idx = ?",
-            (self.next_index,),
-        ).fetchone()
-        if row is None:
-            if self.connection.execute(
-                "SELECT 1 FROM windows WHERE idx > ? LIMIT 1", (self.next_index,)
-            ).fetchone():
+        if self.next_index not in self.indices:
+            if any(index > self.next_index for index in self.indices):
                 raise CheckpointError("Checkpoint has missing windows")
             return None
-        if row[1] > 8 * 1024 * 1024:
-            raise CheckpointError("Checkpoint window exceeds the size limit")
-        if row[0] != hashlib.sha256(pcm).hexdigest():
-            raise CheckpointError("Checkpoint window PCM does not match current decoding")
+        path = self.windows / f"{self.next_index:08d}.json"
         try:
-            data = self.connection.execute(
-                "SELECT transcript FROM windows WHERE idx = ?", (self.next_index,)
-            ).fetchone()
-            assert data is not None
-            part = parse_json(Transcript, data[0].encode("utf-8"))
-        except (ValueError, UnicodeError, AttributeError):
+            record = parse_json(Window, _read(path, _MAX_RECORD_BYTES))
+            if (
+                record.index != self.next_index
+                or record.pcm_hash != hashlib.sha256(pcm).hexdigest()
+            ):
+                raise CheckpointError(
+                    "Checkpoint window PCM or index does not match current decoding"
+                )
+            raw = record.transcript.encode("utf-8")
+            if len(raw) > _MAX_RESULT_BYTES:
+                raise CheckpointError("Checkpoint window exceeds the size limit")
+            if hashlib.sha256(raw).hexdigest() != record.result_hash:
+                raise CheckpointError("Checkpoint window result hash mismatch")
+            part = parse_json(Transcript, raw)
+        except CheckpointError:
+            raise
+        except (ValueError, UnicodeError):
             raise CheckpointError("Checkpoint window is invalid") from None
         self.next_index += 1
         return part
 
     def put(self, pcm: bytes, part: Transcript) -> None:
-        assert self.connection is not None
         serialized = part.model_dump_json()
-        if len(serialized.encode("utf-8")) > 8 * 1024 * 1024:
+        raw = serialized.encode("utf-8")
+        if len(raw) > _MAX_RESULT_BYTES:
             raise CheckpointError("Checkpoint window exceeds the size limit")
-        self.connection.execute(
-            "INSERT INTO windows VALUES (?, ?, ?)",
-            (self.next_index, hashlib.sha256(pcm).hexdigest(), serialized),
+        record = Window(
+            schema_version=1,
+            index=self.next_index,
+            pcm_hash=hashlib.sha256(pcm).hexdigest(),
+            result_hash=hashlib.sha256(raw).hexdigest(),
+            transcript=serialized,
         )
-        self.connection.commit()
+        payload = record.model_dump_json().encode("utf-8")
+        if len(payload) > _MAX_RECORD_BYTES:
+            raise CheckpointError("Checkpoint window exceeds the size limit")
+        _publish(self.windows / f"{self.next_index:08d}.json", payload)
+        self.indices.add(self.next_index)
         self.next_index += 1
 
     def finish(self) -> None:
-        assert self.connection is not None
-        if self.connection.execute(
-            "SELECT 1 FROM windows WHERE idx >= ? LIMIT 1", (self.next_index,)
-        ).fetchone():
+        if any(index >= self.next_index for index in self.indices):
             raise CheckpointError("Checkpoint has windows beyond decoded audio")

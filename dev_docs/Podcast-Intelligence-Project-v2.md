@@ -304,7 +304,7 @@ DISCOVERED -> QUEUED -> DOWNLOADING -> PREPROCESSING
  -> VALIDATING -> SUMMARY_READY -> EXPORTING -> COMPLETED
 ```
 
-第一版本機轉錄可選擇單寫入者 SQLite checkpoint：按音檔 SHA256、後端與視窗設定識別，每個完成的 PCM 窗口分別提交。重啟會從頭解碼並核對 PCM hash，僅跳過匹配窗口的辨識；所有窗口和解碼成功後才發布逐字稿。這不是佇列、跨機恢復或電源故障保證；真實長集的中斷復原仍待驗證。
+本機轉錄可選擇單寫入者 checkpoint：按音檔 SHA256、後端與視窗設定識別，每個完成的 PCM 窗口以獨立檔案原子發布。重啟會從頭解碼並核對 PCM 與儲存結果的 hash，僅跳過匹配窗口的辨識；所有窗口和解碼成功後才發布逐字稿。新格式不開啟 SQLite 或操作其 sidecar，舊版 SQLite checkpoint 不自動遷移，須使用新目錄重新開始。這不是佇列、跨機恢復或電源故障保證；新版真實長集的中斷復原仍待驗證。
 
 任何階段可 FAILED_RETRYABLE、FAILED_PERMANENT、CANCELLED；人工狀態另有 WAITING_FOR_QUOTA、INVALID_RESPONSE。下載、ASR、摘要、匯出獨立 checkpoint，重試不重做已成功且 hash 相同的階段。Celery 以 stage + input hash + config version 做 idempotency key；工作 lease、heartbeat、timeout 防止卡死。指數退避加 jitter，最多 3 次自動重試；格式錯誤不盲目重試。人工上傳等待無限期或使用者取消。GPU worker concurrency=1，ASR 和 LLM 不同時載入，除非 benchmark 證明可行。
 

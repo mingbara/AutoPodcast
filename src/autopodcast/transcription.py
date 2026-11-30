@@ -76,6 +76,10 @@ def _check_checkpoint_paths(checkpoint: Path, protected: tuple[Path, ...]) -> No
                     raise CheckpointError("Checkpoint or sidecar conflicts with input or output")
             except FileNotFoundError:
                 pass
+    windows = (checkpoint.parent / "checkpoint-windows").resolve()
+    for path in protected:
+        if path.resolve() == windows or windows in path.resolve().parents:
+            raise CheckpointError("Checkpoint windows conflict with input or output")
 
 
 def transcribe_file_with_info(

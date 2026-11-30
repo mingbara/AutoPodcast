@@ -51,16 +51,16 @@ The CLI streams fixed, non-overlapping 20-second PCM windows to the backend inst
 
 ### Optional transcription checkpoint
 
-To retain completed windows for a later restart, create a **dedicated private directory** and pass the same checkpoint path each time (the filename must be `checkpoint.sqlite3`):
+To retain completed windows for a later restart, create a **dedicated private directory** and pass the same checkpoint path each time (the filename must be `checkpoint.json`):
 
 ```sh
 mkdir -p -m 700 ./data/my-job
 uv run --locked --offline --extra sherpa podcast-ai transcribe /path/to/episode.mp3 \
   --model-dir /path/to/model --data-dir ./data --output ./data/transcript.json \
-  --checkpoint ./data/my-job/checkpoint.sqlite3
+  --checkpoint ./data/my-job/checkpoint.json
 ```
 
-The original audio, pinned backend identity and processing settings must match. On restart FFmpeg decodes from the beginning and each cached window's PCM hash is checked before ASR is skipped; changed decoding is rejected rather than silently reused. The final JSON is published only after full decoding and validation, and is never overwritten. Checkpoints contain raw transcript text; protect and remove the **whole dedicated directory** when no longer needed, including SQLite journal and lock files. Existing checkpoint files must be private and not hardlinked. Only one writer is supported; the directory must be trusted against concurrent modification. SQLite transactions support ordinary process interruption, not guaranteed recovery from power failure or disk corruption. Automatic retries, cross-machine recovery and interruption drills on a real long episode remain unverified. An output inside the content-addressed `data/audio` directory is rejected.
+The original audio, pinned backend identity and processing settings must match. On restart FFmpeg decodes from the beginning and each cached window's PCM and serialized result hashes are checked before ASR is skipped; a mismatch is rejected rather than silently reused. The result hash detects accidental corruption, not malicious alteration of both data and hash. Checkpoint format 3 replaces the prior SQLite format: preserve old checkpoint files and start with a new directory; no automatic migration or revalidation of previously published transcripts is performed. The final JSON is published only after full decoding and validation, and is never overwritten. Checkpoints contain raw transcript text; protect and remove the **whole dedicated directory** when no longer needed, including the window directory and lock file. Existing checkpoint files must be private; unexpected hardlinks are rejected. A same-directory temporary hardlink left immediately after interrupted publication is recognized and retained. Only one writer is supported; the directory must be trusted against concurrent modification. Each completed window is written to a private file and atomically published; a process interruption before publication leaves that window incomplete and it is retried on restart. The new format does not open SQLite or touch its sidecars. Recovery from power failure or disk corruption is not guaranteed. Automatic retries, cross-machine recovery and real long-episode interruption drills on the new checkpoint format remain unverified. The previous SQLite format was exercised on a long recording, but that result does not validate the new format. An output inside the content-addressed `data/audio` directory is rejected.
 
 The opt-in real-model smoke test requires explicit consent for the specified local audio; it copies audio and transcript into a temporary private directory that it removes on normal completion. For example, with the runtime and model already provisioned:
 
