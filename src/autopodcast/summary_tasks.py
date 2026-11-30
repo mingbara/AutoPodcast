@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
-from autopodcast.summary import Manifest, Summary, SummaryError, resolve
+from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 from autopodcast.transcript import Transcript
 
 _TRANSCRIPT_LIMIT = 8 * 1024 * 1024
@@ -166,8 +166,10 @@ def prepare(transcript_path: Path, data_dir: Path, language: str) -> Package:
     return Package(task_id, task, sum(map(len, files.values())))
 
 
-def import_summary(task_id: str, response: Path, transcript_path: Path, data_dir: Path) -> Path:
-    """Use the retained local manifest, never a manifest supplied with the response."""
+def _load_task(
+    task_id: str, transcript_path: Path, data_dir: Path
+) -> tuple[Path, Manifest, Transcript]:
+    """Verify the retained local manifest and the exact original transcript bytes."""
     if not re.fullmatch(r"task_[0-9a-f]{32}", task_id):
         raise SummaryError("Invalid task ID")
     root = data_dir / "summary-tasks"
@@ -185,6 +187,24 @@ def import_summary(task_id: str, response: Path, transcript_path: Path, data_dir
         transcript.transcript_id,
     ) or chunks != manifest.chunk_ids:
         raise SummaryError("Manifest does not match original transcript")
+    return task, manifest, transcript
+
+
+def load_export_source(
+    task_id: str, transcript_path: Path, data_dir: Path
+) -> tuple[Transcript, ValidatedSummary]:
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    saved = _parse(ValidatedSummary, _read(task / "validated.json", 12 * 1024 * 1024))
+    if len(_json(saved.summary.model_dump())) > _RESPONSE_LIMIT + 1:
+        raise SummaryError("Stored summary exceeds the response limit")
+    checked = resolve(manifest, saved.summary, transcript)
+    if saved.locations != checked.locations:
+        raise SummaryError("Stored evidence locations do not match original transcript")
+    return transcript, checked
+
+
+def import_summary(task_id: str, response: Path, transcript_path: Path, data_dir: Path) -> Path:
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     summary = _parse(Summary, _read(response, _RESPONSE_LIMIT))
     result = resolve(manifest, summary, transcript)
     output = task / "validated.json"

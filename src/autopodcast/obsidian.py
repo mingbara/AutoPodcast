@@ -1,0 +1,168 @@
+"""Export one offline episode note without merging into or replacing user files."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+import string
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+
+from autopodcast.summary import Point, SummaryError, ValidatedSummary
+from autopodcast.summary_tasks import load_export_source
+from autopodcast.transcript import Transcript
+
+_ENTITIES = str.maketrans({c: f"&#{ord(c)};" for c in string.punctuation})
+
+
+def _literal(text: str) -> str:
+    """One prose line: do not interpolate input as Markdown, HTML or wikilink syntax."""
+    line = " ".join(text.split())
+    return "".join(c if c.isprintable() else f"[U+{ord(c):04X}]" for c in line).translate(_ENTITIES)
+
+
+def _time(ms: int) -> str:
+    seconds, fraction = divmod(ms, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02}:{minutes:02}:{seconds:02}.{fraction:03}"
+
+
+def _render(transcript: Transcript, result: ValidatedSummary) -> bytes:
+    summary = result.summary
+    # A quoted YAML property can itself be an active Obsidian link. Only put
+    # identifier-shaped input in properties, never a free-form title or path.
+    for value in (transcript.episode_id, transcript.transcript_id):
+        if not re.fullmatch(r"(?:[\w-]+|sha256:[0-9a-f]{64})", value):
+            raise SummaryError("Unsupported identifier for note properties")
+    properties = {
+        "episode_id": transcript.episode_id,
+        "transcript_id": transcript.transcript_id,
+        "task_id": summary.task_id,
+        "transcript_hash": summary.transcript_hash,
+        "summary_provider": "manual",
+        "summary_language": summary.language,
+        "podcast": None,
+        "date": None,
+        "source_url": None,
+        "duration_ms": None,
+        "languages": [],
+        "tags": ["podcast"],
+    }
+    lines = [
+        "---",
+        *(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in properties.items()),
+        "---",
+        "",
+        "# Podcast 摘要",
+        "",
+    ]
+    cited = {location.segment_id for location in result.locations}
+    anchors = {s.id: f"seg-{i}" for i, s in enumerate(transcript.segments, 1) if s.id in cited}
+
+    def entry(text: str, ids: list[str]) -> None:
+        links = " ".join(f"[[#^{anchors[i]}|來源 {anchors[i][4:]}]]" for i in ids)
+        lines.extend([f"{_literal(text)} {links}", ""])
+
+    def points(title: str, items: Iterable[Point]) -> None:
+        lines.extend([f"## {title}", ""])
+        for point in items:
+            entry(point.text, point.segment_ids)
+
+    points("TL;DR", summary.tldr)
+    points("執行摘要", summary.executive_summary)
+    points("詳細摘要", summary.detailed_summary)
+    points("核心觀點", summary.key_points)
+    if summary.chapters:
+        lines.extend(["## 章節", ""])
+        for chapter in summary.chapters:
+            entry(f"{chapter.title}：{chapter.summary}", chapter.segment_ids)
+    if summary.concepts:
+        lines.extend(["## 概念", ""])
+        for concept in summary.concepts:
+            entry(f"{concept.term}：{concept.source_explanation}", concept.segment_ids)
+            if concept.ai_context:
+                lines.extend([f"AI 補充：{_literal(concept.ai_context)}", ""])
+    if summary.claims:
+        lines.extend(["## 主張與證據", ""])
+        for claim in summary.claims:
+            entry(
+                f"{claim.speaker or '講者未標示'}（{claim.verification_status}）：{claim.claim}",
+                claim.evidence_segment_ids,
+            )
+    if summary.quotes:
+        lines.extend(["## 引文", ""])
+        for quote in summary.quotes:
+            entry(quote.quote, quote.segment_ids)
+    for title, items in (
+        ("參考資料", summary.references),
+        ("分析", summary.critical_analysis),
+        ("實務應用", summary.actionable_insights),
+        ("待查證問題", summary.open_questions),
+    ):
+        if items:
+            points(title, items)
+    lines.extend(["## 引用原文", "", "以下為原始段落的時間範圍，不是逐字時間。", ""])
+    for s in transcript.segments:
+        if s.id in anchors:
+            lines.extend(
+                [
+                    f"{_time(s.start_ms)}–{_time(s.end_ms)} · {_literal(s.id)} · "
+                    f"{_literal(s.raw_text)} ^{anchors[s.id]}",
+                    "",
+                ]
+            )
+    lines.extend(["## 我的筆記", "", ""])
+    return "\n".join(lines).encode()
+
+
+def _matches(path: Path, generated: bytes) -> bool:
+    # Read only the generated prefix; the user's free-form suffix is irrelevant.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SummaryError("Export destination is not a regular note")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read(len(generated)) == generated
+    finally:
+        os.close(fd)
+
+
+def export_note(
+    task_id: str, transcript_path: Path, data_dir: Path, root: Path
+) -> tuple[Path, bool]:
+    """Use a private existing export root trusted against concurrent path changes."""
+    transcript, result = load_export_source(task_id, transcript_path, data_dir)
+    generated = _render(transcript, result)
+    root = root.absolute()
+    if (
+        ".." in root.parts
+        or any(p.is_symlink() for p in (root, *root.parents))
+        or not root.is_dir()
+    ):
+        raise SummaryError("Export directory must exist without symlinks or traversal")
+    stem = "Episode-" + hashlib.sha256(transcript.episode_id.encode()).hexdigest()
+    available: list[Path] = []
+    for version in range(1, 33):
+        path = root / (f"{stem}.md" if version == 1 else f"{stem}-v{version}.md")
+        try:
+            if _matches(path, generated):
+                return path, True
+        except FileNotFoundError:
+            available.append(path)
+    if available:
+        with tempfile.NamedTemporaryFile(dir=root) as tmp:
+            tmp.write(generated)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            for path in available:
+                try:
+                    os.link(tmp.name, path)
+                except FileExistsError:
+                    if _matches(path, generated):
+                        return path, True
+                else:
+                    return path, False
+    raise SummaryError("No available export version; existing notes were left intact")

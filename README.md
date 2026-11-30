@@ -1,6 +1,6 @@
 # AutoPodcast
 
-A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with a provisioned X-ASR model, prepare a local manual summary package and validate a returned summary. Automatic summarization and Obsidian export are not implemented yet. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
+A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with a provisioned X-ASR model, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. Automatic summarization is not implemented yet. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
 ## Setup (Linux / Nix)
 
@@ -78,7 +78,21 @@ In manual schema **2.0** (`manual-2`), `tldr`, `executive_summary` and `detailed
 
 Import binds the response to the task, episode, language and SHA-256 of the original file bytes. It rejects missing or extra chunks, unknown segment IDs, provider-supplied timestamp fields, and quotes not found in their single cited raw segment (case-sensitive after Unicode NFC and whitespace normalization). On success the new `validated.json` contains the response and a lookup of cited segment IDs to local time bounds, not word times. An invalid response can be corrected and retried; a successful result cannot be overwritten. These checks establish citation location and **reported** coverage, not factual accuracy, semantic support or proof that every chunk was read. Human review remains necessary.
 
-The manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. JSON strings (including keys) must contain valid Unicode scalar values; an escaped unpaired surrogate is rejected without logging its text. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Incremental map/reduce, provider automation, crash recovery and note export are not part of this command.
+The manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. JSON strings (including keys) must contain valid Unicode scalar values; an escaped unpaired surrogate is rejected without logging its text. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Incremental map/reduce, provider automation and crash recovery are not implemented.
+
+## Local Obsidian export
+
+After a successful `summary import`, export by task ID into an existing **private, trusted** directory (default `./exports`):
+
+```sh
+mkdir -p -m 700 ./exports
+uv run --locked --offline podcast-ai export "$TASK_ID" \
+  --transcript ./data/transcript.json --export-dir ./exports
+```
+
+Use the same `--data-dir` as `summary prepare` if it was customized. Export rechecks the original file hash and saved summary against the retained manifest, and re-derives all citation locations. The Markdown includes core summary sections, same-note Obsidian links to cited raw excerpts and their segment time ranges, and a `我的筆記` section for your notes. Excerpts are rendered as plain prose with whitespace folded, not a substitute for the raw transcript. Episode metadata unavailable from the local-file workflow is empty rather than guessed (including full duration and source languages); `summary_language` is the requested summary language, not the source language. This exporter accepts the CLI's `sha256:<hex>` episode IDs and alphanumeric/underscore/hyphen-style IDs in properties; other episode or transcript IDs are rejected rather than inserted as active property syntax.
+
+The filename is derived from the episode ID, never a supplied title or output path. An unchanged generated prefix is reused even if you append notes below `我的筆記`. A change to that prefix, including frontmatter, leaves the existing file untouched and creates or reuses a versioned sibling (`-v2`, etc.; up to 32 slots). Notes are not copied across versions; this is not a merge. The directory and its ancestors may not be symlinks or use `..`, and existing symlink or non-regular destinations are refused. Notes are published atomically without replacement on a hard-link-capable filesystem. Use a directory trusted against concurrent path changes; this is not a sandbox. Output contains transcript excerpts; keep it out of shared or synced directories unless you intend to disclose those excerpts.
 
 ## Checks
 

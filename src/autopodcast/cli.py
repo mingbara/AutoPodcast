@@ -9,6 +9,8 @@ import typer
 from autopodcast.asr import ASRError
 from autopodcast.audio import AudioError
 from autopodcast.ingestion import IngestionError, ingest_file
+from autopodcast.obsidian import export_note
+from autopodcast.summary import SummaryError
 from autopodcast.summary_cli import app as summary_app
 from autopodcast.test_data_cli import test_data
 from autopodcast.transcription import (
@@ -96,6 +98,25 @@ def transcribe(
             }
         )
     )
+
+
+@app.command("export")
+def export_command(
+    task_id: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    export_dir: Annotated[
+        Path, typer.Option(help="Existing trusted private note directory.")
+    ] = Path("exports"),
+    data_dir: Annotated[Path, typer.Option(help="Trusted local task storage.")] = Path("data"),
+) -> None:
+    """Export a completed local manual summary to an Obsidian Markdown note."""
+    try:
+        path, reused = export_note(task_id, transcript, data_dir, export_dir)
+    except (OSError, SummaryError) as exc:
+        message = str(exc) if isinstance(exc, SummaryError) else "Cannot read or write export files"
+        typer.echo(f"Export failed: {message}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps({"path": str(path), "reused": reused}))
 
 
 def main() -> None:
