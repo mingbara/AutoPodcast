@@ -4,6 +4,9 @@ from html import escape
 
 from autopodcast.transcript import Transcript
 
+# Leave room below FFmpeg's SubRip input line buffer, including the newline.
+_SRT_LINE_BYTES = 4000
+
 
 def _timestamp(milliseconds: int, separator: str) -> str:
     seconds, fraction = divmod(milliseconds, 1000)
@@ -38,6 +41,24 @@ def _segments(transcript: Transcript) -> list[tuple[int, int, str]]:
     return sorted(result, key=lambda segment: segment[0])
 
 
+def _wrap_srt_text(text: str) -> str:
+    wrapped: list[str] = []
+    for line in text.split("\n"):
+        encoded = line.encode("utf-8")
+        start = 0
+        while len(encoded) - start > _SRT_LINE_BYTES:
+            end = start + _SRT_LINE_BYTES
+            # A UTF-8 continuation byte cannot start the next line.
+            while encoded[end] & 0xC0 == 0x80:
+                end -= 1
+            wrapped.append(encoded[start:end].decode("utf-8"))
+            start = end
+        wrapped.append(encoded[start:].decode("utf-8"))
+    if any(not line.strip() for line in wrapped):
+        raise ValueError("Too much whitespace to wrap SRT text without splitting a cue")
+    return "\n".join(wrapped)
+
+
 def render_srt(transcript: Transcript) -> str:
     """Render literal SRT text, rejecting markup with no portable escape."""
     cues = []
@@ -46,7 +67,8 @@ def render_srt(transcript: Transcript) -> str:
         # change visible text. Reject markup and timing arrows instead.
         if "<" in text or ">" in text:
             raise ValueError("SRT text contains unsupported markup or timing syntax")
-        cues.append(f"{index}\n{_timestamp(start, ',')} --> {_timestamp(end, ',')}\n{text}\n")
+        timing = f"{_timestamp(start, ',')} --> {_timestamp(end, ',')}"
+        cues.append(f"{index}\n{timing}\n{_wrap_srt_text(text)}\n")
     return "\n".join(cues)
 
 

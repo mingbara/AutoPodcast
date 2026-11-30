@@ -114,7 +114,8 @@ def _render(transcript: Transcript, result: ValidatedSummary) -> bytes:
                     "",
                 ]
             )
-    lines.extend(["## 我的筆記", "", ""])
+    # The generated portion ends at the heading, not the blank writing area.
+    lines.append("## 我的筆記")
     return "\n".join(lines).encode()
 
 
@@ -125,7 +126,7 @@ def _matches(path: Path, generated: bytes) -> bool:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise SummaryError("Export destination is not a regular note")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            return stream.read(len(generated)) == generated
+            return stream.read(len(generated)) == generated and stream.read(1) in (b"\n", b"")
     finally:
         os.close(fd)
 
@@ -154,7 +155,7 @@ def export_note(
             available.append(path)
     if available:
         with tempfile.NamedTemporaryFile(dir=root) as tmp:
-            tmp.write(generated)
+            tmp.write(generated + b"\n\n")
             tmp.flush()
             os.fsync(tmp.fileno())
             for path in available:

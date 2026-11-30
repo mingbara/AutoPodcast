@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — long SRT lines and the start of hand notes.** Reproduced FFmpeg 8.0's invalid UTF-8 error on a 4,114-byte synthetic SRT line and reproduced the unnecessary note version with the new regression against the previous code. The SRT renderer now inserts line breaks at UTF-8 code-point boundaries within each cue (4,000 bytes per physical line), keeps cue times unchanged, and rejects wrapping that would create blank lines. WebVTT is unchanged. Note comparison stops at the `我的筆記` heading with a line-boundary check; initial note bytes retain their existing layout, and editing a generated heading still versions the note.
+
+`make static` passed. Independent review of a sanitized source/diff copy found no actionable issues. The 74 targeted tests passed, including actual FFmpeg decoding and re-encoding of the exported SRT with complete Chinese and emoji text and both cue timings, and unchanged existing note bytes when writing directly below the hand-notes heading. `make test` and `make check` each passed 328 tests (six deselected) under `PrivateNetwork=yes`. No personal vault, other subtitle player, Obsidian app, real episode or external service was used.
+
+### Previous local subtitle-file export
+
 **Phase 1 — local subtitle-file export.** `podcast-ai subtitles` reads a bounded existing transcript JSON and publishes one SRT or WebVTT file without invoking ASR or overwriting any existing path. Both formats use the existing text-safety rules and transcript segment times. The transcript remains unchanged; paths and formats are independent. The summary and transcription paths retain their existing boundary behavior through shared JSON input and file publication helpers.
 
 `make static` passed; independent review of a sanitized source/diff copy found no actionable issues. Under `PrivateNetwork=yes`, 125 targeted tests passed, including FFprobe checks of timestamps and durations on actual CLI outputs, non-overwrite and write-failure paths, malformed inputs, and both formats in the synthetic WAV → fake ASR → manual summary → note flow. `make test` and `make check` each passed 322 tests (six deselected). The installed CLI also exported both formats from the tracked transcript fixture, and FFprobe read a start of 1.500 s and duration of 6.700 s for each. No private recording, model, real dataset gate, external provider, other subtitle player, or full real episode was used for this change.

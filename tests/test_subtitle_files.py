@@ -88,6 +88,60 @@ def test_exports_raw_text_and_original_times(source: Path, suffix: str) -> None:
     assert output.read_text() == text and source.read_bytes() == original
 
 
+def test_ffmpeg_decodes_long_utf8_srt_text_without_losing_characters(source: Path) -> None:
+    # The leading ASCII byte places a Chinese character across FFmpeg's old
+    # implicit byte split. A second long line exercises four-byte characters.
+    long_line = "x" + "中" * 1370 + "bcd"
+    assert len(long_line.encode()) == 4114
+    cue = long_line + "\n" + "界🙂" * 1500 + "尾"
+    payload = json.loads(source.read_bytes())
+    payload["segments"][1].update(raw_text=cue, end_ms=1020)
+    source.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    original = source.read_bytes()
+    output = source.with_suffix(".srt")
+    run(source, output)
+    rendered = output.read_text(encoding="utf-8").split("\n\n")
+    cue_lines = rendered[0].splitlines()[2:]
+    assert len(cue_lines) > 2 and max(len(line.encode()) for line in cue_lines) <= 4000
+    decoded = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(output),
+            "-c:s",
+            "srt",
+            "-f",
+            "srt",
+            "pipe:1",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert not decoded.stderr
+    first, second = decoded.stdout.decode("utf-8").rstrip("\n").split("\n\n")
+    idx, times, *lines = first.splitlines()
+    assert idx == "1" and times == "00:00:00,120 --> 00:00:01,020"
+    assert lines == cue_lines
+    assert "".join(lines) == cue.replace("\n", "")
+    assert second.splitlines() == ["2", "01:01:40,002 --> 01:01:41,502", "English"]
+    assert source.read_bytes() == original
+
+
+def test_wrapping_cannot_insert_a_blank_srt_line(source: Path) -> None:
+    payload = json.loads(source.read_bytes())
+    payload["segments"][1]["raw_text"] = "前" + " " * 8000 + "後"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    output = source.with_suffix(".srt")
+    assert "without splitting a cue" in run(source, output, 1)
+    assert not output.exists()
+    run(source, source.with_suffix(".vtt"))
+
+
 def test_unsafe_srt_text_can_be_exported_to_vtt(source: Path) -> None:
     obj = json.loads(source.read_bytes())
     obj["segments"][0]["raw_text"] = "<i>literal</i> & text"

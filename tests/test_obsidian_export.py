@@ -185,6 +185,28 @@ def test_transcribe_prepare_import_export_and_reuse(episode: Episode) -> None:
     assert episode.transcript.read_bytes() == original
 
 
+@pytest.mark.parametrize("suffix", [b"", "\n我的第一行筆記\n".encode(), b"\n\nhandwritten\n"])
+def test_notes_start_at_the_first_line_after_the_heading(episode: Episode, suffix: bytes) -> None:
+    episode.export()
+    generated = episode.base.read_bytes()
+    assert generated.endswith("## 我的筆記\n\n".encode())
+    edited = generated[:-2] + suffix
+    episode.base.write_bytes(edited)
+    assert json.loads(episode.export()) == {"path": str(episode.base), "reused": True}
+    assert list(episode.note_dir.iterdir()) == [episode.base]
+    assert episode.base.read_bytes() == edited
+
+
+def test_editing_the_notes_heading_is_a_generated_change(episode: Episode) -> None:
+    episode.export()
+    generated = episode.base.read_bytes()
+    edited = generated.replace("## 我的筆記".encode(), "## 我的筆記（修改）".encode())
+    episode.base.write_bytes(edited)
+    version = episode.base.with_name(episode.base.stem + "-v2.md")
+    assert json.loads(episode.export()) == {"path": str(version), "reused": False}
+    assert episode.base.read_bytes() == edited and version.read_bytes() == generated
+
+
 def test_changed_generated_section_gets_new_version_and_reuses_it(episode: Episode) -> None:
     episode.export()
     generated = episode.base.read_bytes()
