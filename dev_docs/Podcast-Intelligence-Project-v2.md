@@ -82,7 +82,7 @@ flowchart TD
 
 ### 5.1 安裝與實驗
 
-實驗性第一版 CLI 暫以本機 sherpa-onnx 和已備妥的 X-ASR zh-en `punct-int8` 為 CPU 辨識器，透過模型獨立的 ASR 介面串接音訊與 JSON。此暫定實作不代表已通過完整一集或正式選型驗收。20 秒固定音訊窗口的邊界只代表輸入範圍，不是句子或詞級時間；可能有切點錯誤。解碼逐段處理，預設上限為 12 小時的 PCM；實際長集和復原能力仍待驗證。目前不支援模型切換、術語提示或 SRT/VTT 檔案。詳見 [ASR 介面決策](ASR_INTERFACE.md#experimental-first-adapter)及 [CLI 指南](../README.md#local-transcription-experimental)。
+實驗性第一版 CLI 暫以本機 sherpa-onnx 和已備妥的 X-ASR zh-en `punct-int8` 為 CPU 辨識器，透過模型獨立的 ASR 介面串接音訊與 JSON。此暫定實作不代表已通過完整一集或正式選型驗收。20 秒固定音訊窗口的邊界只代表輸入範圍，不是句子或詞級時間；可能有切點錯誤。解碼逐段處理，預設上限為 12 小時的 PCM；若第一音軌提供時長資訊，會在發布前檢查實際解碼時長是否明顯短少，若沒有時長資訊則明示無法比較。中繼資料比對無法證明音訊一定完整。透過可 seek 的檔案描述符支援一般 M4A；實際長集和復原能力仍待驗證。目前不支援模型切換、術語提示或 SRT/VTT 檔案。詳見 [ASR 介面決策](ASR_INTERFACE.md#experimental-first-adapter)及 [CLI 指南](../README.md#local-transcription-experimental)。
 
 第一輪評估在同一套 sherpa-onnx 環境比較 X-ASR zh-en 和多語 Whisper，並依[評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)使用同一批中英混語樣本。需要比較推論框架時，再用同一個 Whisper 模型測試兩種匯出格式。
 

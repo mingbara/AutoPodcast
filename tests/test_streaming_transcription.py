@@ -79,12 +79,12 @@ def test_callback_failure_cleans_up_decoder(
 ) -> None:
     path = tmp_path / "audio.wav"
     sparse_wav(path, 12800)
-    cleaned: list[bool] = []
+    cleaned: list[int] = []
     real_cleanup = audio._cleanup
 
     def cleanup(process: subprocess.Popen[bytes]) -> None:
         real_cleanup(process)
-        cleaned.append(True)
+        cleaned.append(process.pid)
 
     def fail(pcm: bytes) -> None:
         raise RuntimeError("callback failure")
@@ -92,7 +92,8 @@ def test_callback_failure_cleans_up_decoder(
     monkeypatch.setattr(audio, "_cleanup", cleanup)
     with pytest.raises(RuntimeError, match="callback failure"):
         decode_pcm_chunks(path, fail, chunk_bytes=3200)
-    assert cleaned == [True]
+    assert len(cleaned) == 2  # ffprobe and then the interrupted FFmpeg process
+    assert cleaned[0] != cleaned[1]
 
 
 @pytest.mark.parametrize("chunk_bytes", [3200, 6400])
@@ -164,6 +165,7 @@ def test_late_decoder_failure_does_not_publish_partial_result(
     )
     ffmpeg.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(audio, "_probe_duration", lambda *args: None)
     backend = WindowBackend()
     output = tmp_path / "output.json"
     with pytest.raises(AudioError, match="decoding failed"):

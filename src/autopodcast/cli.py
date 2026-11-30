@@ -10,7 +10,11 @@ from autopodcast.asr import ASRError
 from autopodcast.audio import AudioError
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.test_data_cli import test_data
-from autopodcast.transcription import TranscriptionOutputError, check_output_path, transcribe_file
+from autopodcast.transcription import (
+    TranscriptionOutputError,
+    check_output_path,
+    transcribe_file_with_info,
+)
 from autopodcast.xasr import XASRBackend
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
@@ -72,7 +76,8 @@ def transcribe(
     try:
         check_output_path(output)
         backend = XASRBackend(model_dir)
-        audio, transcript = transcribe_file(source, output, data_dir, backend)
+        result = transcribe_file_with_info(source, output, data_dir, backend)
+        audio, transcript = result.audio, result.transcript
     except (ASRError, AudioError, IngestionError, TranscriptionOutputError) as exc:
         typer.echo(f"Transcription failed: {exc}", err=True)
         raise typer.Exit(code=1) from None
@@ -85,6 +90,7 @@ def transcribe(
                 "segments": len(transcript.segments),
                 "reused_audio": audio.reused,
                 "cleanup_warning": audio.cleanup_warning,
+                "duration_check": "checked" if result.duration_checked else "unavailable",
             }
         )
     )

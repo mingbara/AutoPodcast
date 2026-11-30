@@ -3,6 +3,7 @@
 import logging
 import os
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +24,13 @@ _LOG = logging.getLogger(__name__)
 
 class TranscriptionOutputError(ValueError):
     """The transcript could not be safely published."""
+
+
+@dataclass(frozen=True)
+class TranscriptionResult:
+    audio: IngestedFile
+    transcript: Transcript
+    duration_checked: bool
 
 
 def check_output_path(output: Path) -> None:
@@ -64,6 +72,14 @@ def _publish(output: Path, transcript: Transcript) -> None:
 def transcribe_file(
     source: Path, output: Path, data_dir: Path, backend: ASRBackend
 ) -> tuple[IngestedFile, Transcript]:
+    """Transcribe a local file, preserving the original two-value API."""
+    result = transcribe_file_with_info(source, output, data_dir, backend)
+    return result.audio, result.transcript
+
+
+def transcribe_file_with_info(
+    source: Path, output: Path, data_dir: Path, backend: ASRBackend
+) -> TranscriptionResult:
     """Ingest, decode, transcribe and publish JSON without overwriting existing files.
 
     The data and output directories are trusted private directories. Decode is
@@ -101,7 +117,9 @@ def transcribe_file(
             )
         offset_ms += len(pcm) // 32
 
-    decode_pcm_chunks(audio.path, consume)
+    decode_info = decode_pcm_chunks(audio.path, consume)
+    if not decode_info.duration_checked:
+        _LOG.warning("Audio duration metadata unavailable; completeness could not be checked")
     if model_id is None:
         raise AudioError("Audio decoding produced no PCM windows")
     transcript = Transcript(
@@ -112,4 +130,4 @@ def transcribe_file(
         segments=segments,
     )
     _publish(output, transcript)
-    return audio, transcript
+    return TranscriptionResult(audio, transcript, decode_info.duration_checked)
