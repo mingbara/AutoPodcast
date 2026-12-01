@@ -58,9 +58,21 @@ def test_map_reduce_partial_resume_and_evidence(
         or not (root / "reduce").exists()
     )
     response = tmp_path / "response.json"
+    response.write_text("{}")
+    assert "not been prepared" in call(
+        "map-import", task_id, "c001", str(response), *common, ok=False
+    )
+    assert not (root / "maps").exists()
+    assert not (root / "map-results").exists()
     results = []
     for index, chunk in enumerate(manifest["chunk_ids"]):
         package = Path(json.loads(call("map-prepare", task_id, chunk, *common))["package"])
+        if index == 0:
+            assert "not been prepared" in call(
+                "map-import", task_id, "c002", str(response), *common, ok=False
+            )
+            assert not (root / "maps/c002").exists()
+            assert not (root / "map-results").exists()
         map_manifest = json.loads((package / "manifest.json").read_bytes())
         assert map_manifest["chunk_ids"] == [chunk]
         assert map_manifest["prompt_version"] == "manual-map-1"
@@ -158,14 +170,24 @@ def test_map_reduce_partial_resume_and_evidence(
     assert source.read_bytes() == original
 
 
-def test_oversized_structures_rejected_before_model_validation(tmp_path: Path) -> None:
+def test_oversized_structures_rejected_before_model_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "transcript.json"
     source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
     data = tmp_path / "data"
     task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
+    call(
+        "map-prepare", task["task_id"], "c001", "--transcript", str(source), "--data-dir", str(data)
+    )
     response = tmp_path / "response.json"
     response.write_text(json.dumps({"segments": [None] * 9000}))
-    call(
+
+    def forbid_model_validation(*args: object, **kwargs: object) -> None:
+        raise AssertionError("oversized JSON reached model validation")
+
+    monkeypatch.setattr("autopodcast.summary.Summary.model_validate", forbid_model_validation)
+    assert "Invalid Summary JSON" in call(
         "map-import",
         task["task_id"],
         "c001",

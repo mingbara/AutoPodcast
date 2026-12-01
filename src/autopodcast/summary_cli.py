@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from autopodcast.codex_provider import CodexError, LocalCodex, Settings, run_map
 from autopodcast.map_reduce import map_import, map_prepare, reduce_import, reduce_prepare
 from autopodcast.summary import SummaryError
 from autopodcast.summary_tasks import import_summary, prepare
@@ -116,6 +117,74 @@ def reduce_import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"validated": str(path)}))
+
+
+@app.command("codex-map")
+def codex_map_command(
+    task_id: str,
+    chunk: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
+    effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
+    included_only: Annotated[
+        bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
+    ] = False,
+    data_dir: Store = Path("data"),
+) -> None:
+    """Experimental consent flow; actual Codex execution is currently disabled."""
+    typer.echo("Experimental: the built-in Codex provider is disabled; no upload will occur.")
+    if not included_only:
+        typer.echo(
+            "Summary task failed: Confirm subscription-only billing with --included-only", err=True
+        )
+        raise typer.Exit(code=1)
+    try:
+        settings = Settings(model, effort)
+        settings.validate()
+        # Prepare locally; no Codex process or network is used before confirmation.
+        package = map_prepare(task_id, transcript, data_dir, chunk)
+        amount = sum(p.stat().st_size for p in package.iterdir())
+    except (OSError, SummaryError, CodexError) as exc:
+        _codex_fail(exc)
+        return
+    typer.echo(
+        f"Cloud transfer: task={task_id}, chunk={chunk}, model={model}, "
+        f"effort={effort}, package_bytes={amount}"
+    )
+    typer.echo(
+        "Codex may reconnect internally. The CLI cannot verify credit balance "
+        "or enforce a network allowlist."
+    )
+    if not typer.confirm(
+        "Send this one chunk to OpenAI, using subscription allowance only?", default=False
+    ):
+        typer.echo("Cancelled; no Codex process was started.")
+        return
+    try:
+        result = run_map(
+            task_id,
+            chunk,
+            transcript,
+            data_dir,
+            settings,
+            LocalCodex(),
+            consent=True,
+            included_only=included_only,
+        )
+    except (OSError, SummaryError, CodexError) as exc:
+        _codex_fail(exc)
+        return
+    typer.echo(json.dumps({"validated": str(result), "model": model, "effort": effort}))
+
+
+def _codex_fail(exc: OSError | SummaryError | CodexError) -> None:
+    message = (
+        str(exc)
+        if isinstance(exc, (SummaryError, CodexError))
+        else "Cannot read or write task files"
+    )
+    typer.echo(f"Summary task failed: {message}", err=True)
+    raise typer.Exit(code=1) from None
 
 
 def _fail(exc: OSError | SummaryError) -> None:

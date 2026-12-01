@@ -108,12 +108,21 @@ def _equal_package(path: Path, files: dict[str, bytes]) -> bool:
 
 
 def map_prepare(task_id: str, transcript_path: Path, data_dir: Path, chunk: str) -> Path:
+    return _map_prepare(task_id, transcript_path, data_dir, chunk, create=True)
+
+
+def _map_prepare(
+    task_id: str, transcript_path: Path, data_dir: Path, chunk: str, *, create: bool
+) -> Path:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     parts = _chunk_parts(transcript)
     if chunk not in parts:
         raise SummaryError("Unknown task chunk")
     root = task / "maps"
-    root.mkdir(mode=0o700, exist_ok=True)
+    if create:
+        root.mkdir(mode=0o700, exist_ok=True)
+    elif not os.path.lexists(root):
+        raise SummaryError("Map package has not been prepared")
     _safe_dir(root)
     path = root / chunk
     map_metadata = _map_manifest(manifest, chunk).model_dump()
@@ -127,8 +136,10 @@ def map_prepare(task_id: str, transcript_path: Path, data_dir: Path, chunk: str)
     if os.path.lexists(path):
         if not _equal_package(path, files):
             raise SummaryError("Existing map package differs from task")
-    else:
+    elif create:
         _write_new_dir(path, files)
+    else:
+        raise SummaryError("Map package has not been prepared")
     return path
 
 
@@ -151,8 +162,8 @@ def map_import(
     parts = _chunk_parts(transcript)
     if chunk not in parts:
         raise SummaryError("Unknown task chunk")
-    # The package must exist and match, not an arbitrary unissued chunk.
-    map_prepare(task_id, transcript_path, data_dir, chunk)
+    # Validate an issued package without creating one during import.
+    _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
     summary = _parse(Summary, _read(response, _MAP_LIMIT))
     result = resolve(_map_manifest(manifest, chunk), summary, parts[chunk][0])
     root = task / "map-results"
