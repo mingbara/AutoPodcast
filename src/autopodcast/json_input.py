@@ -51,12 +51,28 @@ def _check_unicode(value: object) -> None:
             _check_unicode(item)
 
 
-def parse_json[T: BaseModel](model: type[T], data: bytes) -> T:
+def parse_json[T: BaseModel](
+    model: type[T], data: bytes, *, max_nodes: int | None = None, max_list: int | None = None
+) -> T:
     try:
         obj = json.loads(
             data.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_invalid_constant
         )
         _check_unicode(obj)
+        if max_nodes is not None or max_list is not None:
+            stack = [obj]
+            nodes = 0
+            while stack:
+                item = stack.pop()
+                nodes += 1
+                if max_nodes is not None and nodes > max_nodes:
+                    raise ValueError("JSON structure exceeds node limit")
+                if isinstance(item, list):
+                    if max_list is not None and len(item) > max_list:
+                        raise ValueError("JSON list exceeds item limit")
+                    stack.extend(item)
+                elif isinstance(item, dict):
+                    stack.extend(item.values())
         return model.model_validate(obj, strict=True)
     except UnicodeError:
         raise JSONInputError(f"Invalid Unicode in {model.__name__} JSON") from None

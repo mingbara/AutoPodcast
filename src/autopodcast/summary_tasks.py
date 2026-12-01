@@ -39,7 +39,8 @@ def _read(path: Path, limit: int) -> bytes:
 
 def _parse[T: BaseModel](model: type[T], data: bytes) -> T:
     try:
-        return parse_json(model, data)
+        budget = 200_000 if model is ValidatedSummary else 100_000
+        return parse_json(model, data, max_nodes=budget, max_list=8192)
     except JSONInputError as exc:
         raise SummaryError(str(exc)) from None
 
@@ -170,9 +171,18 @@ def import_summary(task_id: str, response: Path, transcript_path: Path, data_dir
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     summary = _parse(Summary, _read(response, _RESPONSE_LIMIT))
     result = resolve(manifest, summary, transcript)
+    return _publish_validated(task, result)
+
+
+def _publish_validated(task: Path, result: ValidatedSummary) -> Path:
+    """Publish the same in-memory object that passed all caller-specific checks."""
     output = task / "validated.json"
+    payload = _json(result.model_dump())
+    if len(payload) > 12 * 1024 * 1024:
+        raise SummaryError("Validated summary exceeds the storage limit")
+    _parse(ValidatedSummary, payload)
     with tempfile.NamedTemporaryFile(dir=task) as f:
-        f.write(_json(result.model_dump()))
+        f.write(payload)
         f.flush()
         os.fsync(f.fileno())
         try:

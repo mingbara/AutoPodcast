@@ -91,7 +91,23 @@ In manual schema **2.0** (`manual-2`), `tldr`, `executive_summary` and `detailed
 
 Import binds the response to the task, episode, language and SHA-256 of the original file bytes. It rejects missing or extra chunks, unknown segment IDs, provider-supplied timestamp fields, and quotes not found in their single cited raw segment (case-sensitive after Unicode NFC and whitespace normalization). On success the new `validated.json` contains the response and a lookup of cited segment IDs to local time bounds, not word times. An invalid response can be corrected and retried; a successful result cannot be overwritten. These checks establish citation location and **reported** coverage, not factual accuracy, semantic support or proof that every chunk was read. Human review remains necessary.
 
-The manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. JSON strings (including keys) must contain valid Unicode scalar values; an escaped unpaired surrogate is rejected without logging its text. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Incremental map/reduce, provider automation and crash recovery are not implemented.
+The manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. JSON strings (including keys) must contain valid Unicode scalar values; an escaped unpaired surrogate is rejected without logging its text. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Provider automation is not implemented. For a long transcript, use the separate incremental map/reduce flow below instead of sending the whole package at once.
+
+### Incremental manual map/reduce (offline)
+
+First run `summary prepare` as above and keep the original transcript unchanged. Its manifest lists chunk IDs. For each ID, prepare its package and import its independently authored response:
+
+```sh
+uv run --locked --offline podcast-ai summary map-prepare "$TASK_ID" c001 --transcript ./data/transcript.json
+uv run --locked --offline podcast-ai summary map-import "$TASK_ID" c001 ./data/map-c001.json --transcript ./data/transcript.json
+# Repeat for every manifest chunk, then:
+uv run --locked --offline podcast-ai summary reduce-prepare "$TASK_ID" --transcript ./data/transcript.json
+uv run --locked --offline podcast-ai summary reduce-import "$TASK_ID" ./data/reduce.json --transcript ./data/transcript.json
+```
+
+All four commands accept `--data-dir` and require the same task storage as `prepare`. Map packages use the existing summary schema and `manual-map-1` prompt version, but each manifest lists only its chunk; citations and quotes are checked against that chunk alone. Validated map results are saved without overwriting; importing an identical result again is safe. `reduce-prepare` fails until every chunk is present and revalidated, then packages the map results and cited raw segments with prompt version `manual-reduce-1`. Reduce responses use the same schema, list all chunks, and can cite only evidence present in validated maps. `reduce-import` revalidates before publishing the same `validated.json` used by the note exporter. The existing direct `summary import` remains an independent single-pass path; it does not claim to be a map/reduce result.
+
+Packages contain transcript text; **these commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, automatic summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Human review is necessary.
 
 ## Local Obsidian export
 

@@ -159,7 +159,7 @@ PY
 
 短集可直接提交整份逐字稿；長集採分層摘要，每 chunk 約 2000–4000 tokens，重疊約 10%，依實際模型限制調整。Map 階段提取論點與證據，Reduce 階段合併去重。若無法同時上傳全部檔案，允許逐批匯入 map 結果後再生成 reduce 任務包。不能假設 ChatGPT 每次都完整讀取所有檔案。
 
-第一版離線人工交換以逐字稿 JSON 路徑取代尚未實作的集數資料庫查詢：`summary prepare` 保留本地 manifest，`summary import` 必須提供同一份原始檔案，SHA256 指原檔位元組（不是音檔或重新序列化的 JSON）。為避免依賴特定模型 tokenizer，`manual-2` 採無重疊、依段落的 UTF-8 位元組上限切塊，一次只接受完整回應；此版本不提供長集 map/reduce、進度保存或任何雲端傳送。每個直接引文先限單段，時間使用原始段落區間；驗證不能證明論點正確。詳見 [CLI 使用說明](../README.md#local-manual-summaries)。
+第一版離線人工交換以逐字稿 JSON 路徑取代尚未實作的集數資料庫查詢：`summary prepare` 保留本地 manifest，`summary import` 必須提供同一份原始檔案，SHA256 指原檔位元組（不是音檔或重新序列化的 JSON）。為避免依賴特定模型 tokenizer，`manual-2` 採無重疊、依段落的 UTF-8 位元組上限切塊，一次只接受完整回應；此單次摘要模式不提供雲端傳送。另有本機人工 map/reduce 指令：每個 chunk 獨立發布與驗證，所有 chunk 完成後才建立 reduce 包，並核對最終引用限於已驗證的 map 證據。第一版維持無重疊位元組切塊與單層 reduce（非 token 預算及多層彙整）；詳見 [使用說明](../README.md#incremental-manual-mapreduce-offline)。每個直接引文先限單段，時間使用原始段落區間；驗證不能證明論點正確。詳見 [CLI 使用說明](../README.md#local-manual-summaries)。
 
 ### 6.2 Prompt 模板（可直接使用）
 

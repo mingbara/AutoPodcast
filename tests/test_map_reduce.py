@@ -1,0 +1,213 @@
+"""Offline, synthetic multi-chunk manual map/reduce CLI."""
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from autopodcast.cli import app
+from autopodcast.map_reduce import _reduce_files, _rename_noreplace
+from autopodcast.summary_tasks import _load_task
+from autopodcast.summary_tasks import _read as original_read
+
+
+def call(*args: str, ok: bool = True) -> str:
+    result = CliRunner().invoke(app, ["summary", *args])
+    assert result.exit_code == (0 if ok else 1), (result.output, result.exception)
+    return result.output
+
+
+def test_map_reduce_partial_resume_and_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "transcript.json"
+    segments = [
+        {
+            "id": f"s{i}",
+            "start_ms": i * 1000,
+            "end_ms": (i + 1) * 1000,
+            "raw_text": f"片段{i} " + "語" * 2660,
+        }
+        for i in range(3)
+    ]
+    segments[0]["raw_text"] = "片段0 " + "語" * 1000
+    segments.insert(1, {"id": "extra", "start_ms": 400, "end_ms": 500, "raw_text": "uncited"})
+    source.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "episode_id": "ep",
+                "transcript_id": "tr",
+                "asr_model": "fake",
+                "segments": segments,
+            },
+            ensure_ascii=False,
+        )
+    )
+    original = source.read_bytes()
+    data = tmp_path / "data"
+    task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
+    task_id = task["task_id"]
+    root = Path(task["package"])
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    assert manifest["chunk_ids"] == ["c001", "c002", "c003"]
+    common = ("--transcript", str(source), "--data-dir", str(data))
+    assert (
+        "incomplete" in call("reduce-prepare", task_id, *common, ok=False)
+        or not (root / "reduce").exists()
+    )
+    response = tmp_path / "response.json"
+    results = []
+    for index, chunk in enumerate(manifest["chunk_ids"]):
+        package = Path(json.loads(call("map-prepare", task_id, chunk, *common))["package"])
+        map_manifest = json.loads((package / "manifest.json").read_bytes())
+        assert map_manifest["chunk_ids"] == [chunk]
+        assert map_manifest["prompt_version"] == "manual-map-1"
+        assert len((package / "transcript.jsonl").read_bytes().splitlines()) == (
+            2 if index == 0 else 1
+        )
+        point = {"text": f"批次 {index}", "segment_ids": [f"s{index}"]}
+        item = {
+            k: manifest[k]
+            for k in ("schema_version", "task_id", "episode_id", "transcript_hash", "language")
+        }
+        item.update(
+            coverage={"status": "complete", "chunk_ids": [chunk]},
+            tldr=[point],
+            executive_summary=[point],
+            detailed_summary=[point],
+            key_points=[point],
+            chapters=[],
+            concepts=[],
+            claims=[],
+            quotes=[{"quote": f"片段{index}", "segment_ids": [f"s{index}"]}],
+            references=[],
+            critical_analysis=[],
+            actionable_insights=[],
+            open_questions=[],
+        )
+        response.write_text(json.dumps(item, ensure_ascii=False))
+        if index == 0:
+            bad = dict(item, quotes=[{"quote": "not present", "segment_ids": ["s0"]}])
+            response.write_text(json.dumps(bad))
+            call("map-import", task_id, chunk, str(response), *common, ok=False)
+            assert not (root / "map-results" / f"{chunk}.json").exists()
+            bad = dict(item, tldr=[{"text": "cross-chunk", "segment_ids": ["s1"]}])
+            response.write_text(json.dumps(bad))
+            call("map-import", task_id, chunk, str(response), *common, ok=False)
+            response.write_text(json.dumps(item, ensure_ascii=False))
+        validated = Path(
+            json.loads(call("map-import", task_id, chunk, str(response), *common))["validated"]
+        )
+        before = validated.read_bytes()
+        assert (
+            Path(
+                json.loads(call("map-import", task_id, chunk, str(response), *common))["validated"]
+            )
+            == validated
+        )
+        assert before == validated.read_bytes()
+        results.append(item)
+    saved_map = root / "map-results/c001.json"
+    before = saved_map.read_bytes()
+    corrupt = json.loads(before)
+    corrupt["summary"]["quotes"][0]["quote"] = "fabricated"
+    saved_map.write_text(json.dumps(corrupt))
+    call("reduce-prepare", task_id, *common, ok=False)
+    assert not (root / "reduce").exists()
+    saved_map.write_bytes(before)
+    loaded_task, loaded_manifest, loaded_transcript = _load_task(task_id, source, data)
+    files = _reduce_files(loaded_task, loaded_manifest, loaded_transcript)
+    content_only = len(files["maps.jsonl"]) + len(files["evidence.jsonl"])
+    with monkeypatch.context() as context:
+        context.setattr("autopodcast.map_reduce._TOTAL_LIMIT", content_only)
+        assert "exceeds the size limit" in call("reduce-prepare", task_id, *common, ok=False)
+        assert not (root / "reduce").exists()
+    reduced = Path(json.loads(call("reduce-prepare", task_id, *common))["package"])
+    assert (
+        json.loads((reduced / "manifest.json").read_bytes())["prompt_version"] == "manual-reduce-1"
+    )
+    assert len((reduced / "maps.jsonl").read_bytes().splitlines()) == 3
+    assert len((reduced / "evidence.jsonl").read_bytes().splitlines()) == 3
+    final = results[0].copy()
+    final["coverage"] = {"status": "complete", "chunk_ids": manifest["chunk_ids"]}
+    outside = dict(final, tldr=[{"text": "unsupported", "segment_ids": ["extra"]}])
+    response.write_text(json.dumps(outside))
+    assert "outside validated map evidence" in call(
+        "reduce-import", task_id, str(response), *common, ok=False
+    )
+    assert not (root / "validated.json").exists()
+    response.write_text(json.dumps(final, ensure_ascii=False))
+    reads = 0
+
+    def replace_after_read(path: Path, limit: int) -> bytes:
+        nonlocal reads
+        result = original_read(path, limit)
+        if path == response:
+            reads += 1
+            altered = dict(final, tldr=[{"text": "changed", "segment_ids": ["unknown"]}])
+            response.write_text(json.dumps(altered))
+        return result
+
+    monkeypatch.setattr("autopodcast.map_reduce._read", replace_after_read)
+    output = Path(json.loads(call("reduce-import", task_id, str(response), *common))["validated"])
+    assert reads == 1
+    saved = json.loads(output.read_bytes())
+    assert saved["summary"] == final and saved["locations"][0]["segment_id"] == "s0"
+    assert source.read_bytes() == original
+
+
+def test_oversized_structures_rejected_before_model_validation(tmp_path: Path) -> None:
+    source = tmp_path / "transcript.json"
+    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    data = tmp_path / "data"
+    task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
+    response = tmp_path / "response.json"
+    response.write_text(json.dumps({"segments": [None] * 9000}))
+    call(
+        "map-import",
+        task["task_id"],
+        "c001",
+        str(response),
+        "--transcript",
+        str(source),
+        "--data-dir",
+        str(data),
+        ok=False,
+    )
+    assert not (Path(task["package"]) / "map-results/c001.json").exists()
+    transcript = json.loads(source.read_bytes())
+    transcript["segments"] = [None] * 9000
+    source.write_text(json.dumps(transcript))
+    call("prepare", str(source), "--data-dir", str(data), ok=False)
+
+
+def test_atomic_package_rename_does_not_replace_empty_existing_directory(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    target = tmp_path / "target"
+    staging.mkdir()
+    target.mkdir()
+    (staging / "data").write_bytes(b"new")
+    with pytest.raises(FileExistsError):
+        _rename_noreplace(staging, target)
+    assert list(target.iterdir()) == []
+    assert (staging / "data").read_bytes() == b"new"
+
+
+def test_map_chunks_cannot_escape(tmp_path: Path) -> None:
+    source = tmp_path / "transcript.json"
+    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    data = tmp_path / "data"
+    task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
+    output = call(
+        "map-prepare",
+        task["task_id"],
+        "../escape",
+        "--transcript",
+        str(source),
+        "--data-dir",
+        str(data),
+        ok=False,
+    )
+    assert "Unknown task chunk" in output and not (tmp_path / "escape").exists()
