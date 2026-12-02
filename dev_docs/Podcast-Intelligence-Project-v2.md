@@ -82,7 +82,7 @@ flowchart TD
 
 ### 5.1 安裝與實驗
 
-實驗性第一版 CLI 暫以本機 sherpa-onnx 和已備妥的 X-ASR zh-en `punct-int8` 為 CPU 辨識器，透過模型獨立的 ASR 介面串接音訊與 JSON。此暫定實作不代表已通過完整一集或正式選型驗收。20 秒固定音訊窗口的邊界只代表輸入範圍，不是句子或詞級時間；可能有切點錯誤。解碼逐段處理，預設上限為 12 小時的 PCM；若第一音軌提供時長資訊，會在發布前檢查實際解碼時長是否明顯短少，若沒有時長資訊則明示無法比較。中繼資料比對無法證明音訊一定完整。透過可 seek 的檔案描述符支援一般 M4A；實際長集和復原能力仍待驗證。`transcribe` 先安全保存 JSON；需要字幕時，另執行 `subtitles` 從同份 JSON 匯出 SRT 或 WebVTT，不必重新辨識。兩種格式獨立發布，不覆寫檔案，不能表示的原文會報錯而非修改逐字稿。模型切換與術語提示仍未支援。詳見 [ASR 介面決策](ASR_INTERFACE.md#experimental-first-adapter)及 [CLI 指南](../README.md#local-transcription-experimental)。
+實驗性第一版 CLI 暫以本機 sherpa-onnx 和已備妥的 X-ASR zh-en `punct-int8` 為 CPU 辨識器，透過模型獨立的 ASR 介面串接音訊與 JSON。此暫定實作不代表已通過完整一集或正式選型驗收。20 秒固定音訊窗口的邊界只代表輸入範圍，不是句子或詞級時間；可能有切點錯誤。解碼逐段處理，預設上限為 12 小時的 PCM；若第一音軌提供時長資訊，會在發布前檢查實際解碼時長是否明顯短少，若沒有時長資訊則明示無法比較。中繼資料比對無法證明音訊一定完整。透過可 seek 的檔案描述符支援一般 M4A；實際長集和復原能力仍待驗證。`transcribe` 先安全保存 JSON；需要字幕時，另執行 `subtitles` 從同份 JSON 匯出 SRT 或 WebVTT，不必重新辨識。兩種格式獨立發布，不覆寫檔案，不能表示的原文會報錯而非修改逐字稿。每次可選擇已備妥且受支援的模型；術語提示仍未支援。詳見 [ASR 介面決策](ASR_INTERFACE.md#experimental-first-adapter)及 [CLI 指南](../README.md#local-transcription-experimental)。
 
 第一輪評估在同一套 sherpa-onnx 環境比較 X-ASR zh-en 和多語 Whisper，並依[評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)使用同一批中英混語樣本。需要比較推論框架時，再用同一個 Whisper 模型測試兩種匯出格式。
 
@@ -242,6 +242,8 @@ codex -a never exec --skip-git-repo-check --sandbox read-only \
 ### 6.6 CodexProvider 實作參考
 
 有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 chunk、model、effort，執行前須確認使用訂閱而非付費 API。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
+
+`summary reduce-import --export-dir` 可離線驗證並直接匯出，不等人工品質覆核。`summary codex-reduce` 接上同樣的匯出流程，需獨立確認整集合併包、模型及推理強度；此雲端入口需另外通過合成資料 live 驗證才啟用。符合大小上限的回應先保存在本機，未通過驗證則不發布，且不自動重送。若摘要已保存但匯出失敗，可單獨重跑本機匯出，不需重新呼叫模型。
 
 ```python
 import json

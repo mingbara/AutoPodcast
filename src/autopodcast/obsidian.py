@@ -135,12 +135,8 @@ def _matches(path: Path, generated: bytes) -> bool:
         os.close(fd)
 
 
-def export_note(
-    task_id: str, transcript_path: Path, data_dir: Path, root: Path, *, revision: str | None = None
-) -> tuple[Path, bool]:
-    """Use a private existing export root trusted against concurrent path changes."""
-    transcript, result = load_export_source(task_id, transcript_path, data_dir, revision=revision)
-    generated = _render(transcript, result, revision=revision)
+def check_export_root(root: Path) -> Path:
+    """Resolve the spelling of a trusted existing export directory without following links."""
     root = root.absolute()
     if (
         ".." in root.parts
@@ -148,6 +144,16 @@ def export_note(
         or not root.is_dir()
     ):
         raise SummaryError("Export directory must exist without symlinks or traversal")
+    return root
+
+
+def export_note(
+    task_id: str, transcript_path: Path, data_dir: Path, root: Path, *, revision: str | None = None
+) -> tuple[Path, bool]:
+    """Use a private existing export root trusted against concurrent path changes."""
+    root = check_export_root(root)
+    transcript, result = load_export_source(task_id, transcript_path, data_dir, revision=revision)
+    generated = _render(transcript, result, revision=revision)
     stem = "Episode-" + hashlib.sha256(transcript.episode_id.encode()).hexdigest()
     available: list[Path] = []
     for version in range(1, 33):

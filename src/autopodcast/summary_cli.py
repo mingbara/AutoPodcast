@@ -7,7 +7,16 @@ from typing import Annotated
 
 import typer
 
-from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, Settings, run_map
+from autopodcast.codex_provider import (
+    CodexCancelled,
+    CodexError,
+    LocalCodex,
+    ReduceScope,
+    Runner,
+    Settings,
+    run_map,
+    run_reduce,
+)
 from autopodcast.map_reduce import (
     map_import,
     map_prepare,
@@ -16,6 +25,7 @@ from autopodcast.map_reduce import (
     reduce_import,
     reduce_prepare,
 )
+from autopodcast.obsidian import check_export_root, export_note
 from autopodcast.summary import SummaryError
 from autopodcast.summary_tasks import (
     import_revision,
@@ -237,14 +247,100 @@ def reduce_import_command(
     response: Path,
     transcript: Annotated[Path, typer.Option()],
     data_dir: Store = Path("data"),
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Also export to an existing private directory.")
+    ] = None,
 ) -> None:
-    """Validate a reduce response against its maps and original transcript."""
+    """Validate a reduce response offline and optionally export the note."""
     try:
+        if export_dir is not None:
+            export_dir = check_export_root(export_dir)
         path = reduce_import(task_id, transcript, data_dir, response)
     except (OSError, SummaryError) as exc:
         _fail(exc)
         return
-    typer.echo(json.dumps({"validated": str(path)}))
+    _finish_reduce(task_id, transcript, data_dir, path, export_dir)
+
+
+def _finish_reduce(
+    task_id: str, transcript: Path, data_dir: Path, saved: Path, export_dir: Path | None
+) -> None:
+    receipt: dict[str, str | bool] = {"validated": str(saved)}
+    if export_dir is not None:
+        try:
+            note, reused = export_note(task_id, transcript, data_dir, export_dir)
+        except (OSError, SummaryError):
+            typer.echo(json.dumps(receipt))
+            typer.echo(
+                "Summary saved; note export failed. Run the local export command to recover.",
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
+        receipt.update(note=str(note), reused_note=reused)
+    typer.echo(json.dumps(receipt))
+
+
+def _reduce_runner() -> Runner:
+    # Do not enable another cloud entry point before the distinct synthetic live gate passes.
+    raise CodexError("Codex reduce is not yet live-verified; use local reduce-import --export-dir")
+
+
+@app.command("codex-reduce")
+def codex_reduce_command(
+    task_id: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
+    effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
+    export_dir: Annotated[Path, typer.Option(help="Existing trusted private note directory.")],
+    included_only: Annotated[
+        bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
+    ] = False,
+    data_dir: Store = Path("data"),
+) -> None:
+    """Prepare one supervised reduce call and export its validated result (live gate pending)."""
+    if not included_only:
+        _codex_fail(CodexError("Confirm subscription-only billing with --included-only"))
+    if not _interactive_terminal():
+        _codex_fail(
+            CodexError("Run codex-reduce in a terminal; piped confirmation is not supported")
+        )
+
+    def confirm(scope: ReduceScope) -> bool:
+        typer.echo(
+            f"Cloud transfer: task={task_id}, stage=reduce, model={model}, effort={effort}, "
+            f"request_and_schema_bytes={scope.size_bytes}"
+        )
+        typer.echo(
+            f"Includes {scope.map_count} map summaries, {scope.evidence_count} raw evidence rows, "
+            "task metadata, prompt and schema. No audio."
+        )
+        typer.echo(
+            "Codex has access to your entire writable Codex home and unrestricted host network. "
+            "It may reconnect internally. The CLI cannot verify credit balance."
+        )
+        return typer.confirm(
+            "Send this reduce package to OpenAI Codex, using subscription allowance only?",
+            default=False,
+        )
+
+    try:
+        checked_dir = check_export_root(export_dir)
+        saved = run_reduce(
+            task_id,
+            transcript,
+            data_dir,
+            Settings(model, effort),
+            _reduce_runner(),
+            confirm=confirm,
+            included_only=included_only,
+        )
+    except CodexCancelled as exc:
+        typer.echo(str(exc))
+        return
+    except (OSError, SummaryError, CodexError) as exc:
+        _codex_fail(exc)
+        return
+    _finish_reduce(task_id, transcript, data_dir, saved, checked_dir)
 
 
 @app.command("codex-map")

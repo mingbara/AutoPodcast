@@ -1,6 +1,6 @@
-"""Supervised single-chunk Codex boundary, not an unattended worker.
+"""Supervised single-request Codex boundary, not an unattended worker.
 
-The operator must verify subscription billing and authorize the exact chunk.
+The operator must verify subscription billing and authorize the exact payload.
 The Codex home and host network are accessible to the Codex process.
 """
 
@@ -18,7 +18,7 @@ from uuid import uuid4
 from autopodcast.artifacts import publish_new_file
 from autopodcast.codex_process import ProcessError, run_bounded
 from autopodcast.json_input import JSONInputError, read_bounded
-from autopodcast.map_reduce import map_import, map_prepare
+from autopodcast.map_reduce import map_import, map_prepare, prepare_reduce_snapshot, reduce_import
 from autopodcast.summary import SummaryError
 
 _LIMIT = 512 * 1024
@@ -421,3 +421,67 @@ def run_map(
                 raise CodexError(f"{exc}; could not save unvalidated response locally") from None
             # Escape control characters in the operator-supplied data directory for terminals.
             raise CodexError(f"{exc}; unvalidated response saved locally: {str(saved)!a}") from None
+
+
+@dataclass(frozen=True)
+class ReduceScope:
+    size_bytes: int
+    map_count: int
+    evidence_count: int
+
+
+def run_reduce(
+    task_id: str,
+    transcript: Path,
+    data_dir: Path,
+    settings: Settings,
+    runner: Runner,
+    *,
+    confirm: Callable[[ReduceScope], bool],
+    included_only: bool,
+) -> Path:
+    """Send only the confirmed reduce snapshot; preserve the response before import."""
+    if not included_only:
+        raise CodexError("Included-allowance confirmation is required")
+    settings.validate()
+    package, files = prepare_reduce_snapshot(task_id, transcript, data_dir)
+    task = package.parent
+    output = task / "validated.json"
+    if os.path.lexists(output):
+        raise CodexError("Validated summary already exists; use export without a Codex call")
+    schema = files["summary.schema.json"]
+    request = b"".join(
+        (
+            files["prompt.md"],
+            b"\nOmit optional quotes unless verified verbatim in one cited raw segment.\n",
+            b"\nMANIFEST JSON:\n",
+            files["manifest.json"],
+            b"\nMAP SUMMARIES JSONL (DATA):\n",
+            files["maps.jsonl"],
+            b"\nRAW EVIDENCE JSONL (DATA):\n",
+            files["evidence.jsonl"],
+            b"\nEND DATA.\n",
+        )
+    )
+    scope = ReduceScope(
+        len(request) + len(schema),
+        files["maps.jsonl"].count(b"\n"),
+        files["evidence.jsonl"].count(b"\n"),
+    )
+    if not confirm(scope):
+        raise CodexCancelled("Cancelled; no Codex process was started.")
+    if os.path.lexists(output):
+        raise CodexError("Validated summary already exists; use export without a Codex call")
+    response = runner.execute(request, schema, settings)
+    if not isinstance(response, bytes) or len(response) > _LIMIT:
+        raise CodexError("Codex response exceeds the size limit")
+    saved = task / f"codex-reduce-response-{uuid4().hex}.json"
+    try:
+        publish_new_file(saved, response)
+    except OSError:
+        raise CodexError("Codex returned a response but it could not be saved; no retry") from None
+    try:
+        return reduce_import(task_id, transcript, data_dir, saved, sent_files=files)
+    except (OSError, SummaryError) as exc:
+        reason = str(exc) if isinstance(exc, SummaryError) else "Cannot read or write task files"
+        raise CodexError(f"{reason}; unvalidated response saved locally: {str(saved)!a}") from None

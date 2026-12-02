@@ -336,6 +336,14 @@ def _reduce_files(task: Path, manifest: Manifest, transcript: Transcript) -> dic
 
 
 def reduce_prepare(task_id: str, transcript_path: Path, data_dir: Path) -> Path:
+    path, _ = prepare_reduce_snapshot(task_id, transcript_path, data_dir)
+    return path
+
+
+def prepare_reduce_snapshot(
+    task_id: str, transcript_path: Path, data_dir: Path
+) -> tuple[Path, dict[str, bytes]]:
+    """Return the same revalidated bytes used to prepare or verify the local package."""
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     files = _reduce_files(task, manifest, transcript)
     path = task / "reduce"
@@ -344,12 +352,21 @@ def reduce_prepare(task_id: str, transcript_path: Path, data_dir: Path) -> Path:
             raise SummaryError("Existing reduce package does not match validated maps")
     else:
         _write_new_dir(path, files)
-    return path
+    return path, files
 
 
-def reduce_import(task_id: str, transcript_path: Path, data_dir: Path, response: Path) -> Path:
+def reduce_import(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    response: Path,
+    *,
+    sent_files: dict[str, bytes] | None = None,
+) -> Path:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     files = _reduce_files(task, manifest, transcript)
+    if sent_files is not None and files != sent_files:
+        raise SummaryError("Reduce inputs changed after the request was prepared")
     if not os.path.lexists(task / "reduce") or not _equal_package(task / "reduce", files):
         raise SummaryError("Reduce package missing or differs from validated maps")
     summary = _parse(Summary, _read(response, _MAP_LIMIT))

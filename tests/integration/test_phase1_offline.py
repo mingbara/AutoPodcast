@@ -93,8 +93,9 @@ class FakeMapRunner:
         return json.dumps(_summary(manifest, [(segment_id, EXCERPTS[self.index])])).encode()
 
 
+@pytest.mark.parametrize("route", ["manual", "supervised", "repair", "export-failure"])
 def test_offline_episode_to_obsidian_with_incremental_maps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
     def forbid_codex_process(*args: object, **kwargs: object) -> bytes:
         raise AssertionError("the offline acceptance test must not start Codex")
@@ -169,7 +170,14 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     assert "Cancelled" in _call(*two, reply="n\n")
     assert initial.calls == 1 and not (package / "map-results/c002.json").exists()
     assert "incomplete" in _call("summary", "reduce-prepare", task_id, *selection, code=1)
-    export = ("export", task_id, *selection, "--export-dir", str(notes))
+    destination = ("--export-dir", str(notes))
+    export = ("export", task_id, *selection, *destination)
+    reduce_cloud = ("summary", "codex-reduce", task_id, *selection, *destination, *map_options)
+    assert "not yet live-verified" in _call(*reduce_cloud, reply="y\n", code=1)
+    with monkeypatch.context() as context:
+        context.setattr(summary_cli, "_reduce_runner", lambda: initial)
+        assert "incomplete" in _call(*reduce_cloud, reply="y\n", code=1)
+        assert initial.calls == 1
     _call(*export, code=1)
     assert not (package / "reduce").exists() and not list(notes.iterdir())
 
@@ -196,7 +204,7 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     _call(*export, code=1)
     assert not list(notes.iterdir())
     response = tmp_path / "synthetic-reduce.json"
-    import_reduce = ("summary", "reduce-import", task_id, str(response), *selection)
+    import_reduce = ("summary", "reduce-import", task_id, str(response), *selection, *destination)
     final = _summary(manifest, list(zip(ids, EXCERPTS, strict=True)))
     for change, diagnostic in (
         ({"coverage": {"status": "complete", "chunk_ids": ["c001"]}}, "coverage"),
@@ -208,16 +216,76 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
         assert not (package / "validated.json").exists()
         _call(*export, code=1)
         assert not list(notes.iterdir())
-    response.write_text(json.dumps(final), encoding="utf-8")
-    complete = Path(json.loads(_call(*import_reduce))["validated"])
+
+    class FakeReduceRunner:
+        calls = 0
+
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+            self.calls += 1
+            assert settings == Settings("gpt-6-luna", "medium")
+            for name in ("maps.jsonl", "evidence.jsonl", "manifest.json", "prompt.md"):
+                assert (reduce_dir / name).read_bytes() in request
+            assert schema == (reduce_dir / "summary.schema.json").read_bytes()
+            assert b"RIFF" not in request
+            if route == "repair":
+                return json.dumps(
+                    final
+                    | {
+                        "quotes": [
+                            {"quote": "private sentinel", "segment_ids": [ids[0]]},
+                        ]
+                    }
+                ).encode()
+            return json.dumps(final).encode()
+
+    fake = FakeReduceRunner()
+    monkeypatch.setattr(summary_cli, "_reduce_runner", lambda: fake)
+    assert "Cancelled" in _call(*reduce_cloud, reply="n\n")
+    assert fake.calls == 0 and not list(notes.iterdir())
+    if route in {"supervised", "export-failure"}:
+        if route == "export-failure":
+            with monkeypatch.context() as context:
+
+                def fail_export(*args: object) -> None:
+                    raise OSError("private problem")
+
+                context.setattr(summary_cli, "export_note", fail_export)
+                result = CliRunner().invoke(cli.app, list(reduce_cloud), input="y\n")
+            assert result.exit_code == 1 and "Run the local export" in result.stderr
+            assert "private problem" not in result.output and not list(notes.iterdir())
+            finished = json.loads(result.stdout.splitlines()[-1])
+            assert Path(finished["validated"]).is_file()
+            note_receipt = json.loads(_call(*export))
+            finished.update(note=note_receipt["path"], reused_note=note_receipt["reused"])
+        else:
+            receipt = _call(*reduce_cloud, reply="y\n")
+            assert "2 map summaries, 2 raw evidence rows" in receipt
+            finished = json.loads(receipt.splitlines()[-1])
+    else:
+        if route == "repair":
+            receipt = _call(*reduce_cloud, reply="y\n", code=1)
+            assert "Quote not found" in receipt and "private sentinel" not in receipt
+            assert "unvalidated response saved locally" in receipt and not list(notes.iterdir())
+            assert not (package / "validated.json").exists()
+            [saved] = list(package.glob("codex-reduce-response-*.json"))
+            assert saved.stat().st_mode & 0o777 == 0o600
+            recovered = json.loads(saved.read_bytes())
+            assert recovered["quotes"][0]["quote"] == "private sentinel"
+            recovered["quotes"] = final["quotes"]
+            assert recovered == final
+        response.write_text(json.dumps(final), encoding="utf-8")
+        finished = json.loads(_call(*import_reduce))
+    assert fake.calls == int(route != "manual")
+    assert "already exists" in _call(*reduce_cloud, reply="y\n", code=1)
+    assert fake.calls == int(route != "manual")
+    complete = Path(finished["validated"])
     validated = json.loads(complete.read_bytes())
     assert validated["summary"]["coverage"] == {"status": "complete", "chunk_ids": ["c001", "c002"]}
     assert [(s["segment_id"], s["start_ms"], s["end_ms"]) for s in validated["locations"]] == [
         (segment_id, start, end) for segment_id, (start, end) in zip(ids, bounds, strict=True)
     ]
-    exported = json.loads(_call(*export))
-    note = Path(exported["path"])
-    assert note.parent == notes and not exported["reused"]
+    note = Path(finished["note"])
+    assert note.parent == notes and not finished["reused_note"]
     markdown = note.read_text(encoding="utf-8")
     opening, frontmatter, body = markdown.split("---\n", 2)
     assert not opening
