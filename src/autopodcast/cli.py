@@ -6,7 +6,7 @@ from typing import Annotated
 
 import typer
 
-from autopodcast.asr import ASRError
+from autopodcast.asr import ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
 from autopodcast.checkpoint import CheckpointError
 from autopodcast.ingestion import IngestionError, ingest_file
@@ -21,7 +21,7 @@ from autopodcast.transcription import (
     check_output_path,
     transcribe_file_with_info,
 )
-from autopodcast.xasr import XASRBackend
+from autopodcast.xasr import RUNTIME_VERSION, XASRBackend
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
@@ -65,6 +65,32 @@ def ingest(
                 "path": str(result.path),
                 "reused": result.reused,
                 "cleanup_warning": result.cleanup_warning,
+            }
+        )
+    )
+
+
+@app.command("asr-check")
+def asr_check(
+    model_dir: Annotated[Path, typer.Option(help="Directory containing the pinned X-ASR model.")],
+) -> None:
+    """Check the local model and runtime using synthetic silence; write no transcript."""
+    try:
+        backend = XASRBackend(model_dir)
+        # One second of 16 kHz mono signed 16-bit PCM; no user audio is needed.
+        result = transcribe_pcm(
+            bytes(32_000), backend, episode_id="asr-check", transcript_id="smoke"
+        )
+    except ASRError as exc:
+        typer.echo(f"ASR check failed: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        json.dumps(
+            {
+                "model": result.asr_model,
+                "sherpa_onnx_version": RUNTIME_VERSION,
+                "synthetic_pcm_ms": 1000,
+                "status": "passed",
             }
         )
     )

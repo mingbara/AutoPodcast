@@ -2,14 +2,17 @@
 
 import hashlib
 import importlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 import autopodcast.xasr as xasr
 from autopodcast.asr import ASRBackendError, transcribe_pcm
+from autopodcast.cli import app
 
 
 def fake_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,6 +131,41 @@ def test_model_symlink_and_missing_file_are_rejected(
     tokens.unlink()
     with pytest.raises(ASRBackendError, match="unavailable"):
         xasr.XASRBackend(tmp_path)
+
+
+def test_asr_check_runs_only_synthetic_pcm_and_prints_no_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(tmp_path, monkeypatch)
+    recognizer = FakeRecognizer(["private sentinel"])
+    calls = install_fake_runtime(monkeypatch, recognizer)
+    entries = sorted(tmp_path.iterdir())
+    result = CliRunner().invoke(app, ["asr-check", "--model-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "model": xasr.MODEL_ID,
+        "sherpa_onnx_version": xasr.RUNTIME_VERSION,
+        "synthetic_pcm_ms": 1000,
+        "status": "passed",
+    }
+    assert not result.stderr and "private sentinel" not in result.output
+    assert len(calls) == len(recognizer.streams) == 1
+    assert recognizer.streams[0].samples is not None
+    assert recognizer.streams[0].samples.raw == bytes(32_000)
+    assert sorted(tmp_path.iterdir()) == entries
+
+
+def test_asr_check_fails_before_native_init_for_invalid_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(tmp_path, monkeypatch)
+    (tmp_path / "tokens.txt").write_text("private sentinel", encoding="utf-8")
+    recognizer = FakeRecognizer([])
+    calls = install_fake_runtime(monkeypatch, recognizer)
+    result = CliRunner().invoke(app, ["asr-check", "--model-dir", str(tmp_path)])
+    assert result.exit_code == 1 and not result.stdout
+    assert "verification failed" in result.stderr and "private sentinel" not in result.output
+    assert not calls and not recognizer.streams
 
 
 def test_wrong_runtime_version_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

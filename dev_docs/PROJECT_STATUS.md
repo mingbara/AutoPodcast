@@ -26,6 +26,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — local ASR readiness check.** `podcast-ai asr-check --model-dir …` uses the same pinned X-ASR adapter and model verification as transcription, and validates one second of generated silent PCM through the ASR contract. It reads no episode audio, saves no transcript, and emits only model/runtime metadata. The provisioned X-ASR with sherpa-onnx 1.13.8 passed under `PrivateNetwork=yes`. `make static` and nine targeted tests passed; independent review found no actionable issues. `make test` and `make check` each reported 395 passed, one skipped and seven deselected under `PrivateNetwork=yes`. This checks startup and inference, not recognition quality or complete egress isolation. No weights were downloaded and no provider was contacted for the smoke run.
+
+### Previous offline summary revision listing
+
 **Phase 1 — discover summary revisions offline.** `summary revision-list` returns a paged, read-only inventory of saved revision IDs and revalidates each returned entry against the original result, transcript and revision ID, just like export. A damaged or unreadable revision is reported separately without printing its contents. Listing uses hash order (not recency); no current-revision pointer or storage-format change was introduced. `make static` and 71 targeted tests passed, and independent review found no actionable issues. Under `PrivateNetwork=yes`, `make test` and `make check` each reported 393 passed, one skipped and seven deselected. No cloud or private episode was used for verification.
 
 ### Previous Phase 0/1 acceptance handoff
