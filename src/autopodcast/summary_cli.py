@@ -1,17 +1,18 @@
-"""Local manual summary commands; no provider is contacted."""
+"""Local summary exchange and an explicitly supervised Codex command."""
 
 import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from autopodcast.codex_provider import CodexError, LocalCodex, Settings, run_map
+from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, Settings, run_map
 from autopodcast.map_reduce import map_import, map_prepare, reduce_import, reduce_prepare
 from autopodcast.summary import SummaryError
 from autopodcast.summary_tasks import import_summary, prepare
 
-app = typer.Typer(no_args_is_help=True, help="Prepare and validate local manual summary tasks.")
+app = typer.Typer(no_args_is_help=True, help="Prepare, validate and run summary tasks.")
 Store = Annotated[Path, typer.Option(help="Trusted private local task storage.")]
 
 
@@ -131,36 +132,32 @@ def codex_map_command(
     ] = False,
     data_dir: Store = Path("data"),
 ) -> None:
-    """Experimental consent flow; actual Codex execution is currently disabled."""
-    typer.echo("Experimental: the built-in Codex provider is disabled; no upload will occur.")
+    """Send one explicitly confirmed chunk to OpenAI Codex."""
     if not included_only:
         typer.echo(
             "Summary task failed: Confirm subscription-only billing with --included-only", err=True
         )
         raise typer.Exit(code=1)
+    if not _interactive_terminal():
+        _codex_fail(CodexError("Run codex-map in a terminal; piped confirmation is not supported"))
+        return
+
+    def confirm(amount: int) -> bool:
+        typer.echo(
+            f"Cloud transfer: task={task_id}, chunk={chunk}, model={model}, "
+            f"effort={effort}, request_and_schema_bytes={amount}"
+        )
+        typer.echo("Includes this chunk's raw transcript and task metadata, prompt and schema.")
+        typer.echo(
+            "Codex has access to your entire writable Codex home and unrestricted host network. "
+            "It may reconnect internally. The CLI cannot verify credit balance."
+        )
+        return typer.confirm(
+            "Send this one chunk to OpenAI Codex, using subscription allowance only?", default=False
+        )
+
     try:
         settings = Settings(model, effort)
-        settings.validate()
-        # Prepare locally; no Codex process or network is used before confirmation.
-        package = map_prepare(task_id, transcript, data_dir, chunk)
-        amount = sum(p.stat().st_size for p in package.iterdir())
-    except (OSError, SummaryError, CodexError) as exc:
-        _codex_fail(exc)
-        return
-    typer.echo(
-        f"Cloud transfer: task={task_id}, chunk={chunk}, model={model}, "
-        f"effort={effort}, package_bytes={amount}"
-    )
-    typer.echo(
-        "Codex may reconnect internally. The CLI cannot verify credit balance "
-        "or enforce a network allowlist."
-    )
-    if not typer.confirm(
-        "Send this one chunk to OpenAI, using subscription allowance only?", default=False
-    ):
-        typer.echo("Cancelled; no Codex process was started.")
-        return
-    try:
         result = run_map(
             task_id,
             chunk,
@@ -168,13 +165,20 @@ def codex_map_command(
             data_dir,
             settings,
             LocalCodex(),
-            consent=True,
+            confirm=confirm,
             included_only=included_only,
         )
+    except CodexCancelled as exc:
+        typer.echo(str(exc))
+        return
     except (OSError, SummaryError, CodexError) as exc:
         _codex_fail(exc)
         return
     typer.echo(json.dumps({"validated": str(result), "model": model, "effort": effort}))
+
+
+def _interactive_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _codex_fail(exc: OSError | SummaryError | CodexError) -> None:

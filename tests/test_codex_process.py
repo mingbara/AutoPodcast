@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from autopodcast.codex_process import ProcessError, run_bounded
+from autopodcast.codex_process import ProcessError, ProcessFailure, run_bounded
 
 
 @pytest.fixture
@@ -34,10 +34,53 @@ def test_returns_bounded_output(prlimit: Path) -> None:
     assert run("print('local synthetic')", prlimit) == b"local synthetic\n"
 
 
+def test_explicit_stdin_and_workdir(prlimit: Path, tmp_path: Path) -> None:
+    source = tmp_path / "synthetic-input"
+    source.write_bytes(b"synthetic only")
+    result = run_bounded(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+        env={},
+        prlimit=prlimit,
+        timeout=5,
+        max_output=100,
+        stdin_path=source,
+        cwd=tmp_path,
+    )
+    assert result == b"synthetic only"
+
+
 def test_output_limit_and_errors_do_not_leak_output(prlimit: Path) -> None:
     with pytest.raises(ProcessError) as exc:
-        run("import sys; sys.stderr.write('private sentinel' * 1000)", prlimit, max_output=100)
+        run("import os; os.write(2, b'private sentinel' * 1000)", prlimit, max_output=100)
+    assert exc.value.kind is ProcessFailure.OUTPUT_LIMIT
     assert "private sentinel" not in str(exc.value)
+
+
+def test_file_write_cap_can_exceed_accepted_capture(prlimit: Path, tmp_path: Path) -> None:
+    result = run_bounded(
+        [sys.executable, "-c", "open('private-state', 'wb').write(b'x' * 700_000)"],
+        env={},
+        prlimit=prlimit,
+        timeout=5,
+        max_output=512 * 1024,
+        file_size_limit=1024 * 1024,
+        cwd=tmp_path,
+    )
+    assert result == b""
+    assert (tmp_path / "private-state").stat().st_size == 700_000
+
+
+def test_wider_write_cap_does_not_allow_a_larger_capture(prlimit: Path) -> None:
+    with pytest.raises(ProcessError) as exc:
+        run_bounded(
+            [sys.executable, "-c", "import os; os.write(1, b'x' * 200); os.lseek(1, 0, 0)"],
+            env={},
+            prlimit=prlimit,
+            timeout=5,
+            max_output=100,
+            file_size_limit=1024,
+        )
+    assert exc.value.kind is ProcessFailure.OUTPUT_LIMIT
 
 
 def test_child_cannot_hide_oversized_output_by_seeking(prlimit: Path) -> None:
@@ -48,7 +91,15 @@ def test_child_cannot_hide_oversized_output_by_seeking(prlimit: Path) -> None:
 def test_nonzero_does_not_leak_output(prlimit: Path) -> None:
     with pytest.raises(ProcessError) as exc:
         run("import sys; print('private sentinel'); sys.exit(7)", prlimit)
+    assert exc.value.kind is ProcessFailure.NONZERO_EXIT
     assert "private sentinel" not in str(exc.value)
+
+
+def test_launch_failure_does_not_leak_path(tmp_path: Path) -> None:
+    with pytest.raises(ProcessError) as exc:
+        run("pass", tmp_path / "private-launch-sentinel")
+    assert exc.value.kind is ProcessFailure.IO
+    assert "private-launch-sentinel" not in str(exc.value)
 
 
 @pytest.mark.parametrize("timeout", [float("nan"), float("inf"), -1.0, 0.0])
@@ -73,8 +124,9 @@ def _sleeping_child(marker: Path) -> str:
 def test_timeout_stops_child(prlimit: Path, tmp_path: Path) -> None:
     marker = tmp_path / "pid"
     code = _sleeping_child(marker)
-    with pytest.raises(ProcessError, match="limits"):
+    with pytest.raises(ProcessError) as exc:
         run(code, prlimit, timeout=1)
+    assert exc.value.kind is ProcessFailure.TIMEOUT
     pid = int(marker.read_text())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)

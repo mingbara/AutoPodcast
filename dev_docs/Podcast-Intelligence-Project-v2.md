@@ -237,6 +237,8 @@ codex -a never exec --skip-git-repo-check --sandbox read-only \
 
 ### 6.6 CodexProvider 實作參考
 
+有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 chunk、model、effort，執行前須確認使用訂閱而非付費 API。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
+
 ```python
 import json
 import os

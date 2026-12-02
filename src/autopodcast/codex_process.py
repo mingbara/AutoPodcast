@@ -1,7 +1,6 @@
-"""Bounded subprocess primitive for future Codex preflights.
+"""Bounded subprocess primitive; isolation must be provided by the caller.
 
-This does not isolate the filesystem or network and must not launch Codex on
-its own. Descendants can escape its process group. Complete lifecycle and
+Descendants can escape its process group. Complete lifecycle and aggregate
 resource limits require an OS supervisor.
 """
 
@@ -10,33 +9,59 @@ import os
 import signal
 import subprocess
 import tempfile
+from enum import StrEnum
 from pathlib import Path
+
+
+class ProcessFailure(StrEnum):
+    INVALID_LIMITS = "Invalid process limits"
+    IO = "Process launch or I/O failed"
+    TIMEOUT = "Process exceeded its time limit"
+    OUTPUT_LIMIT = "Process exceeded its output limit"
+    NONZERO_EXIT = "Process exited unsuccessfully"
 
 
 class ProcessError(ValueError):
     """Process failure without including the process's potentially private output."""
 
+    def __init__(self, kind: ProcessFailure) -> None:
+        super().__init__(kind.value)
+        self.kind = kind
+
 
 def run_bounded(
-    command: list[str], *, env: dict[str, str], prlimit: Path, timeout: float, max_output: int
+    command: list[str],
+    *,
+    env: dict[str, str],
+    prlimit: Path,
+    timeout: float,
+    max_output: int,
+    file_size_limit: int | None = None,
+    stdin_path: Path | None = None,
+    cwd: Path | None = None,
 ) -> bytes:
-    """Run a trusted executable, limit each output file, and clean up its process group."""
+    """Limit accepted capture separately from the process's per-file write limit."""
+    file_limit = max_output + 1 if file_size_limit is None else file_size_limit
     if (
         not command
         or not math.isfinite(timeout)
         or timeout <= 0
         or not 0 < max_output <= 1024 * 1024
+        or not max_output < file_limit <= 16 * 1024 * 1024
     ):
-        raise ProcessError("Invalid process limits")
-    process: subprocess.Popen[bytes] | None = None
+        raise ProcessError(ProcessFailure.INVALID_LIMITS)
     try:
-        with tempfile.TemporaryFile() as output:
+        with (
+            tempfile.TemporaryFile() as output,
+            stdin_path.open("rb") if stdin_path is not None else open(os.devnull, "rb") as source,
+        ):
             process = subprocess.Popen(
-                [str(prlimit), f"--fsize={max_output + 1}:{max_output + 1}", "--", *command],
-                stdin=subprocess.DEVNULL,
+                [str(prlimit), f"--fsize={file_limit}:{file_limit}", "--", *command],
+                stdin=source,
                 stdout=output,
                 stderr=output,
                 env=env,
+                cwd=cwd,
                 start_new_session=True,
             )
             try:
@@ -49,12 +74,16 @@ def run_bounded(
                 except ProcessLookupError:
                     pass
                 process.wait()
-            if process.returncode != 0 or os.fstat(output.fileno()).st_size > max_output:
-                raise ProcessError("Process failed or exceeded its output limit")
+            if os.fstat(output.fileno()).st_size > max_output:
+                raise ProcessError(ProcessFailure.OUTPUT_LIMIT)
+            if process.returncode != 0:
+                raise ProcessError(ProcessFailure.NONZERO_EXIT)
             output.seek(0)
             result = output.read(max_output + 1)
             if len(result) > max_output:
-                raise ProcessError("Process failed or exceeded its output limit")
+                raise ProcessError(ProcessFailure.OUTPUT_LIMIT)
             return result
-    except (OSError, subprocess.TimeoutExpired):
-        raise ProcessError("Process could not complete within its limits") from None
+    except subprocess.TimeoutExpired:
+        raise ProcessError(ProcessFailure.TIMEOUT) from None
+    except OSError:
+        raise ProcessError(ProcessFailure.IO) from None

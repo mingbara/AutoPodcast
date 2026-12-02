@@ -107,9 +107,20 @@ uv run --locked --offline podcast-ai summary reduce-import "$TASK_ID" ./data/red
 
 All four commands accept `--data-dir` and require the same task storage as `prepare`. `map-import` requires its chunk package to have already been prepared; it never creates one during import. Map packages use the existing summary schema and `manual-map-1` prompt version, but each manifest lists only its chunk; citations and quotes are checked against that chunk alone. Validated map results are saved without overwriting; importing an identical result again is safe. `reduce-prepare` fails until every chunk is present and revalidated, then packages the map results and cited raw segments with prompt version `manual-reduce-1`. Reduce responses use the same schema, list all chunks, and can cite only evidence present in validated maps. `reduce-import` revalidates before publishing the same `validated.json` used by the note exporter. The existing direct `summary import` remains an independent single-pass path; it does not claim to be a map/reduce result.
 
-The experimental `summary codex-map` consent flow is deliberately **disabled**: its built-in provider always refuses to launch, even after confirmation. It does not yet provide Codex automation. Subscription-only billing cannot be verified by the CLI. See the [boundary decision and remaining gates](dev_docs/CODEX_BOUNDARY.md).
+Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Human review is necessary.
 
-Packages contain transcript text; **these commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, automatic summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Human review is necessary.
+### Supervised Codex map (one chunk, cloud)
+
+This optional command sends the selected chunk's raw text, task metadata, prompt and JSON schema to OpenAI Codex. Run it in a terminal after `summary prepare`, only for a chunk you intend to share. The example model and effort are the combination tested on a synthetic fixture; verify current availability on your account.
+
+```sh
+uv run --locked --offline podcast-ai summary codex-map "$TASK_ID" c001 \
+  --transcript ./data/transcript.json --model gpt-6-luna --effort medium --included-only
+```
+
+Confirm before each run that extra credits are zero and auto-reload is off. `--included-only` asserts those settings; the CLI cannot check them. The command requires confirmation at a terminal, not piped input. An existing map result is not replaced. There is no wrapper-level retry, provider fallback, or unattended worker. Codex may reconnect internally, and an execution error or interruption does not prove data was never received. The `uv --offline` flag applies to dependency resolution, not the Codex request.
+
+This mode requires a non-root Nix Linux environment with Codex CLI `0.167.0`, `nix-store`, bubblewrap, `prlimit` and a provisioned CA bundle. Use a file-backed ChatGPT login in a separate Codex directory. A custom `CODEX_HOME` must be absolute. The operator's **whole Codex home is mounted writable** and the host network has no destination allowlist. For limitations, live-test evidence and the manual fallback, see the [Codex boundary](dev_docs/CODEX_BOUNDARY.md).
 
 ## Local Obsidian export
 

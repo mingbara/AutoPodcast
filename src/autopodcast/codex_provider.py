@@ -1,24 +1,54 @@
-"""Manual single-chunk provider boundary; real Codex execution is disabled.
+"""Supervised single-chunk Codex boundary, not an unattended worker.
 
-The caller must verify subscription billing and authorize the exact chunk. The
-injected runner exists for offline orchestration tests, not unattended work.
+The operator must verify subscription billing and authorize the exact chunk.
+The Codex home and host network are accessible to the Codex process.
 """
 
+import glob
 import os
 import re
+import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from autopodcast.codex_process import ProcessError, run_bounded
 from autopodcast.json_input import JSONInputError, read_bounded
 from autopodcast.map_reduce import map_import, map_prepare
 
 _LIMIT = 512 * 1024
+_EXEC_FILE_LIMIT = 16 * 1024 * 1024
+_VERSION = "codex-cli 0.167.0"
+_DISABLED = (
+    "shell_tool",
+    "hooks",
+    "multi_agent",
+    "view_image",
+    "image_generation",
+    "shell_snapshot",
+    "apps",
+    "plugins",
+    "browser_use",
+    "browser_use_external",
+    "browser_use_full_cdp_access",
+    "computer_use",
+    "skill_search",
+    "skill_mcp_dependency_install",
+    "in_app_browser",
+    "code_mode_host",
+    "tool_suggest",
+    "remote_plugin",
+)
 
 
 class CodexError(ValueError):
     """Sanitized error without subprocess output or transcript content."""
+
+
+class CodexCancelled(CodexError):
+    """No provider call was made because the operator declined."""
 
 
 @dataclass(frozen=True)
@@ -38,10 +68,291 @@ class Runner(Protocol):
 
 
 class LocalCodex:
-    """Fail closed until isolation, authentication, and live gates are verified."""
+    """One call via the installed Codex CLI; the caller must enforce consent."""
 
     def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
-        raise CodexError("Live Codex integration is disabled pending isolation verification")
+        settings.validate()
+        if os.geteuid() == 0:
+            raise CodexError("Run the supervised provider as a non-root user")
+        codex = shutil.which("codex")
+        nix = shutil.which("nix-store")
+        limit = shutil.which("prlimit")
+        bwrap = shutil.which("bwrap") or next(
+            iter(sorted(glob.glob("/nix/store/*bubblewrap*/bin/bwrap"))), None
+        )
+        if not all((codex, nix, limit, bwrap)):
+            raise CodexError("Codex, nix-store, prlimit and bubblewrap are required")
+        assert codex and nix and limit and bwrap
+        codex_path = Path(codex).resolve()
+        cert = Path("/etc/ssl/certs/ca-certificates.crt").resolve()
+        if not str(codex_path).startswith("/nix/store/") or not str(cert).startswith("/nix/store/"):
+            raise CodexError("Codex and CA bundle must be provisioned in the Nix store")
+        home = Path.home()
+        auth_home = Path(os.environ.get("CODEX_HOME", str(home / ".codex")))
+        if not auth_home.is_absolute() or auth_home.is_symlink() or not auth_home.is_dir():
+            raise CodexError("Codex home must be an absolute path to a real directory")
+        auth_home = auth_home.resolve()
+        if auth_home in (Path("/"), home.resolve()):
+            raise CodexError("Use a separate directory as Codex home, not the root or login home")
+        auth = auth_home / "auth.json"
+        if auth.is_symlink() or not auth.is_file():
+            raise CodexError("ChatGPT authentication is unavailable")
+        env = {"PATH": os.environ.get("PATH", "")}
+        prlimit = Path(limit)
+        stage = "Nix dependency lookup"
+        try:
+            closure = (
+                run_bounded(
+                    [nix, "-qR", str(codex_path), str(cert)],
+                    env=env,
+                    prlimit=prlimit,
+                    timeout=30,
+                    max_output=128 * 1024,
+                )
+                .decode("utf-8")
+                .splitlines()
+            )
+            if not closure or any(
+                not re.fullmatch(r"/nix/store/[a-z0-9]{32}-[^/\s]+", p) for p in closure
+            ):
+                raise CodexError("Invalid Nix closure")
+            base = _sandbox_base(Path(bwrap), closure, codex_path, cert, auth_home, network=False)
+            stage = "offline version check"
+            version = (
+                run_bounded(
+                    [*base, "--", str(codex_path), "--version"],
+                    env={},
+                    prlimit=prlimit,
+                    timeout=30,
+                    max_output=4096,
+                )
+                .decode("utf-8")
+                .strip()
+            )
+            if version != _VERSION:
+                raise CodexError("Unsupported Codex CLI version")
+            stage = "offline ChatGPT login check"
+            login = (
+                run_bounded(
+                    [
+                        *base,
+                        "--",
+                        str(codex_path),
+                        "-c",
+                        'forced_login_method="chatgpt"',
+                        "login",
+                        "status",
+                    ],
+                    env={},
+                    prlimit=prlimit,
+                    timeout=30,
+                    max_output=4096,
+                )
+                .decode("utf-8")
+                .strip()
+            )
+            if login != "Logged in using ChatGPT":
+                raise CodexError("ChatGPT login is required; API authentication is not supported")
+            stage = "private task setup"
+            return _execute_once(
+                request,
+                schema,
+                settings,
+                codex_path,
+                cert,
+                auth_home,
+                Path(bwrap),
+                prlimit,
+                closure,
+            )
+        except ProcessError as exc:
+            raise CodexError(f"Codex {stage} failed: {exc.kind.value}") from None
+        except UnicodeError:
+            raise CodexError(f"Codex {stage} returned invalid UTF-8") from None
+        except OSError:
+            raise CodexError(f"Codex {stage} failed: Local I/O failed") from None
+
+
+def _sandbox_base(
+    bwrap: Path, closure: list[str], codex: Path, cert: Path, auth_home: Path, *, network: bool
+) -> list[str]:
+    args = [str(bwrap), "--die-with-parent", "--unshare-all"]
+    if network:
+        args.append("--share-net")
+    args.extend(("--dir", "/nix", "--dir", "/nix/store"))
+    for path in closure:
+        args.extend(("--ro-bind", path, path))
+    args.extend(
+        (
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/state",
+        )
+    )
+    if network:
+        args.extend(("--bind", str(auth_home), "/state/codex"))
+    else:
+        args.extend(
+            (
+                "--dir",
+                "/state/codex",
+                "--ro-bind",
+                str(auth_home / "auth.json"),
+                "/state/codex/auth.json",
+            )
+        )
+    if network:
+        args.extend(
+            (
+                "--dir",
+                "/etc",
+                "--ro-bind",
+                "/etc/resolv.conf",
+                "/etc/resolv.conf",
+                "--ro-bind",
+                "/etc/hosts",
+                "/etc/hosts",
+            )
+        )
+    args.extend(
+        (
+            "--clearenv",
+            "--setenv",
+            "HOME",
+            "/state",
+            "--setenv",
+            "CODEX_HOME",
+            "/state/codex",
+            "--setenv",
+            "PATH",
+            str(codex.parent),
+            "--setenv",
+            "SSL_CERT_FILE",
+            str(cert),
+        )
+    )
+    return args
+
+
+def _execute_once(
+    request: bytes,
+    schema: bytes,
+    settings: Settings,
+    codex: Path,
+    cert: Path,
+    auth_home: Path,
+    bwrap: Path,
+    prlimit: Path,
+    closure: list[str],
+) -> bytes:
+    """Run with only the task, Nix closure, and operator's whole Codex home mounted."""
+    temporary = tempfile.TemporaryDirectory(prefix="autopodcast-codex-")
+    attempted = False
+    try:
+        root = Path(temporary.name)
+        inp, out = root / "input", root / "output"
+        inp.mkdir(mode=0o700)
+        out.mkdir(mode=0o700)
+        (inp / "schema.json").write_bytes(schema)
+        request_file = root / "request"
+        request_file.write_bytes(request)
+        args = _sandbox_base(bwrap, closure, codex, cert, auth_home, network=True)
+        args.extend(
+            (
+                "--dir",
+                "/work",
+                "--ro-bind",
+                str(inp),
+                "/work/input",
+                "--bind",
+                str(out),
+                "/work/output",
+                "--tmpfs",
+                "/work/state",
+                "--setenv",
+                "CODEX_SQLITE_HOME",
+                "/work/state",
+                "--chdir",
+                "/work",
+                "--",
+                str(codex),
+                "-a",
+                "never",
+                "exec",
+                "--ignore-user-config",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+            )
+        )
+        for flag in _DISABLED:
+            args.extend(("--disable", flag))
+        args.extend(
+            (
+                "-m",
+                settings.model,
+                "-c",
+                f'model_reasoning_effort="{settings.effort}"',
+                "-c",
+                'model_provider="openai"',
+                "-c",
+                'forced_login_method="chatgpt"',
+                "-c",
+                'web_search="disabled"',
+                "-c",
+                'log_dir="/work/state"',
+                "--output-schema",
+                "/work/input/schema.json",
+                "--output-last-message",
+                "/work/output/response.json",
+                "-",
+            )
+        )
+        attempted = True
+        try:
+            run_bounded(
+                args,
+                env={},
+                prlimit=prlimit,
+                timeout=600,
+                max_output=_LIMIT,
+                file_size_limit=_EXEC_FILE_LIMIT,
+                stdin_path=request_file,
+                cwd=root,
+            )
+        except ProcessError as exc:
+            raise CodexError(
+                f"Codex execution failed: {exc.kind.value}; delivery unknown; no retry was made"
+            ) from None
+        except KeyboardInterrupt:
+            raise CodexError(
+                "Codex execution interrupted; delivery unknown; usage may have been incurred; "
+                "no retry was made"
+            ) from None
+        try:
+            response = read_bounded(out / "response.json", _LIMIT)
+        except (OSError, JSONInputError):
+            raise CodexError(
+                "Codex response collection failed: Expected a readable, bounded response file; "
+                "no retry was made"
+            ) from None
+        return response
+    finally:
+        try:
+            temporary.cleanup()
+        except OSError:
+            if attempted:
+                raise CodexError(
+                    "Codex workspace cleanup failed after execution was attempted; "
+                    "delivery unknown; no retry was made"
+                ) from None
+            raise CodexError("Codex workspace cleanup failed before execution") from None
 
 
 def _read(path: Path, limit: int) -> bytes:
@@ -59,12 +370,12 @@ def run_map(
     settings: Settings,
     runner: Runner,
     *,
-    consent: bool,
+    confirm: Callable[[int], bool],
     included_only: bool,
 ) -> Path:
-    """Prepare and validate exactly one map result; never launch without both gates."""
-    if not consent or not included_only:
-        raise CodexError("Cloud consent and included-allowance confirmation are required")
+    """Ask for consent on the in-memory request before launching the provider once."""
+    if not included_only:
+        raise CodexError("Included-allowance confirmation is required")
     settings.validate()
     package = map_prepare(task_id, transcript, data_dir, chunk)
     output = package.parent.parent / "map-results" / f"{chunk}.json"
@@ -86,6 +397,10 @@ def run_map(
         + raw
         + b"\nEND DATA.\n"
     )
+    if not confirm(len(request) + len(schema)):
+        raise CodexCancelled("Cancelled; no Codex process was started.")
+    if os.path.lexists(output):
+        raise CodexError("Map result already exists; no Codex call was made")
     response = runner.execute(request, schema, settings)
     if not isinstance(response, bytes) or len(response) > _LIMIT:
         raise CodexError("Codex response exceeds the size limit")
