@@ -275,7 +275,7 @@ class CodexProvider:
 - 認證失效：WAITING_FOR_AUTH，通知管理者重新登入；不自動提取憑證。
 - 額度不足：WAITING_FOR_QUOTA，依官方提供的恢復資訊或人工確認再續跑；不得密集輪詢或購買額度。
 - 網路/暫時錯誤：有限次退避重試；未知錯誤先保留診斷並停止；不可將所有非零 exit code 視為額度不足。
-- 無效 JSON 或引用：INVALID_RESPONSE，最多一次受控修正後人工審核。
+- 無效 JSON 或引用：INVALID_RESPONSE，最多一次受控修正後人工審核。Phase 1 單批模式將通過大小限制、但未通過本機 map 驗證的回應另存為私有未驗證檔。它不算完成；使用者可在本機修正副本再匯入，程式不會重送。
 - 每次執行記錄 CLI 版本、可確認的模型、耗時、exit code、錯誤分類；未知 token usage 保留 null。
 
 ## 7. 資料庫設計

@@ -398,7 +398,7 @@ def test_metadata_heavy_chunk_can_reach_runner(tmp_path: Path) -> None:
     assert runner.calls == 1
 
 
-@pytest.mark.parametrize("kind", ["invalid", "oversized", "failure", "wrong-quote"])
+@pytest.mark.parametrize("kind", ["malformed", "invalid", "oversized", "failure", "wrong-quote"])
 def test_fake_failure_does_not_publish(task: tuple[Path, Path, str], kind: str) -> None:
     source, data, task_id = task
     payload = response(task)
@@ -408,10 +408,12 @@ def test_fake_failure_does_not_publish(task: tuple[Path, Path, str], kind: str) 
         payload = json.dumps(value).encode()
     elif kind == "invalid":
         payload = b"{}"
+    elif kind == "malformed":
+        payload = b'{"broken": "private sentinel"'
     elif kind == "oversized":
         payload = b"x" * (512 * 1024 + 1)
     runner = FakeRunner(payload, error=kind == "failure")
-    with pytest.raises(ValueError):
+    with pytest.raises(CodexError) as error:
         run_map(
             task_id,
             "c001",
@@ -423,7 +425,93 @@ def test_fake_failure_does_not_publish(task: tuple[Path, Path, str], kind: str) 
             included_only=True,
         )
     assert runner.calls == 1
-    assert not (data / "summary-tasks" / task_id / "map-results/c001.json").exists()
+    root = data / "summary-tasks" / task_id
+    assert not (root / "map-results/c001.json").exists()
+    saved = list(root.glob("unvalidated-c001-*.json"))
+    assert "private sentinel" not in str(error.value)
+    if kind in {"malformed", "invalid", "wrong-quote"}:
+        [path] = saved
+        assert path.read_bytes() == payload and path.stat().st_mode & 0o777 == 0o600
+        assert "unvalidated response saved locally" in str(error.value)
+        assert str(path) in str(error.value)
+    else:
+        assert not saved
+    if kind == "wrong-quote":
+        assert "quotes[0].segment_ids[0]" in str(error.value)
+        assert "not in transcript" not in str(error.value)
+
+
+def test_cli_repairs_rejected_map_offline_without_replacing_raw_copy(
+    task: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, data, task_id = task
+    root = data / "summary-tasks" / task_id
+    value = json.loads(response(task))
+    value["quotes"].append({"quote": "private sentinel", "segment_ids": ["s0001"]})
+    rejected = json.dumps(value).encode()
+    runner = FakeRunner(rejected)
+    monkeypatch.setattr(summary_cli, "LocalCodex", lambda: runner)
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    options = ["--transcript", str(source), "--data-dir", str(data)]
+    args = [
+        "summary",
+        "codex-map",
+        task_id,
+        "c001",
+        *options,
+        "--model",
+        "gpt-6-luna",
+        "--effort",
+        "medium",
+        "--included-only",
+    ]
+    for _ in range(2):
+        result = CliRunner().invoke(app, args, input="y\n")
+        assert result.exit_code == 1 and "quotes[1].quote" in result.stderr
+        assert "private sentinel" not in result.output
+    saved = sorted(root.glob("unvalidated-c001-*.json"))
+    assert len(saved) == runner.calls == 2
+    assert all(path.read_bytes() == rejected for path in saved)
+    reduce = CliRunner().invoke(app, ["summary", "reduce-prepare", task_id, *options])
+    assert reduce.exit_code == 1 and "incomplete" in reduce.stderr
+    edited = json.loads(saved[0].read_bytes())
+    edited["quotes"].pop()
+    corrected = data.parent / "corrected.json"
+    corrected.write_bytes(json.dumps(edited).encode())
+    result = CliRunner().invoke(
+        app, ["summary", "map-import", task_id, "c001", str(corrected), *options]
+    )
+    assert result.exit_code == 0, result.output
+    assert runner.calls == 2
+    validated = json.loads((root / "map-results/c001.json").read_bytes())
+    assert validated["summary"] == edited
+    assert all(path.read_bytes() == rejected for path in saved)
+
+
+def test_save_failure_does_not_leak_content_or_mask_validation_error(
+    task: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, data, task_id = task
+    runner = FakeRunner(b"{}")
+
+    def fail(*args: object) -> None:
+        raise OSError("private sentinel")
+
+    monkeypatch.setattr(codex_provider, "publish_new_file", fail)
+    with pytest.raises(CodexError, match="Invalid Summary JSON.*could not save") as error:
+        run_map(
+            task_id,
+            "c001",
+            source,
+            data,
+            Settings("gpt-6-luna", "medium"),
+            runner,
+            confirm=lambda _: True,
+            included_only=True,
+        )
+    assert "private sentinel" not in str(error.value) and runner.calls == 1
+    root = data / "summary-tasks" / task_id
+    assert not list(root.glob("unvalidated-*.json")) and not (root / "map-results").exists()
 
 
 def test_cli_requires_billing_confirmation_and_interactive_consent(

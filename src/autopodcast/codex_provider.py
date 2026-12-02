@@ -13,10 +13,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+from uuid import uuid4
 
+from autopodcast.artifacts import publish_new_file
 from autopodcast.codex_process import ProcessError, run_bounded
 from autopodcast.json_input import JSONInputError, read_bounded
 from autopodcast.map_reduce import map_import, map_prepare
+from autopodcast.summary import SummaryError
 
 _LIMIT = 512 * 1024
 _EXEC_FILE_LIMIT = 16 * 1024 * 1024
@@ -408,4 +411,13 @@ def run_map(
         path = Path(temporary) / "response.json"
         with path.open("xb") as f:
             f.write(response)
-        return map_import(task_id, transcript, data_dir, chunk, path)
+        try:
+            return map_import(task_id, transcript, data_dir, chunk, path)
+        except SummaryError as exc:
+            saved = package.parent.parent / f"unvalidated-{chunk}-{uuid4().hex}.json"
+            try:
+                publish_new_file(saved, response)
+            except OSError:
+                raise CodexError(f"{exc}; could not save unvalidated response locally") from None
+            # Escape control characters in the operator-supplied data directory for terminals.
+            raise CodexError(f"{exc}; unvalidated response saved locally: {str(saved)!a}") from None

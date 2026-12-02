@@ -153,13 +153,16 @@ def resolve(manifest: Manifest, summary: Summary, transcript: Transcript) -> Val
             raise SummaryError("Unknown or duplicate evidence segment ID")
         cited.update(ids)
     normalized: dict[str, str] = {}
-    for quote in summary.quotes:
+    for index, quote in enumerate(summary.quotes):
         source = quote.segment_ids[0]
         if source not in normalized:
             normalized[source] = _normal(segments[source].raw_text)
         excerpt = _normal(quote.quote)
         if not excerpt or excerpt not in normalized[source]:
-            raise SummaryError("Quote not found in cited raw segment")
+            raise SummaryError(
+                f"Quote not found in cited raw segment: "
+                f"quotes[{index}].quote does not match quotes[{index}].segment_ids[0]"
+            )
     return ValidatedSummary(
         summary=summary,
         locations=[
