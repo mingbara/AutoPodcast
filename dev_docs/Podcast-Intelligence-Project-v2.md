@@ -75,8 +75,8 @@ flowchart TD
 6. ASR 輸出原始 JSON、SRT、VTT；必要時執行講者辨識、低信心區段再辨識。
 7. 依段落邊界分 chunk，建立摘要任務包與 manifest。
 8. Codex worker 檢查授權及登入，依序執行 map/reduce，保存每個 chunk 的 JSON；人工模式才等待上傳，本地模式由 Ollama 處理。
-9. 驗證 schema、episode ID、transcript hash、引用 segment ID；人工覆核疑似錯誤。
-10. 生成 Markdown、索引資料、記錄匯出版本；清除暫存 WAV。
+9. 預設自動驗證 schema、episode ID、transcript hash、引用 segment ID 與直接引文。驗證失敗不得發布；驗證通過不代表人工品質驗收通過。
+10. 正常流程驗證通過後自動產生及版本化 Markdown，不強制等待人工驗收。只有使用者要求品質覆核時才開啟聽校、摘要與原文對照及人工修訂流程；原始結果不被覆寫，必要時另存修訂版本。品質覆核不能替代雲端傳送授權，兩者獨立。本段為目標流程；目前 Phase 1 的雲端執行仍需逐批確認，尚未啟用無人值守。
 
 ## 5. 語音辨識設計
 
@@ -134,6 +134,8 @@ PY
 | AMD | whisper.cpp Vulkan / ROCm 評估 | 不假設 CUDA 可用 |
 
 測試同一組中文、英文及混語樣本，記錄 CER、WER、MER、術語準確率、RTF、峰值 RAM/VRAM。不同模型以實測選型，不預先承諾速度。
+
+Phase 1 本機 CLI 暫以 X-ASR 為預設，使用者可逐次以 `transcribe --model` 選擇已安裝且受支援的模型（初版：`x-asr` 或 `whisper-small`），並指定對應的 `--model-dir`。模型缺少或不符時停止，不自動下載或更換模型。更換模型須使用新的輸出路徑及 checkpoint；舊逐字稿與已綁定舊逐字稿雜湊的摘要仍保留。
 
 ### 5.3 統一 transcript schema
 
@@ -474,7 +476,7 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 - [ ] CodexProvider、task package、prompt、JSON Schema、evidence validation。
 - [ ] Markdown emitter、版本管理、CLI 錯誤訊息。
 
-Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。
+Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
 
 ### Phase 2 — RSS 與持久化
 - [ ] PostgreSQL migrations、repository。

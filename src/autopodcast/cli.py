@@ -1,17 +1,19 @@
 """Entry point for the future podcast processing CLI."""
 
 import json
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from autopodcast.asr import ASRError, transcribe_pcm
+from autopodcast.asr import ASRBackend, ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
 from autopodcast.checkpoint import CheckpointError, checkpoint_status
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
+from autopodcast.sherpa_backend import RUNTIME_VERSION
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import SummaryError
 from autopodcast.summary_cli import app as summary_app
@@ -21,7 +23,8 @@ from autopodcast.transcription import (
     check_output_path,
     transcribe_file_with_info,
 )
-from autopodcast.xasr import RUNTIME_VERSION, XASRBackend
+from autopodcast.whisper_asr import WhisperSmallBackend
+from autopodcast.xasr import XASRBackend
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
@@ -84,13 +87,26 @@ def checkpoint_status_command(
     typer.echo(json.dumps(report))
 
 
+class ASRModel(StrEnum):
+    XASR = "x-asr"
+    WHISPER_SMALL = "whisper-small"
+
+
+Model = Annotated[ASRModel, typer.Option(help="Select a supported, already provisioned CPU model.")]
+ModelDir = Annotated[Path, typer.Option(help="Local directory for the selected model's files.")]
+
+
+def _asr_backend(model: ASRModel, directory: Path) -> ASRBackend:
+    if model == ASRModel.WHISPER_SMALL:
+        return WhisperSmallBackend(directory)
+    return XASRBackend(directory)
+
+
 @app.command("asr-check")
-def asr_check(
-    model_dir: Annotated[Path, typer.Option(help="Directory containing the pinned X-ASR model.")],
-) -> None:
+def asr_check(model_dir: ModelDir, model: Model = ASRModel.XASR) -> None:
     """Check the local model and runtime using synthetic silence; write no transcript."""
     try:
-        backend = XASRBackend(model_dir)
+        backend = _asr_backend(model, model_dir)
         # One second of 16 kHz mono signed 16-bit PCM; no user audio is needed.
         result = transcribe_pcm(
             bytes(32_000), backend, episode_id="asr-check", transcript_id="smoke"
@@ -113,7 +129,7 @@ def asr_check(
 @app.command()
 def transcribe(
     source: Annotated[Path, typer.Argument(help="Local audio file to transcribe.")],
-    model_dir: Annotated[Path, typer.Option(help="Directory containing the pinned X-ASR model.")],
+    model_dir: ModelDir,
     output: Annotated[Path, typer.Option(help="New transcript JSON file; never overwritten.")],
     data_dir: Annotated[
         Path, typer.Option(help="Trusted local audio storage; defaults to ./data.")
@@ -121,11 +137,12 @@ def transcribe(
     checkpoint: Annotated[
         Path | None, typer.Option(help="Private checkpoint file for resume.")
     ] = None,
+    model: Model = ASRModel.XASR,
 ) -> None:
-    """Transcribe local audio with the provisioned X-ASR model on CPU."""
+    """Transcribe local audio with a provisioned CPU model; defaults to X-ASR."""
     try:
         check_output_path(output)
-        backend = XASRBackend(model_dir)
+        backend = _asr_backend(model, model_dir)
         result = transcribe_file_with_info(
             source, output, data_dir, backend, checkpoint_path=checkpoint
         )
