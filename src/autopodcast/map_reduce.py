@@ -7,9 +7,11 @@ The map and reduce outputs are never treated as independent factual verification
 import ctypes
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from autopodcast.artifacts import publish_new_file
 from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
@@ -153,6 +155,48 @@ def _map_result(
     if checked.locations != saved.locations:
         raise SummaryError("Stored map evidence does not match the original transcript")
     return checked
+
+
+type MapState = Literal["pending", "needs_review", "validated", "invalid_result"]
+
+
+class MapStatus(TypedDict):
+    chunk_id: str
+    state: MapState
+    unvalidated_responses: int
+
+
+def map_status(task_id: str, transcript_path: Path, data_dir: Path) -> list[MapStatus]:
+    """Inspect persisted maps without creating artifacts or disclosing any response text."""
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    parts = _chunk_parts(transcript)
+    results = task / "map-results"
+    has_results = os.path.lexists(results)
+    if has_results:
+        _safe_dir(results)
+    rejected = dict.fromkeys(manifest.chunk_ids, 0)
+    with os.scandir(task) as entries:
+        for entry in entries:
+            match = re.fullmatch(r"unvalidated-(c[0-9]{3})-[0-9a-f]{32}\.json", entry.name)
+            if match and match[1] in rejected and entry.is_file(follow_symlinks=False):
+                rejected[match[1]] += 1
+
+    statuses: list[MapStatus] = []
+    for chunk in manifest.chunk_ids:
+        state: MapState
+        if has_results and os.path.lexists(results / f"{chunk}.json"):
+            try:
+                _map_result(task, manifest, chunk, parts[chunk][0])
+            except (OSError, SummaryError):
+                state = "invalid_result"
+            else:
+                state = "validated"
+        else:
+            state = "needs_review" if rejected[chunk] else "pending"
+        statuses.append(
+            {"chunk_id": chunk, "state": state, "unvalidated_responses": rejected[chunk]}
+        )
+    return statuses
 
 
 def map_import(

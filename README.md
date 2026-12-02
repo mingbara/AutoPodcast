@@ -109,6 +109,17 @@ All four commands accept `--data-dir` and require the same task storage as `prep
 
 Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Human review is necessary.
 
+### Check map progress (offline)
+
+```sh
+uv run --locked --offline podcast-ai summary map-status "$TASK_ID" \
+  --transcript ./data/transcript.json
+```
+
+Use the same `--data-dir` as `prepare`. This read-only command checks the transcript hash and revalidates each saved map. It reports `validated`, `invalid_result`, `needs_review` (only a retained unvalidated response exists), or `pending` (neither result exists). Older rejected responses may still be counted beside a validated map; they do not change its status. The query prints only progress metadata, never response or transcript text, and does not contact a provider. It does not validate the final summary or certify reduce readiness or summary quality.
+
+Existing validated summaries and maps are not edited in place. To change a published structured summary, create a separate task from the same unchanged transcript and validate the revised response there; no transcription rerun is needed. If the new output differs, note export creates a versioned sibling instead of rewriting the old note; handwritten notes are not copied automatically. There is no automatic summary revision or map migration between tasks.
+
 ### Supervised Codex map (one chunk, cloud)
 
 This optional command sends the selected chunk's raw text, task metadata, prompt and JSON schema to OpenAI Codex. Run it in a terminal after `summary prepare`, only for a chunk you intend to share. The example model and effort are the combination tested on a synthetic fixture; verify current availability on your account.

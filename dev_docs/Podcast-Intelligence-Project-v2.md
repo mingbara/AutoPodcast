@@ -271,7 +271,7 @@ class CodexProvider:
 ### 6.7 任務與額度控制
 
 - `max_concurrent_jobs=1`，每個 chunk 獨立 task ID、input hash、prompt version、schema version、attempt 及 output hash。
-- Map 成功立即 checkpoint；Reduce 只讀取已驗證的 map JSON，超出 context 時多層 reduce。
+- Map 成功立即 checkpoint；Reduce 只讀取已驗證的 map JSON，超出 context 時多層 reduce。Phase 1 的 `summary map-status` 只讀本機資料，重新驗證各批結果並列出未完成、待檢視、已驗證或無效的狀態；不顯示逐字稿，也不代表整集摘要通過品質驗收。
 - 認證失效：WAITING_FOR_AUTH，通知管理者重新登入；不自動提取憑證。
 - 額度不足：WAITING_FOR_QUOTA，依官方提供的恢復資訊或人工確認再續跑；不得密集輪詢或購買額度。
 - 網路/暫時錯誤：有限次退避重試；未知錯誤先保留診斷並停止；不可將所有非零 exit code 視為額度不足。

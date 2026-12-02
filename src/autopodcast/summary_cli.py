@@ -8,7 +8,13 @@ from typing import Annotated
 import typer
 
 from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, Settings, run_map
-from autopodcast.map_reduce import map_import, map_prepare, reduce_import, reduce_prepare
+from autopodcast.map_reduce import (
+    map_import,
+    map_prepare,
+    map_status,
+    reduce_import,
+    reduce_prepare,
+)
 from autopodcast.summary import SummaryError
 from autopodcast.summary_tasks import import_summary, prepare
 
@@ -52,6 +58,28 @@ def import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"task_id": task_id, "validated": str(path)}))
+
+
+@app.command("map-status")
+def map_status_command(
+    task_id: str, transcript: Annotated[Path, typer.Option()], data_dir: Store = Path("data")
+) -> None:
+    """Check local map progress without starting a provider or changing any files."""
+    try:
+        chunks = map_status(task_id, transcript, data_dir)
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps(
+            {
+                "task_id": task_id,
+                "validated_count": sum(chunk["state"] == "validated" for chunk in chunks),
+                "total_chunks": len(chunks),
+                "chunks": chunks,
+            }
+        )
+    )
 
 
 @app.command("map-prepare")

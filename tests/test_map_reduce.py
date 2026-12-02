@@ -53,6 +53,24 @@ def test_map_reduce_partial_resume_and_evidence(
     manifest = json.loads((root / "manifest.json").read_bytes())
     assert manifest["chunk_ids"] == ["c001", "c002", "c003"]
     common = ("--transcript", str(source), "--data-dir", str(data))
+    initial_entries = sorted(p.relative_to(root) for p in root.rglob("*"))
+    status_args = ("map-status", task_id, *common)
+    status = json.loads(call(*status_args))
+    assert status == {
+        "task_id": task_id,
+        "validated_count": 0,
+        "total_chunks": 3,
+        "chunks": [
+            {"chunk_id": chunk, "state": "pending", "unvalidated_responses": 0}
+            for chunk in manifest["chunk_ids"]
+        ],
+    }
+    assert sorted(p.relative_to(root) for p in root.rglob("*")) == initial_entries
+    rejected = root / f"unvalidated-c002-{'a' * 32}.json"
+    rejected.write_bytes(b"private rejected response sentinel")
+    (root / f"unvalidated-c003-{'a' * 32}.json").symlink_to(rejected)
+    (root / f"unvalidated-c003-{'b' * 32}.json").mkdir()
+    (root / f"unvalidated-c999-{'a' * 32}.json").write_bytes(b"{}")
     assert (
         "incomplete" in call("reduce-prepare", task_id, *common, ok=False)
         or not (root / "reduce").exists()
@@ -120,12 +138,30 @@ def test_map_reduce_partial_resume_and_evidence(
             == validated
         )
         assert before == validated.read_bytes()
+        report = call(*status_args)
+        assert "private rejected response sentinel" not in report
+        progress = json.loads(report)
+        assert progress["validated_count"] == index + 1
+        assert progress["chunks"] == [
+            {
+                "chunk_id": other,
+                "state": (
+                    "validated" if i <= index else "needs_review" if other == "c002" else "pending"
+                ),
+                "unvalidated_responses": int(other == "c002"),
+            }
+            for i, other in enumerate(manifest["chunk_ids"])
+        ]
         results.append(item)
     saved_map = root / "map-results/c001.json"
     before = saved_map.read_bytes()
     corrupt = json.loads(before)
     corrupt["summary"]["quotes"][0]["quote"] = "fabricated"
     saved_map.write_text(json.dumps(corrupt))
+    progress = json.loads(call(*status_args))
+    assert progress["validated_count"] == 2
+    assert progress["chunks"][0]["state"] == "invalid_result"
+    assert not (root / "reduce").exists()
     call("reduce-prepare", task_id, *common, ok=False)
     assert not (root / "reduce").exists()
     saved_map.write_bytes(before)
@@ -168,6 +204,21 @@ def test_map_reduce_partial_resume_and_evidence(
     saved = json.loads(output.read_bytes())
     assert saved["summary"] == final and saved["locations"][0]["segment_id"] == "s0"
     assert source.read_bytes() == original
+
+
+def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_path: Path) -> None:
+    source = tmp_path / "transcript.json"
+    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    data = tmp_path / "data"
+    task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
+    root = Path(task["package"])
+    args = ("map-status", task["task_id"], "--transcript", str(source), "--data-dir", str(data))
+    unchanged = source.read_bytes()
+    source.write_bytes(unchanged + b"\n")
+    assert "hash" in call(*args, ok=False)
+    source.write_bytes(unchanged)
+    (root / "map-results").symlink_to(tmp_path, target_is_directory=True)
+    assert "real directory" in call(*args, ok=False)
 
 
 def test_oversized_structures_rejected_before_model_validation(
