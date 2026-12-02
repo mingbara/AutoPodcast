@@ -26,6 +26,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — discover summary revisions offline.** `summary revision-list` returns a paged, read-only inventory of saved revision IDs and revalidates each returned entry against the original result, transcript and revision ID, just like export. A damaged or unreadable revision is reported separately without printing its contents. Listing uses hash order (not recency); no current-revision pointer or storage-format change was introduced. `make static` and 71 targeted tests passed, and independent review found no actionable issues. Under `PrivateNetwork=yes`, `make test` and `make check` each reported 393 passed, one skipped and seven deselected. No cloud or private episode was used for verification.
+
+### Previous Phase 0/1 acceptance handoff
+
 **Phase 0/1 acceptance handoff.** Recomputed pooled MER from the existing 13-clip comparison CSV; [the ASR decision record](ASR_INTERFACE.md#recorded-phase-0-evidence-and-decision) separates those results from the prior real-episode interruption drill. No models were downloaded or rerun. Under `PrivateNetwork=yes`, the read-only real-task check revalidated 12/12 map results, reproduced one unique-quote repair in temporary storage, prepared a temporary editable copy of the validated final summary, and confirmed that importing that unchanged copy was refused. No saved trial result changed. At this check, zero of six ASR human-reference rows and zero of 19 summary verdicts were filled. Human semantic review, whole-workflow account billing and unattended execution remain unverified; scoped cloud consent is still required for any new upload. No new cloud request was made for this handoff. This update records evidence only; it changes no application behavior.
 
 ### Previous local quote repair preparation

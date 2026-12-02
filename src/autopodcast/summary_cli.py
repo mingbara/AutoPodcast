@@ -17,7 +17,13 @@ from autopodcast.map_reduce import (
     reduce_prepare,
 )
 from autopodcast.summary import SummaryError
-from autopodcast.summary_tasks import import_revision, import_summary, prepare, prepare_revision
+from autopodcast.summary_tasks import (
+    import_revision,
+    import_summary,
+    list_revisions,
+    prepare,
+    prepare_revision,
+)
 
 app = typer.Typer(no_args_is_help=True, help="Prepare, validate and run summary tasks.")
 Store = Annotated[Path, typer.Option(help="Trusted private local task storage.")]
@@ -59,6 +65,27 @@ def import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"task_id": task_id, "validated": str(path)}))
+
+
+@app.command("revision-list")
+def revision_list_command(
+    task_id: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    data_dir: Store = Path("data"),
+    limit: Annotated[
+        int, typer.Option(min=1, max=32, help="Number of revisions to revalidate.")
+    ] = 10,
+    after: Annotated[
+        str | None, typer.Option(help="The previous page's next_after cursor.")
+    ] = None,
+) -> None:
+    """List and revalidate saved revisions offline, in revision ID order."""
+    try:
+        page = list_revisions(task_id, transcript, data_dir, limit=limit, after=after)
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(json.dumps(page))
 
 
 @app.command("revision-prepare")

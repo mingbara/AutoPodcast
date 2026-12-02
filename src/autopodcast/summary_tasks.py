@@ -1,6 +1,7 @@
 """Local-only manual exchange. Parent directories are private and trusted."""
 
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, TypedDict
 from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
@@ -184,6 +186,67 @@ def _revision_dir(task: Path) -> Path:
     return directory
 
 
+def _read_revision(
+    directory: Path,
+    revision: str,
+    manifest: Manifest,
+    transcript: Transcript,
+    base: ValidatedSummary,
+) -> ValidatedSummary:
+    revised = _read_validated(directory / f"{revision}.json", manifest, transcript)
+    _check_revision_evidence(base, revised)
+    if _revision_id(base, _json(revised.model_dump())) != revision:
+        raise SummaryError("Revision ID does not match the saved revision and original summary")
+    return revised
+
+
+class RevisionEntry(TypedDict):
+    revision: str
+    state: Literal["validated", "invalid_result"]
+
+
+class RevisionPage(TypedDict):
+    task_id: str
+    revisions: list[RevisionEntry]
+    next_after: str | None
+
+
+def list_revisions(
+    task_id: str, transcript_path: Path, data_dir: Path, *, limit: int, after: str | None = None
+) -> RevisionPage:
+    """Read a bounded page of revision metadata, never transcript or summary text."""
+    if not 1 <= limit <= 32:
+        raise SummaryError("Revision page size must be between 1 and 32")
+    if after is not None and not re.fullmatch(r"[0-9a-f]{64}", after):
+        raise SummaryError("Invalid summary revision cursor")
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    base = _read_validated(task / "validated.json", manifest, transcript)
+    page: RevisionPage = {"task_id": task_id, "revisions": [], "next_after": None}
+    if not os.path.lexists(task / "revisions"):
+        return page
+    directory = _revision_dir(task)
+    with os.scandir(directory) as entries:
+        ids = heapq.nsmallest(
+            limit + 1,
+            (
+                entry.name[:-5]
+                for entry in entries
+                if re.fullmatch(r"[0-9a-f]{64}\.json", entry.name)
+                and (after is None or entry.name[:-5] > after)
+            ),
+        )
+    for revision in ids[:limit]:
+        try:
+            _read_revision(directory, revision, manifest, transcript, base)
+        except (OSError, SummaryError):
+            page["revisions"].append({"revision": revision, "state": "invalid_result"})
+        else:
+            page["revisions"].append({"revision": revision, "state": "validated"})
+    if len(ids) > limit:
+        page["next_after"] = ids[limit - 1]
+    return page
+
+
 def load_export_source(
     task_id: str, transcript_path: Path, data_dir: Path, *, revision: str | None = None
 ) -> tuple[Transcript, ValidatedSummary]:
@@ -193,12 +256,7 @@ def load_export_source(
         return transcript, base
     if not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise SummaryError("Invalid summary revision ID")
-    path = _revision_dir(task) / f"{revision}.json"
-    revised = _read_validated(path, manifest, transcript)
-    _check_revision_evidence(base, revised)
-    if _revision_id(base, _json(revised.model_dump())) != revision:
-        raise SummaryError("Revision ID does not match the saved revision and original summary")
-    return transcript, revised
+    return transcript, _read_revision(_revision_dir(task), revision, manifest, transcript, base)
 
 
 def prepare_revision(

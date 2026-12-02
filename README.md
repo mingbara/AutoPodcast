@@ -133,7 +133,7 @@ uv run --locked --offline podcast-ai export "$TASK_ID" \
   --transcript ./data/transcript.json --revision "$REVISION_ID"
 ```
 
-Use the original `--data-dir` if it was customized. Revisions may rewrite or remove unsupported statements, but can cite only segments cited by the **original validated summary**. All validity checks still apply, including verbatim quote checks; they do not verify that a revised conclusion is true. If you need to introduce new evidence, use a new summary task. Use `revision-prepare --from-revision ID` to start from an existing saved revision.
+Use the original `--data-dir` if it was customized. Revisions may rewrite or remove unsupported statements, but can cite only segments cited by the **original validated summary**. All validity checks still apply, including verbatim quote checks; they do not verify that a revised conclusion is true. If you need to introduce new evidence, use a new summary task. Use `summary revision-list "$TASK_ID" --transcript ./data/transcript.json` to rediscover saved IDs. It revalidates one page at a time and marks damaged or unreadable results `invalid_result`. The default page size is 10; use `--limit` (1–32) and pass `next_after` to `--after` for the next page. IDs sort lexically, not by recency. Use `revision-prepare --from-revision ID` to start from an existing saved revision.
 
 No transcription rerun, provider call, or map migration is needed. Revised results are stored separately; identical imports reuse the same revision. Default export still uses the original result. Explicit revision export uses a distinct note with a `summary_revision` property and never overwrites a previous note. Handwritten notes are not copied automatically. Keep drafts and outputs private.
 

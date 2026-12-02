@@ -251,6 +251,62 @@ def test_summary_revision_roundtrip_is_private_and_preserves_prior_note(
     assert note.read_text(encoding="utf-8") == text
 
 
+def test_revision_list_paginates_and_reports_corrupt_entries(
+    episode: Episode, tmp_path: Path
+) -> None:
+    common = (
+        episode.task_id,
+        "--transcript",
+        str(episode.transcript),
+        "--data-dir",
+        str(episode.data_dir),
+    )
+    args = ("summary", "revision-list", *common)
+    base = episode.result.read_bytes()
+    revisions = episode.result.parent / "revisions"
+    assert json.loads(command(*args)) == {
+        "task_id": episode.task_id,
+        "revisions": [],
+        "next_after": None,
+    }
+    assert not revisions.exists()
+    assert "cursor" in command(*args, "--after", "../escape", ok=False)
+    draft = tmp_path / "draft.json"
+    value = json.loads(base)["summary"]
+    for text in ("edited one", "edited two", "edited three"):
+        value["tldr"][0]["text"] = text
+        draft.write_text(json.dumps(value), encoding="utf-8")
+        command("summary", "revision-import", *common, str(draft))
+    first, second, third = sorted(revisions.glob("*.json"))
+    second.write_bytes(b'{"private-sentinel":true}')
+    fourth = revisions / ("f" * 64 + ".json")
+    fourth.symlink_to(first)
+    (revisions / "junk.json").write_bytes(b"{}")
+
+    receipt = command(*args, "--limit", "2")
+    assert "private-sentinel" not in receipt and "edited one" not in receipt
+    assert json.loads(receipt) == {
+        "task_id": episode.task_id,
+        "revisions": [
+            {"revision": first.stem, "state": "validated"},
+            {"revision": second.stem, "state": "invalid_result"},
+        ],
+        "next_after": second.stem,
+    }
+    assert json.loads(command(*args, "--after", second.stem, "--limit", "2")) == {
+        "task_id": episode.task_id,
+        "revisions": [
+            {"revision": third.stem, "state": "validated"},
+            {"revision": fourth.stem, "state": "invalid_result"},
+        ],
+        "next_after": None,
+    }
+    assert json.loads(command(*args, "--after", fourth.stem))["revisions"] == []
+    assert (
+        episode.result.read_bytes() == base and second.read_bytes() == b'{"private-sentinel":true}'
+    )
+
+
 def test_revision_cannot_add_evidence_or_follow_storage_symlink(
     episode: Episode, tmp_path: Path
 ) -> None:
