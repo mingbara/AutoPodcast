@@ -199,6 +199,8 @@ PY
 
 人工任務 manifest 與摘要格式升為 2.0，逐字稿仍為 1.0。舊版自由文字沒有可靠的方法自動補上引用，故不自動遷移：保留原檔，重新 prepare 並依新 schema 編寫摘要後匯入。拒絕摘要流程的 JSON 中未配對的 Unicode 代理碼，不以替代字元改寫原文。
 
+Phase 1 支援本機修訂已驗證的整集摘要：`revision-prepare` 輸出可編輯副本，`revision-import` 將通過相同驗證的內容另存為獨立版本，只允許使用原始已驗證摘要已引用的證據。匯出指定版本不覆蓋舊筆記，不複製手寫內容，也不重新呼叫模型。
+
 實作 Pydantic models，對 claims、quotes、references 等定義 typed objects，而非任意字串。主張包含 speaker、claim、evidence_segment_ids、verification_status；引文包含 quote、segment_ids；概念區分原文解釋及 AI 補充。時間由本地程式依 segment IDs 計算，不接受模型憑空產生的時間。原文引文須做正規化後 substring 核查；缺 chunk 或無效引用則標記 INVALID_RESPONSE，不進入 completed。
 
 ### 6.4 Provider interface

@@ -118,7 +118,24 @@ uv run --locked --offline podcast-ai summary map-status "$TASK_ID" \
 
 Use the same `--data-dir` as `prepare`. This read-only command checks the transcript hash and revalidates each saved map. It reports `validated`, `invalid_result`, `needs_review` (only a retained unvalidated response exists), or `pending` (neither result exists). Older rejected responses may still be counted beside a validated map; they do not change its status. The query prints only progress metadata, never response or transcript text, and does not contact a provider. It does not validate the final summary or certify reduce readiness or summary quality.
 
-Existing validated summaries and maps are not edited in place. To change a published structured summary, create a separate task from the same unchanged transcript and validate the revised response there; no transcription rerun is needed. If the new output differs, note export creates a versioned sibling instead of rewriting the old note; handwritten notes are not copied automatically. There is no automatic summary revision or map migration between tasks.
+### Revise a validated summary (offline)
+
+Make a private editable JSON copy, edit it locally, then import and export the revision:
+
+```sh
+uv run --locked --offline podcast-ai summary revision-prepare "$TASK_ID" \
+  --transcript ./data/transcript.json --output ./data/revised-summary.json
+# Edit ./data/revised-summary.json, keeping task identity and coverage unchanged.
+uv run --locked --offline podcast-ai summary revision-import "$TASK_ID" ./data/revised-summary.json \
+  --transcript ./data/transcript.json
+# Copy the revision ID from the import receipt; use your existing private export directory.
+uv run --locked --offline podcast-ai export "$TASK_ID" \
+  --transcript ./data/transcript.json --revision "$REVISION_ID"
+```
+
+Use the original `--data-dir` if it was customized. Revisions may rewrite or remove unsupported statements, but can cite only segments cited by the **original validated summary**. All validity checks still apply, including verbatim quote checks; they do not verify that a revised conclusion is true. If you need to introduce new evidence, use a new summary task. Use `revision-prepare --from-revision ID` to start from an existing saved revision.
+
+No transcription rerun, provider call, or map migration is needed. Revised results are stored separately; identical imports reuse the same revision. Default export still uses the original result. Explicit revision export uses a distinct note with a `summary_revision` property and never overwrites a previous note. Handwritten notes are not copied automatically. Keep drafts and outputs private.
 
 ### Supervised Codex map (one chunk, cloud)
 

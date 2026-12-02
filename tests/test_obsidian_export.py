@@ -29,7 +29,9 @@ class Episode:
     def base(self) -> Path:
         return self.note_dir / f"Episode-{hashlib.sha256(self.episode_id.encode()).hexdigest()}.md"
 
-    def export(self, *, ok: bool = True, root: Path | None = None) -> str:
+    def export(
+        self, *, ok: bool = True, root: Path | None = None, revision: str | None = None
+    ) -> str:
         return command(
             "export",
             self.task_id,
@@ -39,6 +41,7 @@ class Episode:
             str(self.data_dir),
             "--export-dir",
             str(root or self.note_dir),
+            *(["--revision", revision] if revision is not None else []),
             ok=ok,
         )
 
@@ -183,6 +186,112 @@ def test_transcribe_prepare_import_export_and_reuse(episode: Episode) -> None:
     assert note.read_text(encoding="utf-8") == generated + "我的手寫心得\n"
     assert list(episode.note_dir.iterdir()) == [note]
     assert episode.transcript.read_bytes() == original
+
+
+def test_summary_revision_roundtrip_is_private_and_preserves_prior_note(
+    episode: Episode, tmp_path: Path
+) -> None:
+    original = episode.result.read_bytes()
+    transcript = episode.transcript.read_bytes()
+    args = (
+        episode.task_id,
+        "--transcript",
+        str(episode.transcript),
+        "--data-dir",
+        str(episode.data_dir),
+    )
+    draft = tmp_path / "draft.json"
+    prepare = ("summary", "revision-prepare", *args, "--output", str(draft))
+    assert json.loads(command(*prepare))["draft"] == str(draft)
+    assert draft.stat().st_mode & 0o777 == 0o600
+    value = json.loads(draft.read_bytes())
+    assert value == json.loads(original)["summary"]
+    assert "already exists" in command(*prepare, ok=False)
+    import_args = ("summary", "revision-import", *args, str(draft))
+    assert "unchanged" in command(*import_args, ok=False)
+    value["tldr"][0]["text"] = "修訂摘要"
+    value["quotes"] = []
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    saved = json.loads(command(*import_args))
+    revision = saved["revision"]
+    result = Path(saved["validated"])
+    assert re.fullmatch(r"[0-9a-f]{64}", revision)
+    assert result == episode.result.parent / "revisions" / f"{revision}.json"
+    assert result.stat().st_mode & 0o777 == 0o600
+    assert result.parent.stat().st_mode & 0o777 == 0o700
+    assert saved["reused"] is False
+    assert json.loads(command(*import_args)) == dict(saved, reused=True)
+    followup = tmp_path / "followup.json"
+    command(
+        "summary", "revision-prepare", *args, "--output", str(followup), "--from-revision", revision
+    )
+    assert json.loads(followup.read_bytes()) == value
+
+    episode.export()
+    handwritten = episode.base.read_bytes() + "原先的手寫筆記\n".encode()
+    episode.base.write_bytes(handwritten)
+    receipt = json.loads(episode.export(revision=revision))
+    note = Path(receipt["path"])
+    assert receipt["reused"] is False and note != episode.base
+    assert json.loads(episode.export(revision=revision)) == dict(receipt, reused=True)
+    text = note.read_text(encoding="utf-8")
+    assert f'summary_revision: "{revision}"' in text
+    assert "修訂摘要 [[#^seg-1|來源 1]]" in text
+    assert "原先的手寫筆記" not in text
+    assert episode.base.read_bytes() == handwritten
+    assert episode.result.read_bytes() == original and episode.transcript.read_bytes() == transcript
+
+    changed = json.loads(result.read_bytes())
+    changed["summary"]["tldr"][0]["text"] = "tampered"
+    result.write_text(json.dumps(changed), encoding="utf-8")
+    assert "ID does not match" in episode.export(revision=revision, ok=False)
+    assert "Invalid summary revision ID" in episode.export(revision="../validated", ok=False)
+    assert "differs" in command(*import_args, ok=False)
+    assert result.read_text(encoding="utf-8") == json.dumps(changed)
+    assert note.read_text(encoding="utf-8") == text
+
+
+def test_revision_cannot_add_evidence_or_follow_storage_symlink(
+    episode: Episode, tmp_path: Path
+) -> None:
+    # Keep only segment-1 in the original saved result, even though segment-2 exists.
+    base = json.loads(episode.result.read_bytes())
+    base["summary"] = {
+        key: (
+            [{"text": "Base", "segment_ids": ["segment-1"]}]
+            if key in {"tldr", "executive_summary", "detailed_summary", "key_points"}
+            else []
+            if isinstance(value, list)
+            else value
+        )
+        for key, value in base["summary"].items()
+    }
+    base["locations"] = base["locations"][:1]
+    episode.result.write_text(json.dumps(base), encoding="utf-8")
+    draft = tmp_path / "edit.json"
+    value = base["summary"]
+    import_args = (
+        "summary",
+        "revision-import",
+        episode.task_id,
+        str(draft),
+        "--transcript",
+        str(episode.transcript),
+        "--data-dir",
+        str(episode.data_dir),
+    )
+    value["tldr"][0] = {"text": "Revised", "segment_ids": ["segment-2"]}
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    assert "outside the original summary evidence" in command(*import_args, ok=False)
+    revisions = episode.result.parent / "revisions"
+    assert not revisions.exists()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    revisions.symlink_to(outside, target_is_directory=True)
+    value["tldr"][0]["segment_ids"] = ["segment-1"]
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    assert "real directory" in command(*import_args, ok=False)
+    assert not list(outside.iterdir())
 
 
 @pytest.mark.parametrize("suffix", [b"", "\n我的第一行筆記\n".encode(), b"\n\nhandwritten\n"])

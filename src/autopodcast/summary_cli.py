@@ -16,7 +16,7 @@ from autopodcast.map_reduce import (
     reduce_prepare,
 )
 from autopodcast.summary import SummaryError
-from autopodcast.summary_tasks import import_summary, prepare
+from autopodcast.summary_tasks import import_revision, import_summary, prepare, prepare_revision
 
 app = typer.Typer(no_args_is_help=True, help="Prepare, validate and run summary tasks.")
 Store = Annotated[Path, typer.Option(help="Trusted private local task storage.")]
@@ -58,6 +58,45 @@ def import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"task_id": task_id, "validated": str(path)}))
+
+
+@app.command("revision-prepare")
+def revision_prepare_command(
+    task_id: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    output: Annotated[
+        Path, typer.Option(help="New editable JSON file in a trusted private directory.")
+    ],
+    from_revision: Annotated[
+        str | None, typer.Option(help="Start from a saved revision ID.")
+    ] = None,
+    data_dir: Store = Path("data"),
+) -> None:
+    """Copy a validated summary into a private editable draft; never upload it."""
+    try:
+        prepare_revision(task_id, transcript, data_dir, output, revision=from_revision)
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps({"draft": str(output), "notice": "Local only. May contain private text."})
+    )
+
+
+@app.command("revision-import")
+def revision_import_command(
+    task_id: str,
+    response: Path,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    data_dir: Store = Path("data"),
+) -> None:
+    """Validate and retain a local revision without replacing the original summary."""
+    try:
+        revision, path, reused = import_revision(task_id, response, transcript, data_dir)
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(json.dumps({"revision": revision, "validated": str(path), "reused": reused}))
 
 
 @app.command("map-status")

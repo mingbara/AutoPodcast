@@ -30,7 +30,9 @@ def _time(ms: int) -> str:
     return f"{hours:02}:{minutes:02}:{seconds:02}.{fraction:03}"
 
 
-def _render(transcript: Transcript, result: ValidatedSummary) -> bytes:
+def _render(
+    transcript: Transcript, result: ValidatedSummary, *, revision: str | None = None
+) -> bytes:
     summary = result.summary
     # A quoted YAML property can itself be an active Obsidian link. Only put
     # identifier-shaped input in properties, never a free-form title or path.
@@ -51,6 +53,8 @@ def _render(transcript: Transcript, result: ValidatedSummary) -> bytes:
         "languages": [],
         "tags": ["podcast"],
     }
+    if revision is not None:
+        properties["summary_revision"] = revision
     lines = [
         "---",
         *(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in properties.items()),
@@ -132,11 +136,11 @@ def _matches(path: Path, generated: bytes) -> bool:
 
 
 def export_note(
-    task_id: str, transcript_path: Path, data_dir: Path, root: Path
+    task_id: str, transcript_path: Path, data_dir: Path, root: Path, *, revision: str | None = None
 ) -> tuple[Path, bool]:
     """Use a private existing export root trusted against concurrent path changes."""
-    transcript, result = load_export_source(task_id, transcript_path, data_dir)
-    generated = _render(transcript, result)
+    transcript, result = load_export_source(task_id, transcript_path, data_dir, revision=revision)
+    generated = _render(transcript, result, revision=revision)
     root = root.absolute()
     if (
         ".." in root.parts

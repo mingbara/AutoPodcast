@@ -133,10 +133,13 @@ def export_command(
         Path, typer.Option(help="Existing trusted private note directory.")
     ] = Path("exports"),
     data_dir: Annotated[Path, typer.Option(help="Trusted local task storage.")] = Path("data"),
+    revision: Annotated[
+        str | None, typer.Option(help="Export a saved summary revision ID.")
+    ] = None,
 ) -> None:
-    """Export a completed local manual summary to an Obsidian Markdown note."""
+    """Export a validated summary or revision to an Obsidian Markdown note."""
     try:
-        path, reused = export_note(task_id, transcript, data_dir, export_dir)
+        path, reused = export_note(task_id, transcript, data_dir, export_dir, revision=revision)
     except (OSError, SummaryError) as exc:
         message = str(exc) if isinstance(exc, SummaryError) else "Cannot read or write export files"
         typer.echo(f"Export failed: {message}", err=True)
