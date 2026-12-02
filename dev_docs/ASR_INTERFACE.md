@@ -6,6 +6,19 @@ The first local-file transcription CLI provisionally uses sherpa-onnx 1.13.8 and
 
 This adapter uses CPU greedy search and 20-second non-overlapping audio windows. The orchestration streams each window into the existing ASR interface, offsets validated segment times, enforces aggregate result limits and publishes only after FFmpeg and every window succeed. The streaming decoder compares decoded PCM duration to the first audio stream's ffprobe-reported duration when present and rejects a substantial shortfall. Missing duration is explicitly reported as unavailable; neither an available duration nor a successful comparison proves the media is complete. Segment times are window bounds, not verified sentence or word alignments; empty windows are omitted. Per-window PCM remains bounded by the existing 64 MiB contract, while the CLI defaults to 12 hours of decoded audio and a 1 GiB source. Its 24-hour decode/callback deadline cannot interrupt a hung backend or blocked OS operation, and the entire decoded transcript remains in memory within the result limits. The adapter validates the expected local model-file hashes, but the model directory and process are trusted and may not be changed concurrently. This is not an untrusted-media sandbox. Output is a new transcript JSON file published without overwriting an existing path. A separate [`subtitles` command](../README.md#subtitle-export) writes SRT or WebVTT from that JSON without rerunning ASR. Transcript history, robust boundary handling, real long-episode resilience and a complete egress audit remain open. The CLI does not enforce OS networking restrictions; a separate network-restricted environment is required by the security design.
 
+### Recorded Phase 0 evidence and decision
+
+Retain X-ASR as the provisional CPU default. The saved comparison covers the same 13 approved ASCEND clips in both candidates. With OpenCC `t2s` normalization, pooled MER (total edit errors divided by total reference tokens in each group) was:
+
+| Audio group | Clips | X-ASR | Whisper small (sherpa-onnx) |
+|---|---:|---:|---:|
+| Mixed | 5 | 10.4% | 27.0% |
+| Mandarin | 4 | 3.7% | 11.1% |
+| English | 4 | 17.9% | 23.2% |
+| Overall | 13 | 9.3% | 20.1% |
+
+These results favor X-ASR on this small sample, not on every episode. The saved CSV contains clip IDs, hashes and per-clip scores; it stays in private local storage. The consented long-audio drill processed about 207 minutes, and all 621 texts and bounds matched after one process interruption/resume. This shows operational feasibility, not accuracy or sentence/word alignment. Six listening samples from a separate complete episode are ready but have no human references yet. Keep the backend interface and raw output unchanged until human mixed-language/term and timing review, model provenance and deployment checks support a formal decision. Do not substitute model-to-model comparisons for human ground truth.
+
 The original interface and evaluation decision below are retained as history. The earlier statement that no model had been benchmarked describes the state when that decision was made.
 
 ## Context
