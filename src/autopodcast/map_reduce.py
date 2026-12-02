@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from autopodcast.artifacts import publish_new_file
-from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
+from autopodcast.summary import (
+    Manifest,
+    Quote,
+    Summary,
+    SummaryError,
+    ValidatedSummary,
+    _normal,
+    resolve,
+)
 from autopodcast.summary_tasks import (
     _json,
     _load_task,
@@ -224,6 +232,66 @@ def map_import(
         if _read(output, _TOTAL_LIMIT) != payload:
             raise SummaryError("Map result already exists with different content") from None
     return output
+
+
+def map_repair(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    chunk: str,
+    response: Path,
+    output: Path,
+    *,
+    drop_unmatched: bool = False,
+) -> tuple[int, int]:
+    """Write a new, revalidated response copy; never publish a map or call a provider."""
+    _, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    parts = _chunk_parts(transcript)
+    if chunk not in parts:
+        raise SummaryError("Unknown task chunk")
+    _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
+    chunk_transcript = parts[chunk][0]
+    summary = _parse(Summary, _read(response, _MAP_LIMIT))
+    if len(summary.quotes) * len(chunk_transcript.segments) > 1_000_000:
+        raise SummaryError("Quote repair exceeds the search limit")
+    # Reject invalid identity, coverage and all non-quote citations before attempting repair.
+    manifest = _map_manifest(manifest, chunk)
+    resolve(manifest, summary.model_copy(update={"quotes": []}), chunk_transcript)
+    sources = {s.id: _normal(s.raw_text) for s in chunk_transcript.segments}
+    repaired: list[Quote] = []
+    unresolved: list[int] = []
+    reassigned = 0
+    for index, quote in enumerate(summary.quotes):
+        text = _normal(quote.quote)
+        if text and text in sources.get(quote.segment_ids[0], ""):
+            repaired.append(quote)
+            continue
+        matches = [sid for sid, raw in sources.items() if text and text in raw]
+        if len(matches) == 1:
+            repaired.append(quote.model_copy(update={"segment_ids": matches}))
+            reassigned += 1
+        else:
+            unresolved.append(index)
+    if unresolved and not drop_unmatched:
+        raise SummaryError(
+            f"quotes[{unresolved[0]}] has no unique match in this chunk; "
+            f"{len(unresolved)} unresolved. Review manually or use --drop-unmatched"
+        )
+    if not reassigned and not unresolved:
+        raise SummaryError("No quote mismatches found; no copy written")
+    summary = summary.model_copy(update={"quotes": repaired})
+    resolve(manifest, summary, chunk_transcript)
+    payload = _json(summary.model_dump()).removesuffix(b"\n")
+    if len(payload) > _MAP_LIMIT:
+        raise SummaryError("Repaired response exceeds the response limit")
+    output = output.absolute()
+    if ".." in output.parts or any(p.is_symlink() for p in output.parents):
+        raise SummaryError("Repair output path must not use symlinks or traversal")
+    try:
+        publish_new_file(output, payload)
+    except FileExistsError:
+        raise SummaryError("Repair output already exists") from None
+    return reassigned, len(unresolved)
 
 
 def _reduce_files(task: Path, manifest: Manifest, transcript: Transcript) -> dict[str, bytes]:

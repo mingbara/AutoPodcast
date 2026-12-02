@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — prepare local quote repairs.** `summary map-repair` creates a private, non-overwriting response copy. It can reassign a quote to a unique matching segment within the same issued chunk using the existing NFC/whitespace normalization, without changing quote wording or other summary fields. Ambiguous or missing matches stop the command unless the operator explicitly opts to omit those optional quotes. The repaired copy is revalidated, but does not count as a completed map until separate `map-import` succeeds. No task format, provider, or validation rules changed. This is not a semantic evidence check.
+
+`make static` and 30 targeted synthetic tests passed. Independent read-only review found no actionable issues. `make test` and `make check` each reported 392 passed, one skipped and seven deselected under `PrivateNetwork=yes`. No provider call or live test was run, and no private episode artifacts were written by the tests.
+
+### Previous offline summary revisions
+
 **Phase 1 — offline summary revisions.** `summary revision-prepare` creates an editable, private response copy; `summary revision-import` revalidates its task identity, coverage, citations and quotes and saves it separately. Revisions are keyed by both the original validated result and the revised result. The default export still selects the original; `export --revision` adds revision metadata and preserves older notes and handwritten content. Only segments already cited by the original validated summary are eligible, so a reduce revision cannot broaden the original evidence scope. No transcription or provider rerun is required; this is not automated editing or semantic verification. Existing task and summary formats are unchanged.
 
 `make static` and 76 targeted tests passed; an independent read-only review found no actionable issues. `make test` and `make check` each reported 391 passed, one skipped and seven deselected under `PrivateNetwork=yes`. The acceptance tests used synthetic data and verified repeat imports, path containment, evidence scope, tamper detection and note preservation. No podcast, summary or vault data was uploaded or modified for this change.

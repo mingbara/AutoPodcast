@@ -221,6 +221,88 @@ def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_
     assert "real directory" in call(*args, ok=False)
 
 
+def test_map_repair_requires_unique_excerpt_and_separate_import(tmp_path: Path) -> None:
+    fixture = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    fixture["segments"][0]["raw_text"] = "唯一引文 shared"
+    fixture["segments"].append(
+        {
+            "id": "s0002",
+            "start_ms": 9000,
+            "end_ms": 9500,
+            "raw_text": "shared",
+        }
+    )
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    task = json.loads(call("prepare", str(source), "--data-dir", str(tmp_path)))
+    root, task_id = Path(task["package"]), task["task_id"]
+    common = ("--transcript", str(source), "--data-dir", str(tmp_path))
+    rejected, draft = tmp_path / "rejected.json", tmp_path / "repaired.json"
+    args = ("map-repair", task_id, "c001", str(rejected), "--output", str(draft), *common)
+    assert "not been prepared" in call(*args, ok=False)
+    call("map-prepare", task_id, "c001", *common)
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    summary = {
+        k: manifest[k]
+        for k in ("schema_version", "task_id", "episode_id", "transcript_hash", "language")
+    }
+    point = [{"text": "Do not change this point", "segment_ids": ["s0001"]}]
+    summary.update(
+        coverage={"status": "complete", "chunk_ids": ["c001"]},
+        tldr=point,
+        executive_summary=point,
+        detailed_summary=point,
+        key_points=point,
+        chapters=[],
+        concepts=[],
+        claims=[],
+        references=[],
+        critical_analysis=[],
+        actionable_insights=[],
+        open_questions=[],
+        quotes=[
+            {"quote": "唯一引文", "segment_ids": ["s0002"]},
+            {"quote": "shared", "segment_ids": ["unknown"]},
+            {"quote": "private unmatched sentinel", "segment_ids": ["s0001"]},
+            {"quote": "shared", "segment_ids": ["s0002"]},
+        ],
+    )
+    wrong_identity = summary | {"transcript_hash": "0" * 64}
+    rejected.write_text(json.dumps(wrong_identity), encoding="utf-8")
+    assert "does not match task" in call(*args, "--drop-unmatched", ok=False)
+    wrong_point = summary | {"tldr": [{"text": "Unsupported", "segment_ids": ["unknown"]}]}
+    rejected.write_text(json.dumps(wrong_point), encoding="utf-8")
+    assert "Unknown or duplicate" in call(*args, "--drop-unmatched", ok=False)
+    rejected.write_text(json.dumps(summary), encoding="utf-8")
+    original = rejected.read_bytes()
+    message = call(*args, ok=False)
+    assert "quotes[1]" in message and "2 unresolved" in message
+    assert "private unmatched sentinel" not in message and not draft.exists()
+    receipt = json.loads(call(*args, "--drop-unmatched"))
+    assert receipt["reassigned_quotes"] == 1 and receipt["dropped_quotes"] == 2
+    assert draft.stat().st_mode & 0o777 == 0o600
+    expected = summary | {
+        "quotes": [
+            {"quote": "唯一引文", "segment_ids": ["s0001"]},
+            summary["quotes"][3],
+        ]
+    }
+    assert json.loads(draft.read_bytes()) == expected
+    assert not (root / "map-results").exists()
+    assert "already exists" in call(*args, "--drop-unmatched", ok=False)
+    rejected.write_text(json.dumps(summary | {"quotes": summary["quotes"][:1]}), encoding="utf-8")
+    unique = tmp_path / "unique.json"
+    assert (
+        json.loads(
+            call("map-repair", task_id, "c001", str(rejected), "--output", str(unique), *common)
+        )["reassigned_quotes"]
+        == 1
+    )
+    rejected.write_bytes(original)
+    call("map-import", task_id, "c001", str(draft), *common)
+    assert (root / "map-results/c001.json").is_file() and rejected.read_bytes() == original
+
+
 def test_oversized_structures_rejected_before_model_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

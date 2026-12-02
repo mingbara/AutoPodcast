@@ -11,6 +11,7 @@ from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, S
 from autopodcast.map_reduce import (
     map_import,
     map_prepare,
+    map_repair,
     map_status,
     reduce_import,
     reduce_prepare,
@@ -154,6 +155,38 @@ def map_import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"validated": str(path)}))
+
+
+@app.command("map-repair")
+def map_repair_command(
+    task_id: str,
+    chunk: str,
+    response: Path,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    output: Annotated[Path, typer.Option(help="New response copy in a trusted private directory.")],
+    drop_unmatched: Annotated[
+        bool, typer.Option(help="Omit optional quotes with no unique original match.")
+    ] = False,
+    data_dir: Store = Path("data"),
+) -> None:
+    """Repair quote citations offline, writing a copy for review and separate import."""
+    try:
+        reassigned, dropped = map_repair(
+            task_id, transcript, data_dir, chunk, response, output, drop_unmatched=drop_unmatched
+        )
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps(
+            {
+                "response": str(output),
+                "reassigned_quotes": reassigned,
+                "dropped_quotes": dropped,
+                "notice": "Not imported. Review the copy before running map-import.",
+            }
+        )
+    )
 
 
 @app.command("reduce-prepare")
