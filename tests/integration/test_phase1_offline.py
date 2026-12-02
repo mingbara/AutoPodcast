@@ -1,0 +1,263 @@
+"""Offline Phase 1 acceptance: synthetic WAV to an evidence-linked Markdown note."""
+
+import hashlib
+import html
+import json
+import re
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from typer.testing import CliRunner
+
+import autopodcast.cli as cli
+import autopodcast.codex_provider as codex_provider
+import autopodcast.summary_cli as summary_cli
+from autopodcast.asr import ASRSegment
+from autopodcast.codex_provider import Settings
+
+# Each window's text fits the byte budget alone; together they require two chunks.
+EXCERPTS = ("合成內容：本機音訊。", "Synthetic evidence: local export.")
+RAW_TEXTS = tuple(excerpt + " " + "sample " * 650 + "end" for excerpt in EXCERPTS)
+# Unsigned 8-bit WAV samples 129 and 130 convert to signed PCM values 256 and 512.
+PCM_WINDOWS = (b"\x00\x01" * 320_000, b"\x00\x02" * 16_000)
+
+
+def _call(*args: str, reply: str | None = None, code: int = 0) -> str:
+    result = CliRunner().invoke(cli.app, list(args), input=reply)
+    assert result.exit_code == code, (result.output, result.exception)
+    return result.output
+
+
+def _summary(manifest: dict[str, Any], evidence: list[tuple[str, str]]) -> dict[str, Any]:
+    points = [{"text": quote, "segment_ids": [segment_id]} for segment_id, quote in evidence]
+    return {
+        **{
+            k: manifest[k]
+            for k in ("schema_version", "task_id", "episode_id", "transcript_hash", "language")
+        },
+        "coverage": {"status": "complete", "chunk_ids": manifest["chunk_ids"]},
+        "tldr": points,
+        "executive_summary": points,
+        "detailed_summary": points,
+        "key_points": points,
+        "chapters": [],
+        "concepts": [],
+        "claims": [],
+        "quotes": [{"quote": quote, "segment_ids": [segment_id]} for segment_id, quote in evidence],
+        "references": [],
+        "critical_analysis": [],
+        "actionable_insights": [],
+        "open_questions": [],
+    }
+
+
+class FakeASR:
+    model_id = "phase1-offline-fixture"
+
+    def __init__(self) -> None:
+        self.windows = 0
+
+    def transcribe(self, pcm: bytes) -> list[ASRSegment]:
+        index = self.windows
+        assert pcm == PCM_WINDOWS[index]
+        self.windows += 1
+        return [ASRSegment(0, len(pcm) // 32, RAW_TEXTS[index])]
+
+
+class FakeMapRunner:
+    def __init__(self, index: int) -> None:
+        self.index = index
+        self.calls = 0
+
+    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+        self.calls += 1
+        assert settings == Settings("gpt-6-luna", "medium")
+        assert {"coverage", "quotes"} <= json.loads(schema)["properties"].keys()
+        _, payload = request.split(b"\nMANIFEST JSON:\n", 1)
+        metadata, rows = payload.split(b"\nTRANSCRIPT JSONL:\n", 1)
+        manifest = json.loads(metadata)
+        chunk_id = f"c{self.index + 1:03d}"
+        segment_id = f"segment-{self.index + 1}"
+        assert manifest["chunk_ids"] == [chunk_id]
+        assert rows.endswith(b"\nEND DATA.\n")
+        [row] = [json.loads(line) for line in rows.removesuffix(b"\nEND DATA.\n").splitlines()]
+        assert (row["chunk_id"], row["segment_id"], row["raw_text"]) == (
+            chunk_id,
+            segment_id,
+            RAW_TEXTS[self.index],
+        )
+        return json.dumps(_summary(manifest, [(segment_id, EXCERPTS[self.index])])).encode()
+
+
+def test_offline_episode_to_obsidian_with_incremental_maps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbid_codex_process(*args: object, **kwargs: object) -> bytes:
+        raise AssertionError("the offline acceptance test must not start Codex")
+
+    monkeypatch.setattr(codex_provider, "run_bounded", forbid_codex_process)
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    asr = FakeASR()
+    monkeypatch.setattr(cli, "XASRBackend", lambda _: asr)
+    audio, transcript = tmp_path / "synthetic.wav", tmp_path / "transcript.json"
+    data, notes = tmp_path / "data", tmp_path / "notes"
+    notes.mkdir(mode=0o700)
+    with wave.open(str(audio), "wb") as wav:
+        wav.setparams((1, 1, 16_000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x81" * 320_000 + b"\x82" * 16_000)
+    audio_bytes = audio.read_bytes()
+    digest = hashlib.sha256(audio_bytes).hexdigest()
+    store = ("--data-dir", str(data))
+    ingested = json.loads(_call("ingest", str(audio), *store))
+    assert ingested["sha256"] == digest and not ingested["reused"]
+    assert Path(ingested["path"]).read_bytes() == audio_bytes
+    # Observe the actual subprocess launches without replacing either executable.
+    with monkeypatch.context() as context:
+        launch = Mock(wraps=subprocess.Popen)
+        context.setattr("autopodcast.audio.subprocess.Popen", launch)
+        decoded = json.loads(
+            _call(
+                "transcribe",
+                str(audio),
+                "--model-dir",
+                str(tmp_path),
+                "--output",
+                str(transcript),
+                *store,
+            )
+        )
+    assert [call.args[0][0] for call in launch.call_args_list] == ["ffprobe", "ffmpeg"]
+    assert decoded["audio_sha256"] == digest and decoded["reused_audio"]
+    assert decoded["duration_check"] == "checked"
+    assert asr.windows == decoded["segments"] == 2
+    original = transcript.read_bytes()
+    source = json.loads(original)
+    assert source["episode_id"] == f"sha256:{digest}"
+    ids = ["segment-1", "segment-2"]
+    bounds = [(0, 20_000), (20_000, 21_000)]
+    assert [(s["id"], s["start_ms"], s["end_ms"], s["raw_text"]) for s in source["segments"]] == [
+        (segment_id, start, end, text)
+        for segment_id, (start, end), text in zip(ids, bounds, RAW_TEXTS, strict=True)
+    ]
+    for extension, decimal in (("srt", ","), ("vtt", ".")):
+        output = transcript.with_suffix(f".{extension}")
+        _call("subtitles", str(transcript), "--output", str(output))
+        text = output.read_text(encoding="utf-8")
+        for start, end, excerpt in zip((0, 20), (20, 21), EXCERPTS, strict=True):
+            times = f"00:00:{start:02d}{decimal}000 --> 00:00:{end:02d}{decimal}000"
+            assert f"{times}\n{excerpt}" in text
+
+    task = json.loads(_call("summary", "prepare", str(transcript), *store))
+    task_id, package = task["task_id"], Path(task["package"])
+    selection = ("--transcript", str(transcript), *store)
+    map_options = ("--model", "gpt-6-luna", "--effort", "medium", "--included-only")
+    one, two = (
+        ("summary", "codex-map", task_id, chunk, *selection, *map_options)
+        for chunk in ("c001", "c002")
+    )
+    assert json.loads((package / "manifest.json").read_bytes())["chunk_ids"] == ["c001", "c002"]
+    initial = FakeMapRunner(0)
+    monkeypatch.setattr(summary_cli, "LocalCodex", lambda: initial)
+    _call(*one, reply="y\n")
+    first_map = package / "map-results/c001.json"
+    saved_first = first_map.read_bytes()
+    assert initial.calls == 1
+    assert "Cancelled" in _call(*two, reply="n\n")
+    assert initial.calls == 1 and not (package / "map-results/c002.json").exists()
+    assert "incomplete" in _call("summary", "reduce-prepare", task_id, *selection, code=1)
+    export = ("export", task_id, *selection, "--export-dir", str(notes))
+    _call(*export, code=1)
+    assert not (package / "reduce").exists() and not list(notes.iterdir())
+
+    # New runner and CLI invocations use the existing task files, not in-memory progress.
+    resumed = FakeMapRunner(1)
+    monkeypatch.setattr(summary_cli, "LocalCodex", lambda: resumed)
+    assert "already exists" in _call(*one, reply="y\n", code=1)
+    assert resumed.calls == 0 and first_map.read_bytes() == saved_first
+    _call(*two, reply="y\n")
+    assert resumed.calls == 1 and first_map.read_bytes() == saved_first
+
+    reduce_dir = Path(
+        json.loads(_call("summary", "reduce-prepare", task_id, *selection))["package"]
+    )
+    manifest = json.loads((reduce_dir / "manifest.json").read_bytes())
+    maps = [json.loads(row) for row in (reduce_dir / "maps.jsonl").read_bytes().splitlines()]
+    evidence = [
+        json.loads(row) for row in (reduce_dir / "evidence.jsonl").read_bytes().splitlines()
+    ]
+    assert [row["chunk_id"] for row in maps] == manifest["chunk_ids"] == ["c001", "c002"]
+    assert [(row["segment_id"], row["raw_text"]) for row in evidence] == list(
+        zip(ids, RAW_TEXTS, strict=True)
+    )
+    _call(*export, code=1)
+    assert not list(notes.iterdir())
+    response = tmp_path / "synthetic-reduce.json"
+    import_reduce = ("summary", "reduce-import", task_id, str(response), *selection)
+    final = _summary(manifest, list(zip(ids, EXCERPTS, strict=True)))
+    for change, diagnostic in (
+        ({"coverage": {"status": "complete", "chunk_ids": ["c001"]}}, "coverage"),
+        ({"transcript_hash": "0" * 64}, "does not match"),
+        ({"quotes": [{"quote": EXCERPTS[0], "segment_ids": [ids[1]]}]}, "Quote not found"),
+    ):
+        response.write_text(json.dumps(final | change), encoding="utf-8")
+        assert diagnostic in _call(*import_reduce, code=1)
+        assert not (package / "validated.json").exists()
+        _call(*export, code=1)
+        assert not list(notes.iterdir())
+    response.write_text(json.dumps(final), encoding="utf-8")
+    complete = Path(json.loads(_call(*import_reduce))["validated"])
+    validated = json.loads(complete.read_bytes())
+    assert validated["summary"]["coverage"] == {"status": "complete", "chunk_ids": ["c001", "c002"]}
+    assert [(s["segment_id"], s["start_ms"], s["end_ms"]) for s in validated["locations"]] == [
+        (segment_id, start, end) for segment_id, (start, end) in zip(ids, bounds, strict=True)
+    ]
+    exported = json.loads(_call(*export))
+    note = Path(exported["path"])
+    assert note.parent == notes and not exported["reused"]
+    markdown = note.read_text(encoding="utf-8")
+    opening, frontmatter, body = markdown.split("---\n", 2)
+    assert not opening
+    properties = {
+        key: json.loads(value)
+        for key, value in (line.split(": ", 1) for line in frontmatter.splitlines())
+    }
+    assert {
+        key: properties[key]
+        for key in (
+            "episode_id",
+            "transcript_id",
+            "task_id",
+            "transcript_hash",
+            "summary_language",
+        )
+    } == dict(
+        episode_id=source["episode_id"],
+        transcript_id=source["transcript_id"],
+        task_id=task_id,
+        transcript_hash=hashlib.sha256(original).hexdigest(),
+        summary_language="zh-TW",
+    )
+    sections = dict(re.findall(r"^## ([^\n]+)\n\n(.*?)(?=^## |\Z)", body, re.M | re.S))
+    citations = [f"{text} [[#^seg-{i}|來源 {i}]]" for i, text in enumerate(EXCERPTS, 1)]
+    for heading in ("TL;DR", "執行摘要", "詳細摘要", "核心觀點", "引文"):
+        assert html.unescape(sections[heading]).strip().split("\n\n") == citations
+    links = re.findall(r"\[\[#\^(seg-\d+)\|來源 \d+\]\]", body)
+    blocks = re.findall(r"^(.+) \^(seg-\d+)$", body, re.M)
+    assert set(links) == {anchor for _, anchor in blocks} == {"seg-1", "seg-2"}
+    # The exporter entity-escapes literal punctuation (including the segment ID's hyphen).
+    assert [(html.unescape(text), anchor) for text, anchor in blocks] == [
+        (f"00:00:{start:02d}.000–00:00:{end:02d}.000 · {segment_id} · {raw}", f"seg-{index}")
+        for index, (start, end, segment_id, raw) in enumerate(
+            zip((0, 20), (20, 21), ids, RAW_TEXTS, strict=True), 1
+        )
+    ]
+    edited = markdown + "我的手寫筆記\n"
+    note.write_text(edited, encoding="utf-8")
+    assert json.loads(_call(*export)) == {"path": str(note), "reused": True}
+    assert note.read_text(encoding="utf-8") == edited and list(notes.iterdir()) == [note]
+    assert transcript.read_bytes() == original and audio.read_bytes() == audio_bytes
+    assert asr.windows == 2 and (initial.calls, resumed.calls) == (1, 1)

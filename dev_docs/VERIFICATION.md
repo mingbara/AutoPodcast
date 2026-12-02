@@ -28,6 +28,10 @@ Place tests under `tests/{unit,integration,e2e,fixtures}/` as needed. Separate *
 | Worker → storage | Restart after an interrupted stage. Verify no rerun of completed matching stages; changed inputs invalidate stale results. Test disk limits, concurrent claims and reuse of validated chunks. |
 | UI / API (Phase 3) | Exercise authenticated and unauthorized requests, ownership checks, safe rendering, JSON size limits, SSE status and audio range requests; surface actionable validation errors without secrets. |
 
+## Phase 1 offline acceptance
+
+Run `uv run --locked --offline pytest -q tests/integration/test_phase1_offline.py` to check the full local handoff. It uses a generated 21-second WAV, real FFmpeg, an injected ASR backend and a fake map runner. Separate CLI invocations simulate stopping between map chunks; they do not simulate an OS crash. The test checks that a completed map survives, missing maps block reduce and export, and the final Markdown cites both original segments and their window bounds without overwriting hand edits. Reduce uses a synthetic response imported locally. No model weights, cloud calls or real vault are involved. This does not satisfy the separate real-episode quality or live compatibility gates.
+
 ## Evidence for milestone sign-off
 
 - **ASR:** use consented Mandarin, English, code-switching, technical-term and multi-speaker clips with human-reviewed references. Record fixture ID/hash, model/revision, language settings, hardware, peak RAM/VRAM, real-time factor, CER/WER/MER and terminology precision/recall in CSV. Check a full episode for retained language and timestamp alignment. Keep raw private material out of reports.
