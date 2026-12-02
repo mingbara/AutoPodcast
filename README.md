@@ -113,7 +113,7 @@ uv run --locked --offline podcast-ai summary reduce-import "$TASK_ID" ./data/red
 
 All four commands accept `--data-dir` and require the same task storage as `prepare`. `map-import` requires its chunk package to have already been prepared; it never creates one during import. Map packages use the existing summary schema and `manual-map-1` prompt version, but each manifest lists only its chunk; citations and quotes are checked against that chunk alone. Validated map results are saved without overwriting; importing an identical result again is safe. `reduce-prepare` fails until every chunk is present and revalidated, then packages the map results and cited raw segments with prompt version `manual-reduce-1`. Reduce responses use the same schema, list all chunks, and can cite only evidence present in validated maps. `reduce-import` revalidates before publishing the same `validated.json` used by the note exporter. Add `--export-dir ./exports` (an existing trusted private directory) to export the note in the same offline command. If export fails after validation, the summary remains saved: use the standalone `export` command to recover without importing or generating another response. The existing direct `summary import` remains an independent single-pass path; it does not claim to be a map/reduce result.
 
-Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Human review is necessary.
+Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Structural checks do not establish semantic support; human quality review is optional before export.
 
 ### Check map progress (offline)
 
@@ -158,9 +158,20 @@ If a bounded response fails local map validation, the CLI saves the original byt
 
 This mode requires a non-root Nix Linux environment with Codex CLI `0.167.0`, `nix-store`, bubblewrap, `prlimit` and a provisioned CA bundle. Use a file-backed ChatGPT login in a separate Codex directory. A custom `CODEX_HOME` must be absolute. The operator's **whole Codex home is mounted writable** and the host network has no destination allowlist. For limitations, live-test evidence and the manual fallback, see the [Codex boundary](dev_docs/CODEX_BOUNDARY.md).
 
-### Supervised whole-episode Codex reduce (live verification pending)
+### Supervised whole-episode Codex reduce (cloud)
 
-The staged `summary codex-reduce` command prepares one confirmed request from all validated maps and their cited raw evidence, then validates the response and exports the note. It preserves bounded responses privately for recovery and does not retry. Its cloud entry point remains disabled until the distinct synthetic live check passes. The offline `reduce-prepare` and `reduce-import --export-dir` path works today. No human quality review is required to export a structurally valid summary, but the checks do not establish semantic support.
+Once all maps validate, `summary codex-reduce` sends **one** separately confirmed package to OpenAI Codex: the validated map summaries, their cited raw transcript segments, task metadata, prompt and schema. It sends no audio. The command validates the response and exports the note to an existing private directory.
+
+```sh
+mkdir -p -m 700 ./exports
+uv run --locked --offline podcast-ai summary codex-reduce "$TASK_ID" \
+  --transcript ./data/transcript.json --export-dir ./exports \
+  --model gpt-6-luna --effort medium --included-only
+```
+
+Use the same `--data-dir` as `summary prepare` if it was customized. Map approval does not authorize reduce. Check that credits are zero and auto-reload is off before confirming the displayed scope in a terminal. The same writable Codex home and unrestricted host networking described above apply. The command does not retry or replace an existing validated summary.
+
+If validation fails, keep the private `codex-reduce-response-*.json` and use a corrected copy with offline `summary reduce-import --export-dir`. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
 
 ## Local Obsidian export
 

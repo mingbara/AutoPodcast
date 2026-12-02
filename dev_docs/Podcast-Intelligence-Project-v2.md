@@ -241,9 +241,9 @@ codex -a never exec --skip-git-repo-check --sandbox read-only \
 
 ### 6.6 CodexProvider 實作參考
 
-有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 chunk、model、effort，執行前須確認使用訂閱而非付費 API。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
+有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 map chunk 或一份 reduce 合併包，並指定 model、effort；執行前須確認只使用訂閱內含額度。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
 
-`summary reduce-import --export-dir` 可離線驗證並直接匯出，不等人工品質覆核。`summary codex-reduce` 接上同樣的匯出流程，需獨立確認整集合併包、模型及推理強度；此雲端入口需另外通過合成資料 live 驗證才啟用。符合大小上限的回應先保存在本機，未通過驗證則不發布，且不自動重送。若摘要已保存但匯出失敗，可單獨重跑本機匯出，不需重新呼叫模型。
+`summary reduce-import --export-dir` 可離線驗證並直接匯出，不等人工品質覆核。`summary codex-reduce` 接上同樣的匯出流程，需獨立確認整集合併包、模型及推理強度；此雲端入口已通過獨立的合成資料 live 驗證並啟用；核准 map 不等於核准 reduce。符合大小上限的回應先保存在本機，未通過驗證則不發布，且不自動重送。若摘要已保存但匯出失敗，可單獨重跑本機匯出，不需重新呼叫模型。
 
 ```python
 import json

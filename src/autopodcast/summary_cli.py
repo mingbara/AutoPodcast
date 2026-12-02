@@ -12,7 +12,6 @@ from autopodcast.codex_provider import (
     CodexError,
     LocalCodex,
     ReduceScope,
-    Runner,
     Settings,
     run_map,
     run_reduce,
@@ -280,11 +279,6 @@ def _finish_reduce(
     typer.echo(json.dumps(receipt))
 
 
-def _reduce_runner() -> Runner:
-    # Do not enable another cloud entry point before the distinct synthetic live gate passes.
-    raise CodexError("Codex reduce is not yet live-verified; use local reduce-import --export-dir")
-
-
 @app.command("codex-reduce")
 def codex_reduce_command(
     task_id: str,
@@ -297,7 +291,7 @@ def codex_reduce_command(
     ] = False,
     data_dir: Store = Path("data"),
 ) -> None:
-    """Prepare one supervised reduce call and export its validated result (live gate pending)."""
+    """Send one explicitly confirmed reduce package and export its validated result."""
     if not included_only:
         _codex_fail(CodexError("Confirm subscription-only billing with --included-only"))
     if not _interactive_terminal():
@@ -330,7 +324,7 @@ def codex_reduce_command(
             transcript,
             data_dir,
             Settings(model, effort),
-            _reduce_runner(),
+            LocalCodex(),
             confirm=confirm,
             included_only=included_only,
         )

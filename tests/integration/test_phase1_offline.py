@@ -173,11 +173,8 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     destination = ("--export-dir", str(notes))
     export = ("export", task_id, *selection, *destination)
     reduce_cloud = ("summary", "codex-reduce", task_id, *selection, *destination, *map_options)
-    assert "not yet live-verified" in _call(*reduce_cloud, reply="y\n", code=1)
-    with monkeypatch.context() as context:
-        context.setattr(summary_cli, "_reduce_runner", lambda: initial)
-        assert "incomplete" in _call(*reduce_cloud, reply="y\n", code=1)
-        assert initial.calls == 1
+    assert "incomplete" in _call(*reduce_cloud, reply="y\n", code=1)
+    assert initial.calls == 1
     _call(*export, code=1)
     assert not (package / "reduce").exists() and not list(notes.iterdir())
 
@@ -239,7 +236,19 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
             return json.dumps(final).encode()
 
     fake = FakeReduceRunner()
-    monkeypatch.setattr(summary_cli, "_reduce_runner", lambda: fake)
+
+    def execute(
+        provider: codex_provider.LocalCodex, request: bytes, schema: bytes, settings: Settings
+    ) -> bytes:
+        assert type(provider) is codex_provider.LocalCodex
+        return fake.execute(request, schema, settings)
+
+    monkeypatch.setattr(summary_cli, "LocalCodex", codex_provider.LocalCodex)
+    monkeypatch.setattr(codex_provider.LocalCodex, "execute", execute)
+    assert "Confirm subscription-only billing" in _call(*reduce_cloud[:-1], reply="y\n", code=1)
+    with monkeypatch.context() as context:
+        context.setattr(summary_cli, "_interactive_terminal", lambda: False)
+        assert "piped confirmation is not supported" in _call(*reduce_cloud, reply="y\n", code=1)
     assert "Cancelled" in _call(*reduce_cloud, reply="n\n")
     assert fake.calls == 0 and not list(notes.iterdir())
     if route in {"supervised", "export-failure"}:

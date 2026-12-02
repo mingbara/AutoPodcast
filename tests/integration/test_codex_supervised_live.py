@@ -9,7 +9,6 @@ from typer.testing import CliRunner
 
 import autopodcast.summary_cli as summary_cli
 from autopodcast.cli import app
-from autopodcast.codex_provider import LocalCodex
 from autopodcast.map_reduce import map_import, map_prepare
 from autopodcast.summary_tasks import prepare
 
@@ -107,9 +106,8 @@ def test_supervised_codex_reduce_on_synthetic_fixture(
     map_import(task.task_id, source, data, "c001", map_response)
     notes = tmp_path / "notes"
     notes.mkdir(mode=0o700)
-    # Keep the public entry point closed while exercising this exact synthetic request.
+    # CliRunner simulates the terminal after the scoped live consent check.
     monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
-    monkeypatch.setattr(summary_cli, "_reduce_runner", LocalCodex)
     result = CliRunner().invoke(
         app,
         [
