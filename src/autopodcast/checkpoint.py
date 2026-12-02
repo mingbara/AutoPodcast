@@ -11,7 +11,7 @@ import re
 import stat
 import tempfile
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
@@ -87,6 +87,87 @@ def _publish(path: Path, data: bytes) -> None:
         os.link(file.name, path)
 
 
+def _load_identity(path: Path) -> Identity:
+    try:
+        return parse_json(Identity, _read(path, 8192))
+    except JSONInputError:
+        raise CheckpointError(
+            "Unsupported or invalid checkpoint identity; start a new checkpoint"
+        ) from None
+
+
+def _check_lock(fd: int) -> None:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise CheckpointError("Checkpoint lock must be a regular file without hardlinks")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise CheckpointError("Checkpoint lock must be private")
+
+
+def _window_indices(directory: Path) -> set[int]:
+    if directory.is_symlink() or not directory.is_dir():
+        raise CheckpointError("Checkpoint windows must be a real directory")
+    if stat.S_IMODE(directory.stat().st_mode) & 0o077:
+        raise CheckpointError("Checkpoint windows directory must be private")
+    return {
+        int(match[1])
+        for entry in directory.iterdir()
+        if (match := _WINDOW_NAME.fullmatch(entry.name))
+    }
+
+
+def _load_window(path: Path, index: int, *, pcm_hash: str | None = None) -> Transcript:
+    try:
+        record = parse_json(Window, _read(path, _MAX_RECORD_BYTES))
+        if record.index != index or (pcm_hash is not None and record.pcm_hash != pcm_hash):
+            raise CheckpointError("Checkpoint window PCM or index does not match current decoding")
+        raw = record.transcript.encode("utf-8")
+        if len(raw) > _MAX_RESULT_BYTES:
+            raise CheckpointError("Checkpoint window exceeds the size limit")
+        if hashlib.sha256(raw).hexdigest() != record.result_hash:
+            raise CheckpointError("Checkpoint window result hash mismatch")
+        return parse_json(Transcript, raw)
+    except CheckpointError:
+        raise
+    except (ValueError, UnicodeError):
+        raise CheckpointError("Checkpoint window is invalid") from None
+
+
+class CheckpointStatus(TypedDict):
+    version: Literal[3]
+    saved_windows: int
+    stored_results_verified: Literal[True]
+    source_pcm_verified: Literal[False]
+
+
+def checkpoint_status(path: Path) -> CheckpointStatus:
+    """Verify a stopped checkpoint without opening its audio or initializing ASR."""
+    if path.name != "checkpoint.json":
+        raise CheckpointError("Checkpoint must be named checkpoint.json")
+    fd = os.open(str(path) + ".lock", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        _check_lock(fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CheckpointError("Checkpoint is already in use") from None
+        identity = _load_identity(path)
+        directory = path.parent / "checkpoint-windows"
+        indices = _window_indices(directory)
+        if indices and max(indices) != len(indices) - 1:
+            raise CheckpointError("Checkpoint has missing windows")
+        for index in range(len(indices)):
+            _load_window(directory / f"{index:08d}.json", index)
+        return {
+            "version": identity.version,
+            "saved_windows": len(indices),
+            "stored_results_verified": True,
+            "source_pcm_verified": False,
+        }
+    finally:
+        os.close(fd)
+
+
 class Checkpoint:
     """One immutable result per window. An absent window is never a completed window."""
 
@@ -103,11 +184,7 @@ class Checkpoint:
             self.lock_fd = os.open(
                 str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
             )
-            metadata = os.fstat(self.lock_fd)
-            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
-                raise CheckpointError("Checkpoint lock must be a regular file without hardlinks")
-            if stat.S_IMODE(metadata.st_mode) & 0o077:
-                raise CheckpointError("Checkpoint lock must be private")
+            _check_lock(self.lock_fd)
             try:
                 fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -121,26 +198,13 @@ class Checkpoint:
             try:
                 self.windows.mkdir(mode=0o700)
             except FileExistsError:
-                if self.windows.is_symlink() or not self.windows.is_dir():
-                    raise CheckpointError("Checkpoint windows must be a real directory") from None
-            if stat.S_IMODE(self.windows.stat().st_mode) & 0o077:
-                raise CheckpointError("Checkpoint windows directory must be private")
-            self.indices: set[int] = set()
-            for entry in self.windows.iterdir():
-                match = _WINDOW_NAME.fullmatch(entry.name)
-                if match:
-                    self.indices.add(int(match.group(1)))
+                pass
+            self.indices = _window_indices(self.windows)
             if not os.path.lexists(path):
                 if self.indices:
                     raise CheckpointError("Checkpoint identity is missing for existing windows")
                 _publish(path, identity.model_dump_json().encode("utf-8"))
-            try:
-                existing = parse_json(Identity, _read(path, 8192))
-            except JSONInputError:
-                raise CheckpointError(
-                    "Unsupported or invalid checkpoint identity; start a new checkpoint"
-                ) from None
-            if existing != identity:
+            if _load_identity(path) != identity:
                 raise CheckpointError("Checkpoint input, backend or settings do not match")
         except BaseException:
             self.close()
@@ -157,25 +221,7 @@ class Checkpoint:
                 raise CheckpointError("Checkpoint has missing windows")
             return None
         path = self.windows / f"{self.next_index:08d}.json"
-        try:
-            record = parse_json(Window, _read(path, _MAX_RECORD_BYTES))
-            if (
-                record.index != self.next_index
-                or record.pcm_hash != hashlib.sha256(pcm).hexdigest()
-            ):
-                raise CheckpointError(
-                    "Checkpoint window PCM or index does not match current decoding"
-                )
-            raw = record.transcript.encode("utf-8")
-            if len(raw) > _MAX_RESULT_BYTES:
-                raise CheckpointError("Checkpoint window exceeds the size limit")
-            if hashlib.sha256(raw).hexdigest() != record.result_hash:
-                raise CheckpointError("Checkpoint window result hash mismatch")
-            part = parse_json(Transcript, raw)
-        except CheckpointError:
-            raise
-        except (ValueError, UnicodeError):
-            raise CheckpointError("Checkpoint window is invalid") from None
+        part = _load_window(path, self.next_index, pcm_hash=hashlib.sha256(pcm).hexdigest())
         self.next_index += 1
         return part
 

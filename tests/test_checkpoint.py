@@ -133,6 +133,68 @@ def test_cli_reuses_all_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert backend.calls == 3
 
 
+@pytest.mark.parametrize("case", ["ok", "gap", "corrupt", "in-use", "missing-lock"])
+def test_checkpoint_status_checks_saved_records_without_audio_or_asr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    source, output, data, path = (
+        tmp_path / "source.wav",
+        tmp_path / "output.json",
+        tmp_path / "data",
+        tmp_path / "checkpoint.json",
+    )
+    make_wav(source)
+    invoke(source, output, data, path, Backend())
+    source.unlink()
+    windows = tmp_path / "checkpoint-windows"
+    lock = tmp_path / "checkpoint.json.lock"
+    record = windows / "00000001.json"
+    holder = None
+    if case == "gap":
+        record.unlink()
+    elif case == "corrupt":
+        payload = json.loads(record.read_bytes())
+        payload["transcript"] = "private sentinel"
+        record.write_text(json.dumps(payload), encoding="utf-8")
+    elif case == "in-use":
+        identity = json.loads(path.read_bytes())
+        holder = Checkpoint(path, identity["audio_sha256"], identity["backend"])
+    elif case == "missing-lock":
+        lock.unlink()
+
+    def no_asr(*args: object) -> None:
+        pytest.fail("checkpoint status must not initialize ASR")
+
+    monkeypatch.setattr(cli, "XASRBackend", no_asr)
+    before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    try:
+        result = CliRunner().invoke(cli.app, ["checkpoint-status", str(path)])
+    finally:
+        if holder is not None:
+            holder.close()
+    assert before == {
+        p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()
+    }
+    assert "private sentinel" not in result.output and "synthetic speech" not in result.output
+    if case == "ok":
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {
+            "version": 3,
+            "saved_windows": 3,
+            "stored_results_verified": True,
+            "source_pcm_verified": False,
+        }
+    else:
+        assert result.exit_code == 1 and not result.stdout
+        reason = {
+            "gap": "missing windows",
+            "corrupt": "result hash mismatch",
+            "in-use": "in use",
+            "missing-lock": "Cannot read checkpoint files",
+        }
+        assert reason[case] in result.stderr
+
+
 def test_rejects_changed_source_backend_and_pcm(tmp_path: Path) -> None:
     source, output, data, path = (
         tmp_path / "source.wav",

@@ -26,6 +26,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — inspect saved transcription windows.** `checkpoint-status` takes an existing version 3 checkpoint and verifies contiguous window indices, stored result hashes, and saved transcript structure. It uses a shared lock, refuses an active writer, and does not create or modify files, read audio, or initialize ASR. The reported saved-window count is not a completion estimate; resume still verifies audio identity and each PCM hash. No checkpoint format changed. `make static` and 39 targeted tests passed, and independent review found no actionable issues. Under `PrivateNetwork=yes`, `make test` and `make check` each reported 400 passed, one skipped and seven deselected. Tests cover a missing window, hash mismatch, active writer, missing lock, and a valid checkpoint with the source audio absent. No real recording or cloud provider was used for this change.
+
+### Previous local ASR readiness check
+
 **Phase 1 — local ASR readiness check.** `podcast-ai asr-check --model-dir …` uses the same pinned X-ASR adapter and model verification as transcription, and validates one second of generated silent PCM through the ASR contract. It reads no episode audio, saves no transcript, and emits only model/runtime metadata. The provisioned X-ASR with sherpa-onnx 1.13.8 passed under `PrivateNetwork=yes`. `make static` and nine targeted tests passed; independent review found no actionable issues. `make test` and `make check` each reported 395 passed, one skipped and seven deselected under `PrivateNetwork=yes`. This checks startup and inference, not recognition quality or complete egress isolation. No weights were downloaded and no provider was contacted for the smoke run.
 
 ### Previous offline summary revision listing

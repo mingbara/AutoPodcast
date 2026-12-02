@@ -8,7 +8,7 @@ import typer
 
 from autopodcast.asr import ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
-from autopodcast.checkpoint import CheckpointError
+from autopodcast.checkpoint import CheckpointError, checkpoint_status
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
@@ -68,6 +68,20 @@ def ingest(
             }
         )
     )
+
+
+@app.command("checkpoint-status")
+def checkpoint_status_command(
+    checkpoint: Annotated[Path, typer.Argument(help="Existing private checkpoint.json file.")],
+) -> None:
+    """Check saved window records without rerunning ASR or decoding the audio."""
+    try:
+        report = checkpoint_status(checkpoint)
+    except (OSError, CheckpointError) as exc:
+        reason = str(exc) if isinstance(exc, CheckpointError) else "Cannot read checkpoint files"
+        typer.echo(f"Checkpoint check failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps(report))
 
 
 @app.command("asr-check")
