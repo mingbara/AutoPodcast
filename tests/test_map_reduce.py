@@ -65,12 +65,32 @@ def test_map_reduce_partial_resume_and_evidence(
             for chunk in manifest["chunk_ids"]
         ],
     }
+    resume = ("resume", task_id, *common)
+    assert json.loads(call(*resume)) == {
+        "task_id": task_id,
+        "next": "map",
+        "chunk": "c001",
+        "validated_maps": 0,
+        "total_chunks": 3,
+    }
     assert sorted(p.relative_to(root) for p in root.rglob("*")) == initial_entries
     rejected = root / f"unvalidated-c002-{'a' * 32}.json"
     rejected.write_bytes(b"private rejected response sentinel")
     (root / f"unvalidated-c003-{'a' * 32}.json").symlink_to(rejected)
     (root / f"unvalidated-c003-{'b' * 32}.json").mkdir()
     (root / f"unvalidated-c999-{'a' * 32}.json").write_bytes(b"{}")
+    (root / f"unvalidated-c002-{'0' * 32}.json").symlink_to(rejected)
+    review = call(*resume, "--prepare-next", "--export-dir", str(tmp_path))
+    assert "private rejected response sentinel" not in review
+    assert json.loads(review) == {
+        "task_id": task_id,
+        "next": "review_map",
+        "chunk": "c002",
+        "validated_maps": 0,
+        "total_chunks": 3,
+        "path": str(rejected),
+        "response_count": 1,
+    }
     assert (
         "incomplete" in call("reduce-prepare", task_id, *common, ok=False)
         or not (root / "reduce").exists()
@@ -161,10 +181,21 @@ def test_map_reduce_partial_resume_and_evidence(
     progress = json.loads(call(*status_args))
     assert progress["validated_count"] == 2
     assert progress["chunks"][0]["state"] == "invalid_result"
+    assert json.loads(call(*resume, "--prepare-next")) == {
+        "task_id": task_id,
+        "next": "invalid_map",
+        "chunk": "c001",
+        "validated_maps": 2,
+        "total_chunks": 3,
+        "path": str(saved_map),
+    }
     assert not (root / "reduce").exists()
     call("reduce-prepare", task_id, *common, ok=False)
     assert not (root / "reduce").exists()
     saved_map.write_bytes(before)
+    (root / f"codex-reduce-response-{'0' * 32}.json").symlink_to(rejected)
+    assert json.loads(call(*resume))["next"] == "reduce"
+    assert not (root / "reduce").exists()
     loaded_task, loaded_manifest, loaded_transcript = _load_task(task_id, source, data)
     files = _reduce_files(loaded_task, loaded_manifest, loaded_transcript)
     content_only = len(files["maps.jsonl"]) + len(files["evidence.jsonl"])
@@ -204,6 +235,16 @@ def test_map_reduce_partial_resume_and_evidence(
     saved = json.loads(output.read_bytes())
     assert saved["summary"] == final and saved["locations"][0]["segment_id"] == "s0"
     assert source.read_bytes() == original
+    output.write_bytes(b"private damaged summary sentinel")
+    invalid = call(*resume, "--prepare-next", "--export-dir", str(tmp_path))
+    assert "private damaged summary sentinel" not in invalid
+    assert json.loads(invalid) == {
+        "task_id": task_id,
+        "next": "invalid_summary",
+        "total_chunks": 3,
+        "path": str(output),
+    }
+    assert output.read_bytes() == b"private damaged summary sentinel"
 
 
 def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_path: Path) -> None:
@@ -216,6 +257,8 @@ def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_
     unchanged = source.read_bytes()
     source.write_bytes(unchanged + b"\n")
     assert "hash" in call(*args, ok=False)
+    assert "hash" in call("resume", *args[1:], "--prepare-next", ok=False)
+    assert not (root / "maps").exists()
     source.write_bytes(unchanged)
     (root / "map-results").symlink_to(tmp_path, target_is_directory=True)
     assert "real directory" in call(*args, ok=False)

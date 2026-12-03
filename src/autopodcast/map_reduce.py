@@ -10,8 +10,9 @@ import os
 import re
 import shutil
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from autopodcast.artifacts import publish_new_file
 from autopodcast.summary import (
@@ -30,6 +31,7 @@ from autopodcast.summary_tasks import (
     _parse,
     _publish_validated,
     _read,
+    _read_validated,
 )
 from autopodcast.transcript import Transcript
 
@@ -174,20 +176,44 @@ class MapStatus(TypedDict):
     unvalidated_responses: int
 
 
+@dataclass
+class _Retained:
+    count: int = 0
+    example: str | None = None
+
+
+def _retained_responses(task: Path, chunks: list[str]) -> dict[str, _Retained]:
+    retained = {key: _Retained() for key in [*chunks, "reduce"]}
+    with os.scandir(task) as entries:
+        for entry in entries:
+            match = re.fullmatch(r"unvalidated-(c[0-9]{3})-[0-9a-f]{32}\.json", entry.name)
+            if match:
+                response = retained.get(match[1])
+            elif re.fullmatch(r"codex-reduce-response-[0-9a-f]{32}\.json", entry.name):
+                response = retained["reduce"]
+            else:
+                continue
+            if response is not None and entry.is_file(follow_symlinks=False):
+                response.count += 1
+                if response.example is None or entry.name < response.example:
+                    response.example = entry.name
+    return retained
+
+
 def map_status(task_id: str, transcript_path: Path, data_dir: Path) -> list[MapStatus]:
     """Inspect persisted maps without creating artifacts or disclosing any response text."""
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    return _map_status(task, manifest, transcript, _retained_responses(task, manifest.chunk_ids))
+
+
+def _map_status(
+    task: Path, manifest: Manifest, transcript: Transcript, retained: dict[str, _Retained]
+) -> list[MapStatus]:
     parts = _chunk_parts(transcript)
     results = task / "map-results"
     has_results = os.path.lexists(results)
     if has_results:
         _safe_dir(results)
-    rejected = dict.fromkeys(manifest.chunk_ids, 0)
-    with os.scandir(task) as entries:
-        for entry in entries:
-            match = re.fullmatch(r"unvalidated-(c[0-9]{3})-[0-9a-f]{32}\.json", entry.name)
-            if match and match[1] in rejected and entry.is_file(follow_symlinks=False):
-                rejected[match[1]] += 1
 
     statuses: list[MapStatus] = []
     for chunk in manifest.chunk_ids:
@@ -200,11 +226,76 @@ def map_status(task_id: str, transcript_path: Path, data_dir: Path) -> list[MapS
             else:
                 state = "validated"
         else:
-            state = "needs_review" if rejected[chunk] else "pending"
+            state = "needs_review" if retained[chunk].count else "pending"
         statuses.append(
-            {"chunk_id": chunk, "state": state, "unvalidated_responses": rejected[chunk]}
+            {"chunk_id": chunk, "state": state, "unvalidated_responses": retained[chunk].count}
         )
     return statuses
+
+
+class ResumePlan(TypedDict):
+    task_id: str
+    next: Literal[
+        "map", "review_map", "invalid_map", "reduce", "review_reduce", "export", "invalid_summary"
+    ]
+    total_chunks: int
+    validated_maps: NotRequired[int]
+    chunk: NotRequired[str]
+    path: NotRequired[str]
+    response_count: NotRequired[int]
+
+
+def resume_plan(task_id: str, transcript_path: Path, data_dir: Path) -> ResumePlan:
+    """Derive one offline next step; retained responses are never read or auto-imported."""
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    plan: ResumePlan = {
+        "task_id": task_id,
+        "next": "reduce",
+        "total_chunks": len(manifest.chunk_ids),
+    }
+    final = task / "validated.json"
+    if os.path.lexists(final):
+        try:
+            _read_validated(final, manifest, transcript)
+        except (OSError, SummaryError):
+            plan["next"] = "invalid_summary"
+        else:
+            plan["next"] = "export"
+        plan["path"] = str(final)
+        return plan
+
+    retained = _retained_responses(task, manifest.chunk_ids)
+    statuses = _map_status(task, manifest, transcript, retained)
+    plan["validated_maps"] = sum(row["state"] == "validated" for row in statuses)
+    for state, action in (
+        ("invalid_result", "invalid_map"),
+        ("needs_review", "review_map"),
+        ("pending", "map"),
+    ):
+        for row in statuses:
+            if row["state"] != state:
+                continue
+            chunk = row["chunk_id"]
+            plan["chunk"] = chunk
+            if action == "invalid_map":
+                plan["next"] = "invalid_map"
+                plan["path"] = str(task / "map-results" / f"{chunk}.json")
+            elif action == "review_map":
+                plan["next"] = "review_map"
+                _add_retained_path(plan, task, retained[chunk])
+            else:
+                plan["next"] = "map"
+            return plan
+    if retained["reduce"].count:
+        plan["next"] = "review_reduce"
+        _add_retained_path(plan, task, retained["reduce"])
+    return plan
+
+
+def _add_retained_path(plan: ResumePlan, task: Path, retained: _Retained) -> None:
+    if retained.example is not None:
+        plan["path"] = str(task / retained.example)
+        plan["response_count"] = retained.count
 
 
 def map_import(

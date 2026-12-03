@@ -156,6 +156,7 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     task = json.loads(_call("summary", "prepare", str(transcript), *store))
     task_id, package = task["task_id"], Path(task["package"])
     selection = ("--transcript", str(transcript), *store)
+    resume = ("summary", "resume", task_id, *selection)
     map_options = ("--model", "gpt-6-luna", "--effort", "medium", "--included-only")
     one, two = (
         ("summary", "codex-map", task_id, chunk, *selection, *map_options)
@@ -170,6 +171,11 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     assert initial.calls == 1
     assert "Cancelled" in _call(*two, reply="n\n")
     assert initial.calls == 1 and not (package / "map-results/c002.json").exists()
+    progress = json.loads(_call(*resume, "--prepare-next"))
+    assert progress["next"] == "map" and progress["chunk"] == "c002"
+    assert progress["validated_maps"] == 1
+    assert Path(progress["package"]) == package / "maps/c002"
+    assert initial.calls == 1 and first_map.read_bytes() == saved_first
     assert "incomplete" in _call("summary", "reduce-prepare", task_id, *selection, code=1)
     destination = ("--export-dir", str(notes))
     export = ("export", task_id, *selection, *destination)
@@ -187,9 +193,10 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     _call(*two, reply="y\n")
     assert resumed.calls == 1 and first_map.read_bytes() == saved_first
 
-    reduce_dir = Path(
-        json.loads(_call("summary", "reduce-prepare", task_id, *selection))["package"]
-    )
+    plan = json.loads(_call(*resume, "--prepare-next"))
+    assert plan["next"] == "reduce" and plan["validated_maps"] == 2
+    assert resumed.calls == 1
+    reduce_dir = Path(plan["package"])
     manifest = json.loads((reduce_dir / "manifest.json").read_bytes())
     maps = [json.loads(row) for row in (reduce_dir / "maps.jsonl").read_bytes().splitlines()]
     evidence = [
@@ -266,8 +273,11 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
             assert "private problem" not in result.output and not list(notes.iterdir())
             finished = json.loads(result.stdout.splitlines()[-1])
             assert Path(finished["validated"]).is_file()
-            note_receipt = json.loads(_call(*export))
-            finished.update(note=note_receipt["path"], reused_note=note_receipt["reused"])
+            plan = json.loads(_call(*resume))
+            assert plan["next"] == "export" and Path(plan["path"]) == package / "validated.json"
+            assert not list(notes.iterdir())
+            note_receipt = json.loads(_call(*resume, *destination))
+            finished.update(note=note_receipt["note"], reused_note=note_receipt["reused_note"])
         else:
             result = CliRunner().invoke(cli.app, list(reduce_cloud), input="y\n")
             assert result.exit_code == 0, result.output
@@ -284,6 +294,12 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
             assert "unvalidated response saved locally" in receipt and not list(notes.iterdir())
             assert not (package / "validated.json").exists()
             [saved] = list(package.glob("codex-reduce-response-*.json"))
+            review = _call(*resume, "--prepare-next", *destination)
+            assert "private sentinel" not in review
+            plan = json.loads(review)
+            assert plan["next"] == "review_reduce" and Path(plan["path"]) == saved
+            assert plan["response_count"] == 1 and "package" not in plan and "note" not in plan
+            assert fake.calls == 1
             assert saved.stat().st_mode & 0o777 == 0o600
             recovered = json.loads(saved.read_bytes())
             assert recovered["quotes"][0]["quote"] == "private sentinel"
@@ -349,6 +365,9 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     edited = markdown + "我的手寫筆記\n"
     note.write_text(edited, encoding="utf-8")
     assert json.loads(_call(*export)) == {"path": str(note), "reused": True}
+    reused = json.loads(_call(*resume, "--prepare-next", *destination))
+    assert reused["next"] == "export" and reused["note"] == str(note) and reused["reused_note"]
+    assert fake.calls == int(route != "manual")
     assert note.read_text(encoding="utf-8") == edited and list(notes.iterdir()) == [note]
     assert transcript.read_bytes() == original and audio.read_bytes() == audio_bytes
     assert asr.windows == 2 and (initial.calls, resumed.calls) == (1, 1)

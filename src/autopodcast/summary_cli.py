@@ -24,6 +24,7 @@ from autopodcast.map_reduce import (
     map_status,
     reduce_import,
     reduce_prepare,
+    resume_plan,
 )
 from autopodcast.obsidian import check_export_root, export_note
 from autopodcast.summary import SummaryError
@@ -137,6 +138,36 @@ def revision_import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"revision": revision, "validated": str(path), "reused": reused}))
+
+
+@app.command("resume")
+def resume_command(
+    task_id: str,
+    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    data_dir: Store = Path("data"),
+    prepare_next: Annotated[
+        bool, typer.Option(help="Prepare the next eligible map or reduce package locally.")
+    ] = False,
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Export an already validated summary to this directory.")
+    ] = None,
+) -> None:
+    """Find the next summary step and optionally prepare or export it; never upload."""
+    try:
+        plan = resume_plan(task_id, transcript, data_dir)
+        next_step = plan["next"]
+        result: dict[str, object] = dict(plan)
+        if next_step == "export" and export_dir is not None:
+            note, reused = export_note(task_id, transcript, data_dir, export_dir)
+            result.update(note=str(note), reused_note=reused)
+        elif next_step == "map" and prepare_next:
+            result["package"] = str(map_prepare(task_id, transcript, data_dir, plan["chunk"]))
+        elif next_step == "reduce" and prepare_next:
+            result["package"] = str(reduce_prepare(task_id, transcript, data_dir))
+    except (OSError, SummaryError) as exc:
+        _fail(exc)
+        return
+    typer.echo(json.dumps(result))
 
 
 @app.command("map-status")

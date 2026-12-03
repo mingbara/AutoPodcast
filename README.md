@@ -143,6 +143,19 @@ Use the original `--data-dir` if it was customized. Revisions may rewrite or rem
 
 No transcription rerun, provider call, or map migration is needed. Revised results are stored separately; identical imports reuse the same revision. Default export still uses the original result. Explicit revision export uses a distinct note with a `summary_revision` property and never overwrites a previous note. Handwritten notes are not copied automatically. Keep drafts and outputs private.
 
+### Resume an existing summary task (offline)
+
+Use the same task ID, unchanged transcript and original `--data-dir` (if customized):
+
+```sh
+uv run --locked --offline podcast-ai summary resume "$TASK_ID" \
+  --transcript ./data/transcript.json --prepare-next --export-dir ./exports
+```
+
+Without either optional flag, the command only reports the next step. It skips validated maps and prioritizes an invalid saved map or a retained map response over a pending batch. Once all maps validate, it reports `reduce` or points to a retained reduce response for offline recovery. A `review_map` or `review_reduce` report identifies one candidate in filename order and the number found; the candidate is not read, ranked by time, or automatically imported. Repair and import a separate copy using the corresponding offline commands. An `invalid_summary` or `invalid_map` report does not replace the damaged result.
+
+`--prepare-next` creates or reuses just the next eligible local package. With an already validated summary, `--export-dir` writes or reuses its note in an existing private directory; this also recovers from a prior export failure. `resume` never contacts Codex, retries a request, or overwrites a result. Call `codex-map` or `codex-reduce` separately to send anything.
+
 ### Supervised Codex map (one chunk, cloud)
 
 This optional command sends the selected chunk's raw text, task metadata, prompt and JSON schema to OpenAI Codex. Run it in a terminal after `summary prepare`, only for a chunk you intend to share. The example model and effort are the combination tested on a synthetic fixture; verify current availability on your account.
