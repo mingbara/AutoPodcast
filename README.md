@@ -36,7 +36,7 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 Use `--model whisper-small` with the matching installed model if desired (default: X-ASR). If transcription stops partway through, resume with the matching `--model-dir`. The workspace records the original model and contains a verified copy of the audio plus its ASR checkpoint, so the original source path is not needed. After the transcript is saved, resuming does not load a model or decode again. Keep the workspace private and do not change its files concurrently. Workspace ancestors must have trusted ownership, must not be symlinks, and cannot be shared writable directories unless protected by the sticky bit. Use a new workspace to change the selected model or summary language. This is local recovery between stages, not a power-loss durability guarantee.
 
-The JSON result reports `transcript`, `workspace` (also the `--data-dir` for summary commands), and `summary.task_id` and `summary.next`. For manual imports, use the paths from the receipt. The supervised Codex commands can select the same task directly from the workspace (see below). Use `episode resume --prepare-next` to prepare one eligible local package, or `episode resume --export-dir ./exports` to export an already validated summary into an existing trusted private directory. Unsupported or conflicting subtitles are reported separately; the command does not overwrite them or change the raw transcript to make them render.
+The JSON result reports `transcript`, `workspace` (also the `--data-dir` for summary commands), and `summary.task_id` and `summary.next`. Manual map/reduce imports and supervised Codex calls can select the same task directly with `--workspace` (see below). Use `episode resume --prepare-next` to prepare one eligible local package, or `episode resume --export-dir ./exports` to export an already validated summary into an existing trusted private directory. Unsupported or conflicting subtitles are reported separately; the command does not overwrite them or change the raw transcript to make them render.
 
 ## Local transcription (experimental)
 
@@ -169,6 +169,15 @@ uv run --locked --offline podcast-ai summary resume "$TASK_ID" \
 Without either optional flag, the command only reports the next step. It skips validated maps and prioritizes an invalid saved map or a retained map response over a pending batch. Once all maps validate, it reports `reduce` or points to a retained reduce response for offline recovery. A `review_map` or `review_reduce` report identifies one candidate in filename order and the number found; the candidate is not read, ranked by time, or automatically imported. Repair and import a separate copy using the corresponding offline commands. An `invalid_summary` or `invalid_map` report does not replace the damaged result.
 
 `--prepare-next` creates or reuses just the next eligible local package. With an already validated summary, `--export-dir` writes or reuses its note in an existing private directory; this also recovers from a prior export failure. `resume` never contacts Codex, retries a request, or overwrites a result. Call `codex-map` or `codex-reduce` separately to send anything.
+
+### Recover a retained response from a workspace (offline)
+
+Run `podcast-ai episode resume ./data/episode-01`. When `summary.next` is `review_map` or `review_reduce`, `summary.path` identifies a retained response and `summary.recovery` gives a suggested private `draft` path and `import_argv`. The argument lists are commands to run separately; `episode resume` never opens the response, creates a draft, or imports it. Keep the original unchanged.
+
+- **Map:** `repair_argv` runs `summary map-repair` with the workspace, chunk, retained response and draft path already filled in. It only fixes quote citations supported by a unique match. If it cannot repair the reply, edit a separate private copy yourself. Review the draft, then run the `map-import` command in `import_argv`.
+- **Reduce:** Edit a separate private copy at the suggested draft path, then run the `reduce-import` command in `import_argv`. Optionally add `--export-dir ./exports` to export the note after validation.
+
+All three commands accept the workspace path in place of the task ID with `--workspace`; do not combine it with `--transcript` or `--data-dir`. Explicit task-ID mode still works. No recovery step resends a request or bypasses citation validation.
 
 ### Supervised Codex map (one chunk, cloud)
 

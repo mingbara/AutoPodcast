@@ -175,7 +175,27 @@ def test_episode_workspace_resumes_local_audio_to_note(
         manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
         assert plan["next"] == "map" and plan["validated_maps"] == index
         assert plan["task_id"] == task_id and manifest["language"] == "en"
-        if route == "manual":
+        if route == "manual" and index == 0:
+            retained = task_dir / f"unvalidated-c001-{'a' * 32}.json"
+            item = _summary(manifest, [("segment-1", EXCERPTS[0])])
+            item["quotes"][0]["segment_ids"] = ["segment-2"]
+            rejected = json.dumps(item, ensure_ascii=False).encode()
+            retained.write_bytes(rejected)
+            report = _call(*resume, "--prepare-next", *destination)
+            assert EXCERPTS[0] not in report
+            reviewed = json.loads(report)["summary"]
+            assert reviewed["next"] == "review_map" and reviewed["path"] == str(retained)
+            recovery = reviewed["recovery"]
+            draft = Path(recovery["draft"])
+            assert not draft.exists() and not (task_dir / "map-results").exists()
+            repair = recovery["repair_argv"][1:]
+            assert "Do not combine" in _call(*repair, *common[:2], code=1)
+            assert json.loads(_call(*repair))["reassigned_quotes"] == 1
+            assert draft.stat().st_mode & 0o777 == 0o600 and retained.read_bytes() == rejected
+            assert not (task_dir / "map-results").exists()
+            assert "already exists" in _call(*repair, code=1)
+            assert Path(json.loads(_call(*recovery["import_argv"][1:]))["validated"]).is_file()
+        elif route == "manual":
             point = (f"segment-{index + 1}", EXCERPTS[index])
             response.write_text(json.dumps(_summary(manifest, [point])), encoding="utf-8")
             _call("summary", "map-import", task_id, plan["chunk"], str(response), *common)
@@ -205,9 +225,27 @@ def test_episode_workspace_resumes_local_audio_to_note(
         encoding="utf-8",
     )
     if route == "manual":
-        _call("summary", "reduce-import", task_id, str(response), *common)
-        exported = json.loads(_call(*resume, *destination))["summary"]
-        assert exported["next"] == "export"
+        rejected = json.loads(response.read_bytes())
+        rejected["quotes"][0]["quote"] = "private rejected reduce quote"
+        retained = task_dir / f"codex-reduce-response-{'b' * 32}.json"
+        original = json.dumps(rejected).encode()
+        retained.write_bytes(original)
+        report = _call(*resume, "--prepare-next", *destination)
+        assert "private rejected reduce quote" not in report
+        reviewed = json.loads(report)["summary"]
+        assert reviewed["next"] == "review_reduce" and reviewed["path"] == str(retained)
+        recovery = reviewed["recovery"]
+        assert "repair_argv" not in recovery and not list(notes.iterdir())
+        draft = Path(recovery["draft"])
+        assert not draft.exists() and not (task_dir / "validated.json").exists()
+        draft.write_bytes(original)
+        import_argv = recovery["import_argv"][1:]
+        invalid = _call(*import_argv, *destination, code=1)
+        assert "Quote not found" in invalid and "private rejected reduce quote" not in invalid
+        assert not (task_dir / "validated.json").exists() and not list(notes.iterdir())
+        draft.write_bytes(response.read_bytes())
+        exported = json.loads(_call(*import_argv, *destination))
+        assert retained.read_bytes() == original
     else:
 
         class FakeReduce:

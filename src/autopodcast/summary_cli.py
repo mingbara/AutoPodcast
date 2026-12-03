@@ -42,8 +42,31 @@ from autopodcast.summary_tasks import (
 
 app = typer.Typer(no_args_is_help=True, help="Prepare, validate and run summary tasks.")
 Store = Annotated[Path, typer.Option(help="Trusted private local task storage.")]
+TaskTarget = Annotated[str, typer.Argument(help="Task ID, or a path with --workspace.")]
+TargetTranscript = Annotated[
+    Path | None, typer.Option(help="Unchanged original transcript JSON for task-ID mode.")
+]
+TargetStore = Annotated[
+    Path | None, typer.Option(help="Private task storage for task-ID mode (default: ./data).")
+]
+UseWorkspace = Annotated[bool, typer.Option(help="Interpret the first argument as a workspace.")]
 # Keep the existing wire invocation until the separately consented JSONL live gate passes.
 _CODEX_USAGE_EVENTS = False
+
+
+@contextmanager
+def _summary_target(
+    target: str, transcript: Path | None, data_dir: Path | None, workspace: bool
+) -> Iterator[tuple[str, Path, Path]]:
+    if workspace:
+        if transcript is not None or data_dir is not None:
+            raise SummaryError("Do not combine --workspace with --transcript or --data-dir")
+        with episode_summary_target(Path(target)) as selection:
+            yield selection
+    else:
+        if transcript is None:
+            raise SummaryError("Provide --transcript for task-ID mode, or use --workspace")
+        yield target, transcript, Path("data") if data_dir is None else data_dir
 
 
 @app.command("prepare")
@@ -216,16 +239,18 @@ def map_prepare_command(
 
 @app.command("map-import")
 def map_import_command(
-    task_id: str,
+    task_id: TaskTarget,
     chunk: str,
     response: Path,
-    transcript: Annotated[Path, typer.Option()],
-    data_dir: Store = Path("data"),
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
 ) -> None:
     """Validate and retain one map response without overwriting it."""
     try:
-        path = map_import(task_id, transcript, data_dir, chunk, response)
-    except (OSError, SummaryError) as exc:
+        with _summary_target(task_id, transcript, data_dir, workspace) as (task, original, store):
+            path = map_import(task, original, store, chunk, response)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
         _fail(exc)
         return
     typer.echo(json.dumps({"validated": str(path)}))
@@ -233,22 +258,24 @@ def map_import_command(
 
 @app.command("map-repair")
 def map_repair_command(
-    task_id: str,
+    task_id: TaskTarget,
     chunk: str,
     response: Path,
-    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
     output: Annotated[Path, typer.Option(help="New response copy in a trusted private directory.")],
     drop_unmatched: Annotated[
         bool, typer.Option(help="Omit optional quotes with no unique original match.")
     ] = False,
-    data_dir: Store = Path("data"),
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
 ) -> None:
     """Repair quote citations offline, writing a copy for review and separate import."""
     try:
-        reassigned, dropped = map_repair(
-            task_id, transcript, data_dir, chunk, response, output, drop_unmatched=drop_unmatched
-        )
-    except (OSError, SummaryError) as exc:
+        with _summary_target(task_id, transcript, data_dir, workspace) as (task, original, store):
+            reassigned, dropped = map_repair(
+                task, original, store, chunk, response, output, drop_unmatched=drop_unmatched
+            )
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
         _fail(exc)
         return
     typer.echo(
@@ -280,23 +307,24 @@ def reduce_prepare_command(
 
 @app.command("reduce-import")
 def reduce_import_command(
-    task_id: str,
+    task_id: TaskTarget,
     response: Path,
-    transcript: Annotated[Path, typer.Option()],
-    data_dir: Store = Path("data"),
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
     export_dir: Annotated[
         Path | None, typer.Option(help="Also export to an existing private directory.")
     ] = None,
+    workspace: UseWorkspace = False,
 ) -> None:
     """Validate a reduce response offline and optionally export the note."""
     try:
-        if export_dir is not None:
-            export_dir = check_export_root(export_dir)
-        path = reduce_import(task_id, transcript, data_dir, response)
-    except (OSError, SummaryError) as exc:
+        with _summary_target(task_id, transcript, data_dir, workspace) as (task, original, store):
+            if export_dir is not None:
+                export_dir = check_export_root(export_dir)
+            path = reduce_import(task, original, store, response)
+            _finish_reduce(task, original, store, path, export_dir)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
         _fail(exc)
-        return
-    _finish_reduce(task_id, transcript, data_dir, path, export_dir)
 
 
 def _finish_reduce(
@@ -317,42 +345,17 @@ def _finish_reduce(
     typer.echo(json.dumps(receipt))
 
 
-CodexTarget = Annotated[str, typer.Argument(help="Task ID, or a path with --workspace.")]
-CodexTranscript = Annotated[
-    Path | None, typer.Option(help="Unchanged original transcript JSON for task-ID mode.")
-]
-CodexStore = Annotated[
-    Path | None, typer.Option(help="Private task storage for task-ID mode (default: ./data).")
-]
-UseWorkspace = Annotated[bool, typer.Option(help="Interpret the first argument as a workspace.")]
-
-
-@contextmanager
-def _codex_target(
-    target: str, transcript: Path | None, data_dir: Path | None, workspace: bool
-) -> Iterator[tuple[str, Path, Path]]:
-    if workspace:
-        if transcript is not None or data_dir is not None:
-            raise CodexError("Do not combine --workspace with --transcript or --data-dir")
-        with episode_summary_target(Path(target)) as selection:
-            yield selection
-    else:
-        if transcript is None:
-            raise CodexError("Provide --transcript for task-ID mode, or use --workspace")
-        yield target, transcript, Path("data") if data_dir is None else data_dir
-
-
 @app.command("codex-reduce")
 def codex_reduce_command(
-    task_id: CodexTarget,
+    task_id: TaskTarget,
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
     export_dir: Annotated[Path, typer.Option(help="Existing trusted private note directory.")],
     included_only: Annotated[
         bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
     ] = False,
-    transcript: CodexTranscript = None,
-    data_dir: CodexStore = None,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
     workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed reduce package and export its validated result."""
@@ -383,7 +386,7 @@ def codex_reduce_command(
         )
 
     try:
-        with _codex_target(task_id, transcript, data_dir, workspace) as selection:
+        with _summary_target(task_id, transcript, data_dir, workspace) as selection:
             task_id, original, store = selection
             checked_dir = check_export_root(export_dir)
             saved = run_reduce(
@@ -405,15 +408,15 @@ def codex_reduce_command(
 
 @app.command("codex-map")
 def codex_map_command(
-    task_id: CodexTarget,
+    task_id: TaskTarget,
     chunk: str,
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
     included_only: Annotated[
         bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
     ] = False,
-    transcript: CodexTranscript = None,
-    data_dir: CodexStore = None,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
     workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed chunk to OpenAI Codex."""
@@ -442,7 +445,7 @@ def codex_map_command(
         )
 
     try:
-        with _codex_target(task_id, transcript, data_dir, workspace) as selection:
+        with _summary_target(task_id, transcript, data_dir, workspace) as selection:
             task_id, original, store = selection
             settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
             result = run_map(
@@ -514,7 +517,7 @@ def _codex_fail(exc: OSError | SummaryError | CodexError | EpisodeError | JSONIn
     raise typer.Exit(code=1) from None
 
 
-def _fail(exc: OSError | SummaryError) -> None:
-    message = str(exc) if isinstance(exc, SummaryError) else "Cannot read or write task files"
+def _fail(exc: OSError | SummaryError | EpisodeError | JSONInputError) -> None:
+    message = "Cannot read or write task files" if isinstance(exc, OSError) else str(exc)
     typer.echo(f"Summary task failed: {message}", err=True)
     raise typer.Exit(code=1) from None

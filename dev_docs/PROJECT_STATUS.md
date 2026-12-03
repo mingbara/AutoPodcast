@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — recover retained responses from an episode workspace.** When `episode resume` reports `review_map` or `review_reduce`, it also reports a private draft path and argument lists for the applicable offline commands. Discovery does not read the response, create a draft or import anything. `summary map-repair`, `map-import` and `reduce-import` now accept `--workspace` using the existing verified target and workspace lock; explicit task-ID mode remains available. Map quote repair produces a separate copy for manual review and import. Reduce requires correcting a separate copy, then passing the existing validation before optional note export. Original responses and published results are preserved. There is no provider or persisted schema change.
+
+`make static` and the locked environment check with the installed Sherpa extra passed. Independent read-only review found no actionable findings. `make test` and `make check` each reported 434 passed, one skipped and nine deselected with Python sockets disabled. The synthetic workspace test executes the suggested arguments, checks non-overwriting map repair and separate import, and confirms that an invalid reduce draft cannot produce a summary or note. No live request, real podcast transfer or token-only test was run.
+
+### Previous workspace selection for supervised Codex
+
 **Phase 1 — select an episode workspace for supervised Codex calls.** The existing `summary codex-map` and `summary codex-reduce` commands accept the workspace path in place of the task ID when `--workspace` is passed. This mode rejects explicit transcript/data-dir overrides and incomplete or changed inputs. It resolves the saved transcript and task under the workspace lock and uses the same one-request payload, terminal confirmation, billing assertion, usage receipt and validation/export path. Map still requires an explicit chunk; map approval does not authorize reduce. Existing task-ID mode remains supported. No provider, auth, contract or wire-invocation change was made; no live request or token-only test was run.
 
 `make static` and the locked environment check with the installed Sherpa extra passed. Independent read-only review found no actionable issues. `make test` and `make check` each reported 434 passed, one skipped and nine deselected in the normal host environment with Python sockets disabled. The synthetic supervised route uses fake provider calls and tests held-lock refusal, bad inputs, per-call cancellation, duplicate refusal, validated reduce, and note export. It does not establish new live compatibility, semantic quality or audited egress.
@@ -275,6 +281,6 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 
 ## Recommended next steps
 
-1. Make rejected-response recovery easier from the workspace: surface the relevant repair/import inputs without auto-importing a response or sending it again. Review the existing listening samples and summary separately for milestone quality evidence, using offline revisions for corrections.
+1. Use the existing private listening and summary-review materials for milestone quality evidence without another provider call. Keep review opt-in in normal use, and use offline revisions for corrections.
 2. Keep improving boundary handling without fabricating word timestamps, and separately verify model provenance, reproducible provisioning and runtime egress before production selection. The existing real interruption drill does not cover power loss.
 3. Keep cloud runs explicitly scoped. The supervised map and reduce do not establish unattended operation, account billing, or verified destination restrictions; complete those gates before promoting background workers. Phase 2 and later are not implemented.

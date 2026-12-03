@@ -17,7 +17,7 @@ from autopodcast.artifacts import publish_new_file, rename_new_directory
 from autopodcast.asr import ASRBackend
 from autopodcast.ingestion import ingest_file, load_stored_audio
 from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
-from autopodcast.map_reduce import map_prepare, reduce_prepare, resume_plan
+from autopodcast.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
 from autopodcast.obsidian import export_note
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import Contract, Hash, Language, TaskID
@@ -171,6 +171,34 @@ def episode_summary_target(workspace: Path) -> Iterator[tuple[str, Path, Path]]:
         yield identity.task_id, transcript, path
 
 
+def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
+    """Describe a local repair handoff without opening a response or writing a draft."""
+    response = Path(plan["path"])
+    draft = str(response.with_name(f"recovery-{response.name}"))
+    prefix = ["podcast-ai", "summary"]
+    result: dict[str, object] = {"draft": draft}
+    if plan["next"] == "review_map":
+        target = [str(workspace), plan["chunk"]]
+        result["repair_argv"] = [
+            *prefix,
+            "map-repair",
+            *target,
+            str(response),
+            "--workspace",
+            "--output",
+            draft,
+        ]
+        result["import_argv"] = [*prefix, "map-import", *target, draft, "--workspace"]
+        result["notice"] = (
+            "Review the repaired draft before importing it. If quote repair cannot fix the "
+            "response, save a corrected private copy at the draft path instead."
+        )
+    else:
+        result["import_argv"] = [*prefix, "reduce-import", str(workspace), draft, "--workspace"]
+        result["notice"] = "Save a corrected private copy at the draft path, then import it."
+    return result
+
+
 def advance_episode(
     workspace: Path,
     backend_factory: BackendFactory,
@@ -201,6 +229,8 @@ def advance_episode(
             summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
         elif prepare_next and next_step == "reduce":
             summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
+        elif next_step in ("review_map", "review_reduce"):
+            summary["recovery"] = _recovery_commands(path, plan)
         elif export_dir is not None and next_step == "export":
             note, reused = export_note(task.task_id, transcript, path, export_dir)
             summary.update(note=str(note), reused_note=reused)
