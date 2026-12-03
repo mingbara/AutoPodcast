@@ -1,8 +1,10 @@
 """Offline Phase 1 acceptance: synthetic WAV to an evidence-linked Markdown note."""
 
+import fcntl
 import hashlib
 import html
 import json
+import os
 import re
 import subprocess
 import wave
@@ -87,8 +89,9 @@ def test_episode_workspace_rejects_shared_writable_ancestors(tmp_path: Path) -> 
     assert not list(workspace.iterdir())
 
 
+@pytest.mark.parametrize("route", ["manual", "supervised"])
 def test_episode_workspace_resumes_local_audio_to_note(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
     workspace, source, notes = (tmp_path / name for name in ("episode", "synthetic.wav", "notes"))
     notes.mkdir(mode=0o700)
@@ -115,6 +118,12 @@ def test_episode_workspace_resumes_local_audio_to_note(
     start = ("episode", "prepare", str(source), str(workspace), "--model-dir", str(tmp_path))
     assert "failed" in _call(*start, "--model", "whisper-small", "--language", "en", code=1)
     assert not (workspace / "transcription").exists()
+    cloud = ("--workspace", "--model", "gpt-6-luna", "--effort", "medium", "--included-only")
+    first_map = ("summary", "codex-map", str(workspace), "c001", *cloud)
+    if route == "supervised":
+        monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+        assert "Transcription is unfinished" in _call(*first_map, reply="y\n", code=1)
+        assert not (workspace / "summary-tasks").exists()
     assert len(list((workspace / "checkpoint-windows").glob("*.json"))) == 1
     assert interrupted.windows == 1
     assert "already exists" in _call(*start, code=1)
@@ -140,14 +149,43 @@ def test_episode_workspace_resumes_local_audio_to_note(
     common = ("--transcript", str(transcript), "--data-dir", str(workspace))
     monkeypatch.setattr(cli, "WhisperSmallBackend", forbid)
     assert result == json.loads(_call(*resume, "--prepare-next"))
+    destination = ("--export-dir", str(notes))
+    reduce_cloud = ("summary", "codex-reduce", str(workspace), *cloud, *destination)
+    task_dir = workspace / "summary-tasks" / task_id
+    if route == "supervised":
+        assert "--included-only" in _call(*first_map[:-1], reply="y\n", code=1)
+        with monkeypatch.context() as context:
+            context.setattr(summary_cli, "_interactive_terminal", lambda: False)
+            assert "piped confirmation" in _call(*first_map, reply="y\n", code=1)
+        for override in (common[:2], common[2:]):
+            assert "Do not combine" in _call(*first_map, *override, reply="y\n", code=1)
+        assert "Provide --transcript" in _call(*first_map[:4], *cloud[1:], reply="y\n", code=1)
+        with monkeypatch.context() as context:
+            context.setattr(summary_cli, "LocalCodex", lambda: FakeMapRunner(0))
+            assert "incomplete" in _call(*reduce_cloud, reply="y\n", code=1)
+        assert not (task_dir / "codex-usage").exists()
+        lock = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert "already in use" in _call(*first_map, reply="y\n", code=1)
+        finally:
+            os.close(lock)
     for index in range(2):
         plan = json.loads(_call(*resume, "--prepare-next"))["summary"]
         manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
         assert plan["next"] == "map" and plan["validated_maps"] == index
         assert plan["task_id"] == task_id and manifest["language"] == "en"
-        point = (f"segment-{index + 1}", EXCERPTS[index])
-        response.write_text(json.dumps(_summary(manifest, [point])), encoding="utf-8")
-        _call("summary", "map-import", task_id, plan["chunk"], str(response), *common)
+        if route == "manual":
+            point = (f"segment-{index + 1}", EXCERPTS[index])
+            response.write_text(json.dumps(_summary(manifest, [point])), encoding="utf-8")
+            _call("summary", "map-import", task_id, plan["chunk"], str(response), *common)
+        else:
+            fake = FakeMapRunner(index)
+            monkeypatch.setattr(summary_cli, "LocalCodex", lambda runner=fake: runner)
+            send = ("summary", "codex-map", str(workspace), plan["chunk"], *cloud)
+            assert "Cancelled" in _call(*send, reply="n\n") and fake.calls == 0
+            assert f"task={task_id}, chunk={plan['chunk']}" in _call(*send, reply="y\n")
+            assert "already exists" in _call(*send, reply="y\n", code=1) and fake.calls == 1
     plan = json.loads(_call(*resume, "--prepare-next"))["summary"]
     assert plan["next"] == "reduce"
     manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
@@ -166,10 +204,35 @@ def test_episode_workspace_resumes_local_audio_to_note(
         ),
         encoding="utf-8",
     )
-    _call("summary", "reduce-import", task_id, str(response), *common)
-    exported = json.loads(_call(*resume, "--export-dir", str(notes)))["summary"]
+    if route == "manual":
+        _call("summary", "reduce-import", task_id, str(response), *common)
+        exported = json.loads(_call(*resume, *destination))["summary"]
+        assert exported["next"] == "export"
+    else:
+
+        class FakeReduce:
+            calls = 0
+
+            def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+                assert settings == Settings("gpt-6-luna", "medium")
+                assert schema == (Path(plan["package"]) / "summary.schema.json").read_bytes()
+                for name in ("maps.jsonl", "evidence.jsonl", "manifest.json", "prompt.md"):
+                    assert (Path(plan["package"]) / name).read_bytes() in request
+                assert "already in use" in _call(*resume, code=1)
+                self.calls += 1
+                return response.read_bytes()
+
+        fake_reduce = FakeReduce()
+        monkeypatch.setattr(summary_cli, "LocalCodex", lambda: fake_reduce)
+        assert "Cancelled" in _call(*reduce_cloud, reply="n\n") and fake_reduce.calls == 0
+        sent = _call(*reduce_cloud, reply="y\n")
+        assert f"task={task_id}, stage=reduce" in sent
+        exported = json.loads(sent.splitlines()[-1])
+        assert "already exists" in _call(*reduce_cloud, reply="y\n", code=1)
+        assert fake_reduce.calls == 1
+        assert len(list((task_dir / "codex-usage").glob("*.json"))) == 3
     note = Path(exported["note"])
-    assert exported["next"] == "export" and note.parent == notes and not exported["reused_note"]
+    assert note.parent == notes and not exported["reused_note"]
     assert len(list((workspace / "summary-tasks").iterdir())) == 1
     srt = Path(result["subtitles"]["srt"])
     srt.write_bytes(b"manually edited subtitle")
@@ -178,6 +241,10 @@ def test_episode_workspace_resumes_local_audio_to_note(
     assert report["summary"]["reused_note"] and srt.read_bytes() == b"manually edited subtitle"
     transcript.write_bytes(raw + b"\n")
     assert "hash does not match" in _call(*resume, code=1)
+    if route == "supervised":
+        monkeypatch.setattr(summary_cli, "LocalCodex", forbid)
+        assert "hash does not match" in _call(*first_map, reply="y\n", code=1)
+        assert "hash does not match" in _call(*reduce_cloud, reply="y\n", code=1)
 
 
 class FakeMapRunner:

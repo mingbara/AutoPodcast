@@ -2,6 +2,8 @@
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -17,6 +19,8 @@ from autopodcast.codex_provider import (
     run_reduce,
 )
 from autopodcast.codex_usage import UsageAttempt, estimate
+from autopodcast.episode import EpisodeError, episode_summary_target
+from autopodcast.json_input import JSONInputError
 from autopodcast.map_reduce import (
     map_import,
     map_prepare,
@@ -313,17 +317,43 @@ def _finish_reduce(
     typer.echo(json.dumps(receipt))
 
 
+CodexTarget = Annotated[str, typer.Argument(help="Task ID, or a path with --workspace.")]
+CodexTranscript = Annotated[
+    Path | None, typer.Option(help="Unchanged original transcript JSON for task-ID mode.")
+]
+CodexStore = Annotated[
+    Path | None, typer.Option(help="Private task storage for task-ID mode (default: ./data).")
+]
+UseWorkspace = Annotated[bool, typer.Option(help="Interpret the first argument as a workspace.")]
+
+
+@contextmanager
+def _codex_target(
+    target: str, transcript: Path | None, data_dir: Path | None, workspace: bool
+) -> Iterator[tuple[str, Path, Path]]:
+    if workspace:
+        if transcript is not None or data_dir is not None:
+            raise CodexError("Do not combine --workspace with --transcript or --data-dir")
+        with episode_summary_target(Path(target)) as selection:
+            yield selection
+    else:
+        if transcript is None:
+            raise CodexError("Provide --transcript for task-ID mode, or use --workspace")
+        yield target, transcript, Path("data") if data_dir is None else data_dir
+
+
 @app.command("codex-reduce")
 def codex_reduce_command(
-    task_id: str,
-    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
+    task_id: CodexTarget,
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
     export_dir: Annotated[Path, typer.Option(help="Existing trusted private note directory.")],
     included_only: Annotated[
         bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
     ] = False,
-    data_dir: Store = Path("data"),
+    transcript: CodexTranscript = None,
+    data_dir: CodexStore = None,
+    workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed reduce package and export its validated result."""
     if not included_only:
@@ -353,37 +383,38 @@ def codex_reduce_command(
         )
 
     try:
-        checked_dir = check_export_root(export_dir)
-        saved = run_reduce(
-            task_id,
-            transcript,
-            data_dir,
-            Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS),
-            LocalCodex(),
-            confirm=confirm,
-            included_only=included_only,
-            report_usage=_report_usage,
-        )
+        with _codex_target(task_id, transcript, data_dir, workspace) as selection:
+            task_id, original, store = selection
+            checked_dir = check_export_root(export_dir)
+            saved = run_reduce(
+                task_id,
+                original,
+                store,
+                Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS),
+                LocalCodex(),
+                confirm=confirm,
+                included_only=included_only,
+                report_usage=_report_usage,
+            )
+            _finish_reduce(task_id, original, store, saved, checked_dir)
     except CodexCancelled as exc:
         typer.echo(str(exc))
-        return
-    except (OSError, SummaryError, CodexError) as exc:
+    except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
         _codex_fail(exc)
-        return
-    _finish_reduce(task_id, transcript, data_dir, saved, checked_dir)
 
 
 @app.command("codex-map")
 def codex_map_command(
-    task_id: str,
+    task_id: CodexTarget,
     chunk: str,
-    transcript: Annotated[Path, typer.Option(help="Unchanged original transcript JSON.")],
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
     included_only: Annotated[
         bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
     ] = False,
-    data_dir: Store = Path("data"),
+    transcript: CodexTranscript = None,
+    data_dir: CodexStore = None,
+    workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed chunk to OpenAI Codex."""
     if not included_only:
@@ -411,22 +442,24 @@ def codex_map_command(
         )
 
     try:
-        settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
-        result = run_map(
-            task_id,
-            chunk,
-            transcript,
-            data_dir,
-            settings,
-            LocalCodex(),
-            confirm=confirm,
-            included_only=included_only,
-            report_usage=_report_usage,
-        )
+        with _codex_target(task_id, transcript, data_dir, workspace) as selection:
+            task_id, original, store = selection
+            settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
+            result = run_map(
+                task_id,
+                chunk,
+                original,
+                store,
+                settings,
+                LocalCodex(),
+                confirm=confirm,
+                included_only=included_only,
+                report_usage=_report_usage,
+            )
     except CodexCancelled as exc:
         typer.echo(str(exc))
         return
-    except (OSError, SummaryError, CodexError) as exc:
+    except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
         _codex_fail(exc)
         return
     typer.echo(json.dumps({"validated": str(result), "model": model, "effort": effort}))
@@ -475,12 +508,8 @@ def _interactive_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _codex_fail(exc: OSError | SummaryError | CodexError) -> None:
-    message = (
-        str(exc)
-        if isinstance(exc, (SummaryError, CodexError))
-        else "Cannot read or write task files"
-    )
+def _codex_fail(exc: OSError | SummaryError | CodexError | EpisodeError | JSONInputError) -> None:
+    message = "Cannot read or write task files" if isinstance(exc, OSError) else str(exc)
     typer.echo(f"Summary task failed: {message}", err=True)
     raise typer.Exit(code=1) from None
 

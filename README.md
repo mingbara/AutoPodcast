@@ -36,7 +36,7 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 Use `--model whisper-small` with the matching installed model if desired (default: X-ASR). If transcription stops partway through, resume with the matching `--model-dir`. The workspace records the original model and contains a verified copy of the audio plus its ASR checkpoint, so the original source path is not needed. After the transcript is saved, resuming does not load a model or decode again. Keep the workspace private and do not change its files concurrently. Workspace ancestors must have trusted ownership, must not be symlinks, and cannot be shared writable directories unless protected by the sticky bit. Use a new workspace to change the selected model or summary language. This is local recovery between stages, not a power-loss durability guarantee.
 
-The JSON result reports `transcript`, `workspace` (also the `--data-dir` for summary commands), and `summary.task_id` and `summary.next`. Supply those paths to the existing manual or separately confirmed Codex commands. Use `episode resume --prepare-next` to prepare one eligible local package, or `episode resume --export-dir ./exports` to export an already validated summary into an existing trusted private directory. Unsupported or conflicting subtitles are reported separately; the command does not overwrite them or change the raw transcript to make them render.
+The JSON result reports `transcript`, `workspace` (also the `--data-dir` for summary commands), and `summary.task_id` and `summary.next`. For manual imports, use the paths from the receipt. The supervised Codex commands can select the same task directly from the workspace (see below). Use `episode resume --prepare-next` to prepare one eligible local package, or `episode resume --export-dir ./exports` to export an already validated summary into an existing trusted private directory. Unsupported or conflicting subtitles are reported separately; the command does not overwrite them or change the raw transcript to make them render.
 
 ## Local transcription (experimental)
 
@@ -199,6 +199,19 @@ uv run --locked --offline podcast-ai summary codex-reduce "$TASK_ID" \
 Use the same `--data-dir` as `summary prepare` if it was customized. Map approval does not authorize reduce. Check that credits are zero and auto-reload is off before confirming the displayed scope in a terminal. The same writable Codex home and unrestricted host networking described above apply. The command does not retry or replace an existing validated summary.
 
 If validation fails, keep the private `codex-reduce-response-*.json` and use a corrected copy with offline `summary reduce-import --export-dir`. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
+
+### Select a prepared workspace for Codex
+
+Use `episode resume` to see the next step, then pass the workspace path instead of the task ID. Map still requires an explicit chunk ID; reduce still requires all maps to validate and an existing private export directory.
+
+```sh
+uv run --locked --offline podcast-ai summary codex-map ./data/episode-01 c001 \
+  --workspace --model gpt-6-luna --effort medium --included-only
+uv run --locked --offline podcast-ai summary codex-reduce ./data/episode-01 \
+  --workspace --model gpt-6-luna --effort medium --included-only --export-dir ./exports
+```
+
+These are separate cloud requests; do not run either without the scoped approval and account checks above. Do not combine `--workspace` with `--transcript` or `--data-dir`. Workspace selection verifies the saved transcript and task before requesting consent. It does not run ASR, select a chunk for you, or alter the provider payload. Use `episode resume` first if the workspace is unfinished. The workspace lock prevents overlapping workspace-aware runs; do not edit its files or use explicit task-ID commands on the same workspace concurrently.
 
 ### Codex usage receipts
 

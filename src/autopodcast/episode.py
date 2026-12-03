@@ -21,7 +21,7 @@ from autopodcast.map_reduce import map_prepare, reduce_prepare, resume_plan
 from autopodcast.obsidian import export_note
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import Contract, Hash, Language, TaskID
-from autopodcast.summary_tasks import _prepare_task
+from autopodcast.summary_tasks import _load_task, _prepare_task
 from autopodcast.transcript import Transcript
 from autopodcast.transcription import transcribe_stored_audio
 
@@ -129,6 +129,15 @@ def _transcript(
             )
             publish_new_file(staging / "receipt.json", receipt.model_dump_json().encode())
             rename_new_directory(staging, stage)
+    return _read_finished_transcript(path, identity)
+
+
+def _read_finished_transcript(
+    path: Path, identity: EpisodeIdentity
+) -> tuple[Path, TranscriptReceipt]:
+    stage = path / "transcription"
+    if not os.path.lexists(stage):
+        raise EpisodeError("Transcription is unfinished; run episode resume first")
     if stage.is_symlink() or not stage.is_dir():
         raise EpisodeError("Episode transcription stage must be a real directory")
     source = stage / "transcript.json"
@@ -142,6 +151,26 @@ def _transcript(
     return source, receipt
 
 
+def _read_identity(path: Path) -> EpisodeIdentity:
+    return parse_json(EpisodeIdentity, read_bounded(path / "episode.json", 4096))
+
+
+@contextmanager
+def episode_summary_target(workspace: Path) -> Iterator[tuple[str, Path, Path]]:
+    """Resolve an existing episode task; hold the workspace lock until the caller exits."""
+    path = _path(workspace)
+    with _workspace_lock(path):
+        identity = _read_identity(path)
+        transcript, _ = _read_finished_transcript(path, identity)
+        try:
+            _, manifest, _ = _load_task(identity.task_id, transcript, path)
+        except FileNotFoundError:
+            raise EpisodeError("Summary task is missing; run episode resume first") from None
+        if manifest.language != identity.language:
+            raise EpisodeError("Saved summary language does not match the episode")
+        yield identity.task_id, transcript, path
+
+
 def advance_episode(
     workspace: Path,
     backend_factory: BackendFactory,
@@ -152,7 +181,7 @@ def advance_episode(
     """Finish local stages, then find the same task's next offline summary step."""
     path = _path(workspace)
     with _workspace_lock(path):
-        identity = parse_json(EpisodeIdentity, read_bounded(path / "episode.json", 4096))
+        identity = _read_identity(path)
         transcript, receipt = _transcript(path, identity, backend_factory)
         subtitles: dict[str, str] = {}
         subtitle_errors: dict[str, str] = {}
