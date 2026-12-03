@@ -166,7 +166,7 @@ uv run --locked --offline podcast-ai summary resume "$TASK_ID" \
   --transcript ./data/transcript.json --prepare-next --export-dir ./exports
 ```
 
-Without either optional flag, the command only reports the next step. It skips validated maps and prioritizes an invalid saved map or a retained map response over a pending batch. Once all maps validate, it reports `reduce` or points to a retained reduce response for offline recovery. A `review_map` or `review_reduce` report identifies one candidate in filename order and the number found; the candidate is not read, ranked by time, or automatically imported. Repair and import a separate copy using the corresponding offline commands. An `invalid_summary` or `invalid_map` report does not replace the damaged result.
+Without either optional flag, the command only reports the next step. It skips validated maps and prioritizes an invalid saved map or a retained map response over a pending batch. It also prioritizes a retained reduce response over pending maps; if a map is missing, it must be restored or reimported before the reduce reply can validate. It reports `reduce` only when all maps validate and no retained reduce reply needs recovery. A `review_map` or `review_reduce` report identifies one candidate in filename order and the number found; the candidate is not read, ranked by time, or automatically imported. Repair and import a separate copy using the corresponding offline commands. An `invalid_summary` or `invalid_map` report does not replace the damaged result.
 
 `--prepare-next` creates or reuses just the next eligible local package. With an already validated summary, `--export-dir` writes or reuses its note in an existing private directory; this also recovers from a prior export failure. `resume` never contacts Codex, retries a request, or overwrites a result. Call `codex-map` or `codex-reduce` separately to send anything.
 
@@ -208,6 +208,17 @@ uv run --locked --offline podcast-ai summary codex-reduce "$TASK_ID" \
 Use the same `--data-dir` as `summary prepare` if it was customized. Map approval does not authorize reduce. Check that credits are zero and auto-reload is off before confirming the displayed scope in a terminal. The same writable Codex home and unrestricted host networking described above apply. The command does not retry or replace an existing validated summary.
 
 If validation fails, keep the private `codex-reduce-response-*.json` and use a corrected copy with offline `summary reduce-import --export-dir`. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
+
+### Run the next supervised summary step
+
+`episode summarize-next` works on a prepared workspace. Without cloud options it reports the next step without sending anything. To run the selected step, supply all three cloud options and confirm the displayed scope in a terminal:
+
+```sh
+uv run --locked --offline podcast-ai episode summarize-next ./data/episode-01 \
+  --model gpt-6-luna --effort medium --included-only --export-dir ./exports
+```
+
+It skips validated maps, selects one pending map in manifest order, and selects reduce only when all maps validate. Each invocation can send at most one request. Map consent never carries over to the next map or reduce. Reduce requires an existing private export directory. If a saved result is invalid or a retained reply needs review, it stops without sending and points to `episode resume` for offline recovery. If the summary is already validated, add `--export-dir` to export or reuse the note locally without model, effort or billing options. These commands do not run ASR, download audio, or start a background job.
 
 ### Select a prepared workspace for Codex
 

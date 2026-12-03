@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — select and run the next supervised summary step.** `episode summarize-next` revalidates the prepared workspace under its lock, skips validated maps, and selects one pending map or the final reduce. Without cloud options it previews the next step. Cloud execution reuses the existing map/reduce handlers, requires explicit model, effort and subscription-only assertion plus terminal confirmation of the selected request, and sends at most one request per invocation. Retained responses and invalid saved results stop dispatch; validated summaries can be exported locally with no provider settings. No provider, wire invocation, authentication or persisted format changed. No live run, token-only test, download or real podcast transfer was made.
+
+`make static` and the locked environment check with the installed Sherpa extra passed. Independent review found that a pending map could bypass a retained reduce reply if a saved map was missing. Prioritizing the retained reply fixed that case; an offline regression covers the mixed state and re-review found no actionable issues. `make test` and `make check` each reported 434 passed, one skipped and nine deselected with Python sockets disabled. Integration uses synthetic audio and fake summary runners to verify preview, refusal, cancellation, one confirmed invocation at a time, and local export.
+
+### Previous workspace recovery guidance
+
 **Phase 1 — recover retained responses from an episode workspace.** When `episode resume` reports `review_map` or `review_reduce`, it also reports a private draft path and argument lists for the applicable offline commands. Discovery does not read the response, create a draft or import anything. `summary map-repair`, `map-import` and `reduce-import` now accept `--workspace` using the existing verified target and workspace lock; explicit task-ID mode remains available. Map quote repair produces a separate copy for manual review and import. Reduce requires correcting a separate copy, then passing the existing validation before optional note export. Original responses and published results are preserved. There is no provider or persisted schema change.
 
 `make static` and the locked environment check with the installed Sherpa extra passed. Independent read-only review found no actionable findings. `make test` and `make check` each reported 434 passed, one skipped and nine deselected with Python sockets disabled. The synthetic workspace test executes the suggested arguments, checks non-overwriting map repair and separate import, and confirms that an invalid reduce draft cannot produce a summary or note. No live request, real podcast transfer or token-only test was run.
@@ -279,8 +285,7 @@ The optional `faster-whisper` package previously installed and imported on x86_6
 - Published transcript JSON is not overwritten by this CLI, but general transcript immutability, revision history and managed transcript persistence are **not implemented**. Word-level semantics are unspecified; non-JSON or non-finite metadata is rejected. Cross-field and metadata constraints require Pydantic validation in addition to JSON Schema. `.env.example` lists proposed settings; application code does not yet load or enforce them.
 - RSS and persistent workers (Phase 2), private web UI (Phase 3), diarization/local-provider quality work (Phase 4), and RAG/production operations (Phase 5) have not been implemented. Do not require these services for the default test suite.
 
-## Recommended next steps
+## Deferred features
 
-1. Use the existing private listening and summary-review materials for milestone quality evidence without another provider call. Keep review opt-in in normal use, and use offline revisions for corrections.
-2. Keep improving boundary handling without fabricating word timestamps, and separately verify model provenance, reproducible provisioning and runtime egress before production selection. The existing real interruption drill does not cover power loss.
-3. Keep cloud runs explicitly scoped. The supervised map and reduce do not establish unattended operation, account billing, or verified destination restrictions; complete those gates before promoting background workers. Phase 2 and later are not implemented.
+- **Planned, not implemented:** import a single episode from a manually supplied direct HTTPS audio URL. For now, manually provide a local audio file. URL import is separate from RSS subscriptions, automatic fetching and deduplication, which are also deferred. See the [future URL import feature](Podcast-Intelligence-Project-v2.md#future-feature--manual-audio-url-import).
+- **Deferred verification:** leave the quality sign-off open and keep listening and semantic review opt-in in normal use. Unattended operation still requires separate account, billing and egress verification.

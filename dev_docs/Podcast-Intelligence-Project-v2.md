@@ -279,6 +279,7 @@ class CodexProvider:
 - `max_concurrent_jobs=1`，每個 chunk 獨立 task ID、input hash、prompt version、schema version、attempt 及 output hash。
 - Map 成功立即 checkpoint；Reduce 只讀取已驗證的 map JSON，超出 context 時多層 reduce。Phase 1 的 `summary map-status` 只讀本機資料，重新驗證各批結果並列出未完成、待檢視、已驗證或無效的狀態；不顯示逐字稿，也不代表整集摘要通過品質驗收。
 - Phase 1 的本機 `summary resume` 依同一份逐字稿與任務資料判斷下一步：跳過已驗證的分批結果，指出損壞結果或保留的回應，也可按旗標準備下一個本機任務包或匯出已驗證摘要。它不會匯入待修回應或呼叫雲端。
+- `episode summarize-next` 使用已備妥的工作區選取下一個未完成的 map 或 reduce；不帶雲端選項時只顯示下一步。有待修回應或無效結果時停止，不重送。每次最多發送一筆，沿用原本的終端確認、模型與推理強度設定及訂閱額度聲明；已驗證的摘要可本機匯出。
 - Phase 1 每次確認送出的 Codex map／reduce 嘗試均應有本機用量收據並顯示於終端機，列出請求的模型、推理強度、速度設定及耗時。可取得時另記 CLI 回報的輸入、輸出、快取與總 token，並依可識別的模型及速度計算參考 credits。不記錄提示詞、回應原文或 subprocess 事件；未回報的計數標示未知，不由位元組推算。參考值不是實際費用或訂閱額度百分比，亦不嘗試事後補送。
 - 認證失效：WAITING_FOR_AUTH，通知管理者重新登入；不自動提取憑證。
 - 額度不足：WAITING_FOR_QUOTA，依官方提供的恢復資訊或人工確認再續跑；不得密集輪詢或購買額度。
@@ -483,7 +484,15 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 
 Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
 
+### Future feature — manual audio URL import
+
+- [ ] 直接匯入使用者手動提供的單集 HTTPS 音檔網址。已列入計畫，暫不實作；目前仍由使用者提供本機音檔。
+- 實作時須限制下載大小與時間、阻擋指向本機或內網的網址及重新導向，且不得將未完整下載的檔案交給既有匯入流程。取得音檔不代表授權把逐字稿傳給摘要服務。此功能不依賴 RSS，也不包含訂閱、自動抓取或背景排程。
+
 ### Phase 2 — RSS 與持久化
+
+依目前優先順序，RSS 與背景處理保留為未來工作。
+
 - [ ] PostgreSQL migrations、repository。
 - [ ] RSS parser、GUID 去重、安全下載。
 - [ ] Celery/Redis、scheduler、重試、checkpoint。

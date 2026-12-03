@@ -19,6 +19,7 @@ from autopodcast.sherpa_backend import RUNTIME_VERSION
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import SummaryError
 from autopodcast.summary_cli import app as summary_app
+from autopodcast.summary_cli import summarize_next_command
 from autopodcast.test_data_cli import test_data
 from autopodcast.transcription import (
     TranscriptionOutputError,
@@ -32,6 +33,7 @@ app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence t
 app.command("test-data")(test_data)
 app.add_typer(summary_app, name="summary")
 episode_app = typer.Typer(no_args_is_help=True, help="Prepare and resume local episodes.")
+episode_app.command("summarize-next")(summarize_next_command)
 app.add_typer(episode_app, name="episode")
 
 

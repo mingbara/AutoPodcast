@@ -50,6 +50,9 @@ TargetStore = Annotated[
     Path | None, typer.Option(help="Private task storage for task-ID mode (default: ./data).")
 ]
 UseWorkspace = Annotated[bool, typer.Option(help="Interpret the first argument as a workspace.")]
+IncludedOnly = Annotated[
+    bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
+]
 # Keep the existing wire invocation until the separately consented JSONL live gate passes.
 _CODEX_USAGE_EVENTS = False
 
@@ -345,61 +348,121 @@ def _finish_reduce(
     typer.echo(json.dumps(receipt))
 
 
+def _cloud_settings(
+    command: str, model: str | None, effort: str | None, included_only: bool
+) -> Settings:
+    if not included_only:
+        raise CodexError("Confirm subscription-only billing with --included-only")
+    if not _interactive_terminal():
+        raise CodexError(f"Run {command} in a terminal; piped confirmation is not supported")
+    if model is None or effort is None:
+        raise CodexError("Provide --model and --effort before a cloud step")
+    settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
+    settings.validate()
+    return settings
+
+
+def _confirm_transfer(
+    task: str, stage: str, settings: Settings, size: int, contents: str, scope: str
+) -> bool:
+    typer.echo(
+        f"Cloud transfer: task={task}, {stage}, model={settings.model}, effort={settings.effort}, "
+        f"speed={'standard' if settings.usage_events else 'default'}, "
+        f"request_and_schema_bytes={size}"
+    )
+    typer.echo(contents)
+    typer.echo(
+        "Codex has access to your entire writable Codex home and unrestricted host network. "
+        "It may reconnect internally. The CLI cannot verify credit balance."
+    )
+    return typer.confirm(
+        f"Send this {scope} to OpenAI Codex, using subscription allowance only?", default=False
+    )
+
+
+def _send_reduce(
+    target: tuple[str, Path, Path], settings: Settings, included_only: bool, export_dir: Path
+) -> None:
+    task, transcript, store = target
+    checked_dir = check_export_root(export_dir)
+
+    def confirm(scope: ReduceScope) -> bool:
+        return _confirm_transfer(
+            task,
+            "stage=reduce",
+            settings,
+            scope.size_bytes,
+            f"Includes {scope.map_count} map summaries, {scope.evidence_count} raw evidence rows, "
+            "task metadata, prompt and schema. No audio.",
+            "reduce package",
+        )
+
+    saved = run_reduce(
+        task,
+        transcript,
+        store,
+        settings,
+        LocalCodex(),
+        confirm=confirm,
+        included_only=included_only,
+        report_usage=_report_usage,
+    )
+    _finish_reduce(task, transcript, store, saved, checked_dir)
+
+
+def _send_map(
+    target: tuple[str, Path, Path], chunk: str, settings: Settings, included_only: bool
+) -> None:
+    task, transcript, store = target
+
+    def confirm(amount: int) -> bool:
+        return _confirm_transfer(
+            task,
+            f"chunk={chunk}",
+            settings,
+            amount,
+            "Includes this chunk's raw transcript and task metadata, prompt and schema.",
+            "one chunk",
+        )
+
+    result = run_map(
+        task,
+        chunk,
+        transcript,
+        store,
+        settings,
+        LocalCodex(),
+        confirm=confirm,
+        included_only=included_only,
+        report_usage=_report_usage,
+    )
+    typer.echo(
+        json.dumps(
+            {
+                "validated": str(result),
+                "model": settings.model,
+                "effort": settings.effort,
+            }
+        )
+    )
+
+
 @app.command("codex-reduce")
 def codex_reduce_command(
     task_id: TaskTarget,
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
     export_dir: Annotated[Path, typer.Option(help="Existing trusted private note directory.")],
-    included_only: Annotated[
-        bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
-    ] = False,
+    included_only: IncludedOnly = False,
     transcript: TargetTranscript = None,
     data_dir: TargetStore = None,
     workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed reduce package and export its validated result."""
-    if not included_only:
-        _codex_fail(CodexError("Confirm subscription-only billing with --included-only"))
-    if not _interactive_terminal():
-        _codex_fail(
-            CodexError("Run codex-reduce in a terminal; piped confirmation is not supported")
-        )
-
-    def confirm(scope: ReduceScope) -> bool:
-        typer.echo(
-            f"Cloud transfer: task={task_id}, stage=reduce, model={model}, effort={effort}, "
-            f"speed={'standard' if _CODEX_USAGE_EVENTS else 'default'}, "
-            f"request_and_schema_bytes={scope.size_bytes}"
-        )
-        typer.echo(
-            f"Includes {scope.map_count} map summaries, {scope.evidence_count} raw evidence rows, "
-            "task metadata, prompt and schema. No audio."
-        )
-        typer.echo(
-            "Codex has access to your entire writable Codex home and unrestricted host network. "
-            "It may reconnect internally. The CLI cannot verify credit balance."
-        )
-        return typer.confirm(
-            "Send this reduce package to OpenAI Codex, using subscription allowance only?",
-            default=False,
-        )
-
     try:
+        settings = _cloud_settings("codex-reduce", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as selection:
-            task_id, original, store = selection
-            checked_dir = check_export_root(export_dir)
-            saved = run_reduce(
-                task_id,
-                original,
-                store,
-                Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS),
-                LocalCodex(),
-                confirm=confirm,
-                included_only=included_only,
-                report_usage=_report_usage,
-            )
-            _finish_reduce(task_id, original, store, saved, checked_dir)
+            _send_reduce(selection, settings, included_only, export_dir)
     except CodexCancelled as exc:
         typer.echo(str(exc))
     except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
@@ -412,60 +475,58 @@ def codex_map_command(
     chunk: str,
     model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
     effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
-    included_only: Annotated[
-        bool, typer.Option(help="Confirm credits are zero and auto-reload is off.")
-    ] = False,
+    included_only: IncludedOnly = False,
     transcript: TargetTranscript = None,
     data_dir: TargetStore = None,
     workspace: UseWorkspace = False,
 ) -> None:
     """Send one explicitly confirmed chunk to OpenAI Codex."""
-    if not included_only:
-        typer.echo(
-            "Summary task failed: Confirm subscription-only billing with --included-only", err=True
-        )
-        raise typer.Exit(code=1)
-    if not _interactive_terminal():
-        _codex_fail(CodexError("Run codex-map in a terminal; piped confirmation is not supported"))
-        return
-
-    def confirm(amount: int) -> bool:
-        typer.echo(
-            f"Cloud transfer: task={task_id}, chunk={chunk}, model={model}, "
-            f"effort={effort}, speed={'standard' if _CODEX_USAGE_EVENTS else 'default'}, "
-            f"request_and_schema_bytes={amount}"
-        )
-        typer.echo("Includes this chunk's raw transcript and task metadata, prompt and schema.")
-        typer.echo(
-            "Codex has access to your entire writable Codex home and unrestricted host network. "
-            "It may reconnect internally. The CLI cannot verify credit balance."
-        )
-        return typer.confirm(
-            "Send this one chunk to OpenAI Codex, using subscription allowance only?", default=False
-        )
-
     try:
+        settings = _cloud_settings("codex-map", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as selection:
-            task_id, original, store = selection
-            settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
-            result = run_map(
-                task_id,
-                chunk,
-                original,
-                store,
-                settings,
-                LocalCodex(),
-                confirm=confirm,
-                included_only=included_only,
-                report_usage=_report_usage,
-            )
+            _send_map(selection, chunk, settings, included_only)
     except CodexCancelled as exc:
         typer.echo(str(exc))
-        return
     except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
         _codex_fail(exc)
-        return
-    typer.echo(json.dumps({"validated": str(result), "model": model, "effort": effort}))
+
+
+def summarize_next_command(
+    workspace: Annotated[Path, typer.Argument(help="Prepared private episode workspace.")],
+    model: Annotated[str | None, typer.Option(help="Codex model for a cloud step.")] = None,
+    effort: Annotated[str | None, typer.Option(help="Reasoning effort for a cloud step.")] = None,
+    included_only: IncludedOnly = False,
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Existing private note directory; required for reduce.")
+    ] = None,
+) -> None:
+    """Select one pending summary step; ask before sending, or export locally."""
+    try:
+        with episode_summary_target(workspace) as target:
+            plan = resume_plan(*target)
+            step = plan["next"]
+            if step == "export" and export_dir is not None:
+                _finish_reduce(*target, Path(plan["path"]), export_dir)
+            elif step not in ("map", "reduce"):
+                if step != "export":
+                    typer.echo(
+                        "No request sent. Run episode resume for offline recovery.", err=True
+                    )
+                typer.echo(json.dumps(plan))
+            elif not included_only and model is None and effort is None:
+                typer.echo(json.dumps(plan))
+            else:
+                settings = _cloud_settings("summarize-next", model, effort, included_only)
+                if step == "map":
+                    _send_map(target, plan["chunk"], settings, included_only)
+                elif export_dir is None:
+                    raise CodexError("Provide --export-dir before a reduce request")
+                else:
+                    _send_reduce(target, settings, included_only, export_dir)
+    except CodexCancelled as exc:
+        typer.echo(str(exc))
+    except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
+        _codex_fail(exc)
 
 
 def _report_usage(attempt: UsageAttempt, saved: bool) -> None:

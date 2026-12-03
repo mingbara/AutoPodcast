@@ -238,6 +238,10 @@ def resume_plan(task_id: str, transcript_path: Path, data_dir: Path) -> ResumePl
         ("needs_review", "review_map"),
         ("pending", "map"),
     ):
+        # A reduce attempt already returned. Surface that reply before suggesting
+        # another send, even if a previously validated map is now missing.
+        if state == "pending" and retained["reduce"].count:
+            break
         for row in statuses:
             if row["state"] != state:
                 continue

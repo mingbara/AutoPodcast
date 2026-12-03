@@ -120,9 +120,12 @@ def test_episode_workspace_resumes_local_audio_to_note(
     assert not (workspace / "transcription").exists()
     cloud = ("--workspace", "--model", "gpt-6-luna", "--effort", "medium", "--included-only")
     first_map = ("summary", "codex-map", str(workspace), "c001", *cloud)
+    next_step = ("episode", "summarize-next", str(workspace))
+    next_cloud = (*next_step, *cloud[1:])
     if route == "supervised":
         monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
         assert "Transcription is unfinished" in _call(*first_map, reply="y\n", code=1)
+        assert "Transcription is unfinished" in _call(*next_cloud, reply="y\n", code=1)
         assert not (workspace / "summary-tasks").exists()
     assert len(list((workspace / "checkpoint-windows").glob("*.json"))) == 1
     assert interrupted.windows == 1
@@ -154,9 +157,14 @@ def test_episode_workspace_resumes_local_audio_to_note(
     task_dir = workspace / "summary-tasks" / task_id
     if route == "supervised":
         assert "--included-only" in _call(*first_map[:-1], reply="y\n", code=1)
+        preview = json.loads(_call(*next_step))
+        assert preview["next"] == "map" and preview["chunk"] == "c001"
+        assert "--included-only" in _call(*next_cloud[:-1], reply="y\n", code=1)
+        assert "--model and --effort" in _call(*next_step, "--included-only", code=1)
         with monkeypatch.context() as context:
             context.setattr(summary_cli, "_interactive_terminal", lambda: False)
             assert "piped confirmation" in _call(*first_map, reply="y\n", code=1)
+            assert "piped confirmation" in _call(*next_cloud, reply="y\n", code=1)
         for override in (common[:2], common[2:]):
             assert "Do not combine" in _call(*first_map, *override, reply="y\n", code=1)
         assert "Provide --transcript" in _call(*first_map[:4], *cloud[1:], reply="y\n", code=1)
@@ -168,6 +176,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert "already in use" in _call(*first_map, reply="y\n", code=1)
+            assert "already in use" in _call(*next_cloud, reply="y\n", code=1)
         finally:
             os.close(lock)
     for index in range(2):
@@ -185,6 +194,10 @@ def test_episode_workspace_resumes_local_audio_to_note(
             assert EXCERPTS[0] not in report
             reviewed = json.loads(report)["summary"]
             assert reviewed["next"] == "review_map" and reviewed["path"] == str(retained)
+            blocked = CliRunner().invoke(cli.app, list(next_cloud), input="y\n")
+            assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
+            assert json.loads(blocked.stdout)["path"] == str(retained)
+            assert EXCERPTS[0] not in blocked.output and "Cloud transfer" not in blocked.output
             recovery = reviewed["recovery"]
             draft = Path(recovery["draft"])
             assert not draft.exists() and not (task_dir / "map-results").exists()
@@ -203,9 +216,14 @@ def test_episode_workspace_resumes_local_audio_to_note(
             fake = FakeMapRunner(index)
             monkeypatch.setattr(summary_cli, "LocalCodex", lambda runner=fake: runner)
             send = ("summary", "codex-map", str(workspace), plan["chunk"], *cloud)
-            assert "Cancelled" in _call(*send, reply="n\n") and fake.calls == 0
-            assert f"task={task_id}, chunk={plan['chunk']}" in _call(*send, reply="y\n")
+            assert "Cancelled" in _call(*next_cloud, reply="n\n") and fake.calls == 0
+            sent = _call(*next_cloud, reply="y\n")
+            assert f"task={task_id}, chunk={plan['chunk']}" in sent
+            assert "model=gpt-6-luna, effort=medium" in sent
             assert "already exists" in _call(*send, reply="y\n", code=1) and fake.calls == 1
+            progress = json.loads(_call(*next_step))
+            assert progress["validated_maps"] == index + 1
+            assert progress["next"] == ("map" if index == 0 else "reduce")
     plan = json.loads(_call(*resume, "--prepare-next"))["summary"]
     assert plan["next"] == "reduce"
     manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
@@ -234,6 +252,19 @@ def test_episode_workspace_resumes_local_audio_to_note(
         assert "private rejected reduce quote" not in report
         reviewed = json.loads(report)["summary"]
         assert reviewed["next"] == "review_reduce" and reviewed["path"] == str(retained)
+        blocked = CliRunner().invoke(cli.app, [*next_cloud, *destination], input="y\n")
+        assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
+        assert json.loads(blocked.stdout)["next"] == "review_reduce"
+        assert "private rejected reduce quote" not in blocked.output
+        saved_map = task_dir / "map-results" / "c002.json"
+        parked_map = tmp_path / "parked-map.json"
+        saved_map.rename(parked_map)
+        blocked = CliRunner().invoke(cli.app, [*next_cloud, *destination], input="y\n")
+        mixed = json.loads(blocked.stdout)
+        assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
+        assert mixed["next"] == "review_reduce" and mixed["validated_maps"] == 1
+        assert mixed["path"] == str(retained) and not saved_map.exists()
+        parked_map.rename(saved_map)
         recovery = reviewed["recovery"]
         assert "repair_argv" not in recovery and not list(notes.iterdir())
         draft = Path(recovery["draft"])
@@ -262,8 +293,13 @@ def test_episode_workspace_resumes_local_audio_to_note(
 
         fake_reduce = FakeReduce()
         monkeypatch.setattr(summary_cli, "LocalCodex", lambda: fake_reduce)
-        assert "Cancelled" in _call(*reduce_cloud, reply="n\n") and fake_reduce.calls == 0
-        sent = _call(*reduce_cloud, reply="y\n")
+        assert "--export-dir" in _call(*next_cloud, reply="y\n", code=1)
+        assert "Export directory must exist" in _call(
+            *next_cloud, "--export-dir", str(notes / "missing"), reply="y\n", code=1
+        )
+        assert "Cancelled" in _call(*next_cloud, *destination, reply="n\n")
+        assert fake_reduce.calls == 0
+        sent = _call(*next_cloud, *destination, reply="y\n")
         assert f"task={task_id}, stage=reduce" in sent
         exported = json.loads(sent.splitlines()[-1])
         assert "already exists" in _call(*reduce_cloud, reply="y\n", code=1)
@@ -277,8 +313,21 @@ def test_episode_workspace_resumes_local_audio_to_note(
     report = json.loads(_call(*resume, "--export-dir", str(notes)))
     assert set(report["subtitle_errors"]) == {"srt"} and set(report["subtitles"]) == {"vtt"}
     assert report["summary"]["reused_note"] and srt.read_bytes() == b"manually edited subtitle"
+    monkeypatch.setattr(summary_cli, "LocalCodex", forbid)
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", forbid)
+    assert json.loads(_call(*next_step))["next"] == "export"
+    assert json.loads(_call(*next_step, *destination))["reused_note"]
+    final = Path(exported["validated"])
+    final.write_bytes(b"private invalid summary sentinel")
+    blocked = CliRunner().invoke(cli.app, [*next_cloud, *destination], input="y\n")
+    assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
+    assert json.loads(blocked.stdout)["next"] == "invalid_summary"
+    assert "private invalid summary sentinel" not in blocked.output
+    assert final.read_bytes() == b"private invalid summary sentinel"
     transcript.write_bytes(raw + b"\n")
     assert "hash does not match" in _call(*resume, code=1)
+    assert "hash does not match" in _call(*next_step, code=1)
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
     if route == "supervised":
         monkeypatch.setattr(summary_cli, "LocalCodex", forbid)
         assert "hash does not match" in _call(*first_map, reply="y\n", code=1)
