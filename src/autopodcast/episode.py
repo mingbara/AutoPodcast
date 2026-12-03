@@ -1,0 +1,187 @@
+"""Resumable local audio-to-summary handoff in one trusted private workspace."""
+
+import fcntl
+import hashlib
+import os
+import stat
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import Field, ValidationError
+
+from autopodcast.artifacts import publish_new_file, rename_new_directory
+from autopodcast.asr import ASRBackend
+from autopodcast.ingestion import ingest_file, load_stored_audio
+from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
+from autopodcast.map_reduce import map_prepare, reduce_prepare, resume_plan
+from autopodcast.obsidian import export_note
+from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
+from autopodcast.summary import Contract, Hash, Language, TaskID
+from autopodcast.summary_tasks import _prepare_task
+from autopodcast.transcript import Transcript
+from autopodcast.transcription import transcribe_stored_audio
+
+MAX_AUDIO_BYTES = 1024 * 1024 * 1024
+type Model = Literal["x-asr", "whisper-small"]
+type BackendFactory = Callable[[Model], ASRBackend]
+
+
+class EpisodeError(ValueError):
+    """Local episode failure without private payloads."""
+
+
+class EpisodeIdentity(Contract):
+    version: Literal[1]
+    task_id: TaskID
+    audio_sha256: Hash
+    audio_bytes: int = Field(gt=0, le=MAX_AUDIO_BYTES)
+    model: Model
+    language: Language
+
+
+class TranscriptReceipt(Contract):
+    version: Literal[1]
+    sha256: Hash
+    duration_checked: bool
+
+
+def _path(workspace: Path) -> Path:
+    path = workspace.absolute()
+    if ".." in path.parts:
+        raise EpisodeError("Episode workspace must not use traversal")
+    # Walk top-down so another local user cannot replace a checked descendant.
+    for parent in reversed(path.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            raise EpisodeError("Episode workspace parent directory must already exist") from None
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid()):
+            raise EpisodeError("Episode workspace requires trusted, non-symlink ancestors")
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise EpisodeError("Episode workspace cannot use a shared writable ancestor")
+    return path
+
+
+@contextmanager
+def _workspace_lock(path: Path) -> Iterator[None]:
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise EpisodeError("Episode workspace must be private and owned by the current user")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise EpisodeError("Episode workspace is already in use") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def create_workspace(source: Path, workspace: Path, model: Model, language: str) -> Path:
+    path = _path(workspace)
+    if os.path.lexists(path):
+        raise EpisodeError("Episode workspace already exists; use episode resume")
+    with tempfile.TemporaryDirectory(prefix=".episode-", dir=path.parent) as temporary:
+        staging = Path(temporary) / "workspace"
+        staging.mkdir(mode=0o700)
+        audio = ingest_file(source, staging, max_bytes=MAX_AUDIO_BYTES)
+        try:
+            identity = EpisodeIdentity(
+                version=1,
+                task_id=f"task_{uuid4().hex}",
+                audio_sha256=audio.sha256,
+                audio_bytes=audio.size_bytes,
+                model=model,
+                language=language,
+            )
+        except ValidationError:
+            raise EpisodeError("Unsupported episode model or summary language") from None
+        publish_new_file(staging / "episode.json", identity.model_dump_json().encode())
+        rename_new_directory(staging, path)
+    return path
+
+
+def _transcript(
+    path: Path, identity: EpisodeIdentity, backend_factory: BackendFactory
+) -> tuple[Path, TranscriptReceipt]:
+    stage = path / "transcription"
+    if not os.path.lexists(stage):
+        audio = load_stored_audio(path, identity.audio_sha256, identity.audio_bytes)
+        backend = backend_factory(identity.model)
+        # Keep the checkpoint outside staging so it survives a failed publication.
+        with tempfile.TemporaryDirectory(prefix=".transcription-", dir=path) as temporary:
+            staging = Path(temporary) / "stage"
+            staging.mkdir(mode=0o700)
+            draft = staging / "transcript.json"
+            result = transcribe_stored_audio(
+                audio, draft, backend, checkpoint_path=path / "checkpoint.json"
+            )
+            data = read_bounded(draft, TRANSCRIPT_JSON_LIMIT)
+            receipt = TranscriptReceipt(
+                version=1,
+                sha256=hashlib.sha256(data).hexdigest(),
+                duration_checked=result.duration_checked,
+            )
+            publish_new_file(staging / "receipt.json", receipt.model_dump_json().encode())
+            rename_new_directory(staging, stage)
+    if stage.is_symlink() or not stage.is_dir():
+        raise EpisodeError("Episode transcription stage must be a real directory")
+    source = stage / "transcript.json"
+    raw = read_bounded(source, TRANSCRIPT_JSON_LIMIT)
+    receipt = parse_json(TranscriptReceipt, read_bounded(stage / "receipt.json", 2048))
+    if hashlib.sha256(raw).hexdigest() != receipt.sha256:
+        raise EpisodeError("Saved episode transcript hash does not match")
+    transcript = parse_json(Transcript, raw)
+    if transcript.episode_id != f"sha256:{identity.audio_sha256}":
+        raise EpisodeError("Saved transcript belongs to a different episode")
+    return source, receipt
+
+
+def advance_episode(
+    workspace: Path,
+    backend_factory: BackendFactory,
+    *,
+    prepare_next: bool = False,
+    export_dir: Path | None = None,
+) -> dict[str, object]:
+    """Finish local stages, then find the same task's next offline summary step."""
+    path = _path(workspace)
+    with _workspace_lock(path):
+        identity = parse_json(EpisodeIdentity, read_bounded(path / "episode.json", 4096))
+        transcript, receipt = _transcript(path, identity, backend_factory)
+        subtitles: dict[str, str] = {}
+        subtitle_errors: dict[str, str] = {}
+        for format_name in ("srt", "vtt"):
+            output = path / f"transcript.{format_name}"
+            try:
+                write_subtitles(transcript, output, reuse=True)
+            except (SubtitleFileError, OSError, JSONInputError):
+                subtitle_errors[format_name] = "Cannot render, verify or publish this subtitle"
+            else:
+                subtitles[format_name] = str(output)
+        task = _prepare_task(transcript, path, identity.language, identity.task_id, reuse=True)
+        plan = resume_plan(task.task_id, transcript, path)
+        next_step = plan["next"]
+        summary: dict[str, object] = dict(plan)
+        if prepare_next and next_step == "map":
+            summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
+        elif prepare_next and next_step == "reduce":
+            summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
+        elif export_dir is not None and next_step == "export":
+            note, reused = export_note(task.task_id, transcript, path, export_dir)
+            summary.update(note=str(note), reused_note=reused)
+        return {
+            "workspace": str(path),
+            "audio_sha256": identity.audio_sha256,
+            "model": identity.model,
+            "transcript": str(transcript),
+            "duration_check": "checked" if receipt.duration_checked else "unavailable",
+            "subtitles": subtitles,
+            "subtitle_errors": subtitle_errors,
+            "summary": summary,
+        }

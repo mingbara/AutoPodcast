@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from autopodcast.artifacts import rename_new_directory
 from autopodcast.cli import app
-from autopodcast.map_reduce import _reduce_files, _rename_noreplace
+from autopodcast.map_reduce import _reduce_files
 from autopodcast.summary_tasks import _load_task
 from autopodcast.summary_tasks import _read as original_read
 
@@ -388,7 +389,7 @@ def test_atomic_package_rename_does_not_replace_empty_existing_directory(tmp_pat
     target.mkdir()
     (staging / "data").write_bytes(b"new")
     with pytest.raises(FileExistsError):
-        _rename_noreplace(staging, target)
+        rename_new_directory(staging, target)
     assert list(target.iterdir()) == []
     assert (staging / "data").read_bytes() == b"new"
 

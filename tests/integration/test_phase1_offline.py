@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 import autopodcast.cli as cli
 import autopodcast.codex_provider as codex_provider
 import autopodcast.summary_cli as summary_cli
-from autopodcast.asr import ASRSegment
+from autopodcast.asr import ASRBackendError, ASRSegment
 from autopodcast.codex_provider import Settings
 from autopodcast.codex_usage import Execution, TokenCounts
 
@@ -58,6 +58,7 @@ def _summary(manifest: dict[str, Any], evidence: list[tuple[str, str]]) -> dict[
 
 class FakeASR:
     model_id = "phase1-offline-fixture"
+    checkpoint_key = "phase1-offline-fixture-v1"
 
     def __init__(self) -> None:
         self.windows = 0
@@ -67,6 +68,116 @@ class FakeASR:
         assert pcm == PCM_WINDOWS[index]
         self.windows += 1
         return [ASRSegment(0, len(pcm) // 32, RAW_TEXTS[index])]
+
+
+def test_episode_workspace_rejects_shared_writable_ancestors(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    workspace = shared / "episode"
+    source = tmp_path / "synthetic.wav"
+    source.write_bytes(b"local bytes must not be ingested")
+    expected = "shared writable ancestor"
+    assert expected in _call(
+        "episode", "prepare", str(source), str(workspace), "--model-dir", str(tmp_path), code=1
+    )
+    assert not workspace.exists()
+    workspace.mkdir(mode=0o700)
+    assert expected in _call("episode", "resume", str(workspace), code=1)
+    assert not list(workspace.iterdir())
+
+
+def test_episode_workspace_resumes_local_audio_to_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, source, notes = (tmp_path / name for name in ("episode", "synthetic.wav", "notes"))
+    notes.mkdir(mode=0o700)
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 1, 16_000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x81" * 320_000 + b"\x82" * 16_000)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    def forbid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("unexpected provider or ASR initialization")
+
+    monkeypatch.setattr(codex_provider, "run_bounded", forbid)
+    monkeypatch.setattr(summary_cli, "LocalCodex", forbid)
+
+    class InterruptedASR(FakeASR):
+        def transcribe(self, pcm: bytes) -> list[ASRSegment]:
+            if self.windows:
+                raise ASRBackendError("Synthetic failure after one window")
+            return super().transcribe(pcm)
+
+    interrupted = InterruptedASR()
+    monkeypatch.setattr(cli, "WhisperSmallBackend", lambda _: interrupted)
+    monkeypatch.setattr(cli, "XASRBackend", forbid)
+    start = ("episode", "prepare", str(source), str(workspace), "--model-dir", str(tmp_path))
+    assert "failed" in _call(*start, "--model", "whisper-small", "--language", "en", code=1)
+    assert not (workspace / "transcription").exists()
+    assert len(list((workspace / "checkpoint-windows").glob("*.json"))) == 1
+    assert interrupted.windows == 1
+    assert "already exists" in _call(*start, code=1)
+    source.unlink()
+    resume = ("episode", "resume", str(workspace))
+    assert "--model-dir" in _call(*resume, code=1)
+
+    resumed = FakeASR()
+    resumed.windows = 1
+    monkeypatch.setattr(cli, "WhisperSmallBackend", lambda _: resumed)
+    result = json.loads(_call(*resume, "--model-dir", str(tmp_path), "--prepare-next"))
+    assert resumed.windows == 2  # Only the second PCM window reached the new backend.
+    assert result["model"] == "whisper-small" and result["audio_sha256"] == digest
+    assert result["duration_check"] == "checked" and result["subtitle_errors"] == {}
+    assert set(result["subtitles"]) == {"srt", "vtt"}
+    transcript = Path(result["transcript"])
+    raw = transcript.read_bytes()
+    assert [segment["raw_text"] for segment in json.loads(raw)["segments"]] == list(RAW_TEXTS)
+    assert "00:00:20,000 --> 00:00:21,000" in Path(result["subtitles"]["srt"]).read_text()
+    assert "00:00:20.000 --> 00:00:21.000" in Path(result["subtitles"]["vtt"]).read_text()
+    task_id = result["summary"]["task_id"]
+    response = tmp_path / "response.json"
+    common = ("--transcript", str(transcript), "--data-dir", str(workspace))
+    monkeypatch.setattr(cli, "WhisperSmallBackend", forbid)
+    assert result == json.loads(_call(*resume, "--prepare-next"))
+    for index in range(2):
+        plan = json.loads(_call(*resume, "--prepare-next"))["summary"]
+        manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
+        assert plan["next"] == "map" and plan["validated_maps"] == index
+        assert plan["task_id"] == task_id and manifest["language"] == "en"
+        point = (f"segment-{index + 1}", EXCERPTS[index])
+        response.write_text(json.dumps(_summary(manifest, [point])), encoding="utf-8")
+        _call("summary", "map-import", task_id, plan["chunk"], str(response), *common)
+    plan = json.loads(_call(*resume, "--prepare-next"))["summary"]
+    assert plan["next"] == "reduce"
+    manifest = json.loads((Path(plan["package"]) / "manifest.json").read_bytes())
+    response.write_text(
+        json.dumps(
+            _summary(
+                manifest,
+                list(
+                    zip(
+                        ("segment-1", "segment-2"),
+                        EXCERPTS,
+                        strict=True,
+                    )
+                ),
+            )
+        ),
+        encoding="utf-8",
+    )
+    _call("summary", "reduce-import", task_id, str(response), *common)
+    exported = json.loads(_call(*resume, "--export-dir", str(notes)))["summary"]
+    note = Path(exported["note"])
+    assert exported["next"] == "export" and note.parent == notes and not exported["reused_note"]
+    assert len(list((workspace / "summary-tasks").iterdir())) == 1
+    srt = Path(result["subtitles"]["srt"])
+    srt.write_bytes(b"manually edited subtitle")
+    report = json.loads(_call(*resume, "--export-dir", str(notes)))
+    assert set(report["subtitle_errors"]) == {"srt"} and set(report["subtitles"]) == {"vtt"}
+    assert report["summary"]["reused_note"] and srt.read_bytes() == b"manually edited subtitle"
+    transcript.write_bytes(raw + b"\n")
+    assert "hash does not match" in _call(*resume, code=1)
 
 
 class FakeMapRunner:

@@ -24,6 +24,20 @@ uv run --locked --extra asr python -c 'import faster_whisper; print(faster_whisp
 
 Keep `--extra asr` on `uv run` or `uv sync` when using those packages; the default sync can remove optional dependencies. This installs the backend, not model weights. Model download requires network and storage; CPU transcription, GPU compatibility, model selection and the full benchmark are **not yet verified**. No audio is uploaded by these commands.
 
+## Prepare or resume an episode (offline)
+
+Create a private workspace at a **new** path whose parent already exists. This ingests the local audio, transcribes it with a provisioned model, writes SRT/WebVTT where supported, and prepares the first summary map package. It never calls a cloud provider.
+
+```sh
+uv run --locked --offline podcast-ai episode prepare ./episode.mp3 ./data/episode-01 \
+  --model-dir /absolute/path/to/provisioned-model
+uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-next
+```
+
+Use `--model whisper-small` with the matching installed model if desired (default: X-ASR). If transcription stops partway through, resume with the matching `--model-dir`. The workspace records the original model and contains a verified copy of the audio plus its ASR checkpoint, so the original source path is not needed. After the transcript is saved, resuming does not load a model or decode again. Keep the workspace private and do not change its files concurrently. Workspace ancestors must have trusted ownership, must not be symlinks, and cannot be shared writable directories unless protected by the sticky bit. Use a new workspace to change the selected model or summary language. This is local recovery between stages, not a power-loss durability guarantee.
+
+The JSON result reports `transcript`, `workspace` (also the `--data-dir` for summary commands), and `summary.task_id` and `summary.next`. Supply those paths to the existing manual or separately confirmed Codex commands. Use `episode resume --prepare-next` to prepare one eligible local package, or `episode resume --export-dir ./exports` to export an already validated summary into an existing trusted private directory. Unsupported or conflicting subtitles are reported separately; the command does not overwrite them or change the raw transcript to make them render.
+
 ## Local transcription (experimental)
 
 On x86_64 Linux, the CLI supports two pinned CPU models with sherpa-onnx 1.13.8: the X-ASR zh-en `punct-int8` 2026-06-03 export (`--model x-asr`, default) and the multilingual Whisper small INT8 ONNX export pinned in [`whisper_asr.py`](src/autopodcast/whisper_asr.py) (`--model whisper-small`). X-ASR remains provisional, not a completed production model-selection or full-episode quality gate. The optional runtime and model files must already be provisioned; neither the CLI nor inference downloads weights. Obtain permission before downloading packages or models. To install the locked extra when package downloads are authorized:

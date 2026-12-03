@@ -15,14 +15,14 @@ class SubtitleFileError(ValueError):
     """Safe diagnostic for subtitle output failures."""
 
 
-def write_subtitles(source: Path, output: Path) -> None:
-    """Render one format into a new file in a trusted private directory."""
+def write_subtitles(source: Path, output: Path, *, reuse: bool = False) -> None:
+    """Render one format; only reuse an exact match when explicitly requested."""
     suffix = output.suffix.lower()
     if suffix not in (".srt", ".vtt"):
         raise SubtitleFileError("Output must end in .srt or .vtt")
     if not output.parent.is_dir():
         raise SubtitleFileError("Output parent directory must already exist")
-    if os.path.lexists(output):
+    if not reuse and os.path.lexists(output):
         raise SubtitleFileError("Output already exists; choose a new path")
     transcript = parse_json(Transcript, read_bounded(source, TRANSCRIPT_JSON_LIMIT))
     if not transcript.segments:
@@ -38,4 +38,8 @@ def write_subtitles(source: Path, output: Path) -> None:
     try:
         publish_new_file(output, contents)
     except FileExistsError:
+        if reuse:
+            if read_bounded(output, len(contents)) == contents:
+                return
+            raise SubtitleFileError("Existing subtitle does not match the transcript") from None
         raise SubtitleFileError("Output already exists; choose a new path") from None

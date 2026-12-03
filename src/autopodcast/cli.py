@@ -10,6 +10,8 @@ import typer
 from autopodcast.asr import ASRBackend, ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
 from autopodcast.checkpoint import CheckpointError, checkpoint_status
+from autopodcast.episode import EpisodeError, advance_episode, create_workspace
+from autopodcast.episode import Model as EpisodeModel
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
@@ -29,6 +31,8 @@ from autopodcast.xasr import XASRBackend
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
 app.add_typer(summary_app, name="summary")
+episode_app = typer.Typer(no_args_is_help=True, help="Prepare and resume local episodes.")
+app.add_typer(episode_app, name="episode")
 
 
 @app.callback()
@@ -100,6 +104,74 @@ def _asr_backend(model: ASRModel, directory: Path) -> ASRBackend:
     if model == ASRModel.WHISPER_SMALL:
         return WhisperSmallBackend(directory)
     return XASRBackend(directory)
+
+
+Workspace = Annotated[Path, typer.Argument(help="Private local episode workspace.")]
+
+
+def _episode_run(
+    workspace: Path, model_dir: Path | None, *, prepare_next: bool, export_dir: Path | None
+) -> None:
+    def backend_factory(model: EpisodeModel) -> ASRBackend:
+        if model_dir is None:
+            raise EpisodeError("Transcription is unfinished; pass --model-dir to resume it")
+        return _asr_backend(ASRModel(model), model_dir)
+
+    try:
+        result = advance_episode(
+            workspace, backend_factory, prepare_next=prepare_next, export_dir=export_dir
+        )
+    except (
+        ASRError,
+        AudioError,
+        CheckpointError,
+        IngestionError,
+        TranscriptionOutputError,
+        EpisodeError,
+        JSONInputError,
+        SummaryError,
+        OSError,
+    ) as exc:
+        reason = "Cannot read or write episode files" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Episode processing failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps(result))
+
+
+@episode_app.command("prepare")
+def episode_prepare_command(
+    source: Annotated[Path, typer.Argument(help="Local audio file to ingest and transcribe.")],
+    workspace: Workspace,
+    model_dir: ModelDir,
+    model: Model = ASRModel.XASR,
+    language: Annotated[str, typer.Option(help="Requested summary language.")] = "zh-TW",
+) -> None:
+    """Create a workspace, transcribe, and prepare the first local summary package."""
+    try:
+        selected: EpisodeModel = "whisper-small" if model == ASRModel.WHISPER_SMALL else "x-asr"
+        workspace = create_workspace(source, workspace, selected, language)
+    except (EpisodeError, IngestionError, OSError) as exc:
+        reason = "Cannot create episode workspace" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Episode preparation failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    _episode_run(workspace, model_dir, prepare_next=True, export_dir=None)
+
+
+@episode_app.command("resume")
+def episode_resume_command(
+    workspace: Workspace,
+    model_dir: Annotated[
+        Path | None, typer.Option(help="Matching local model directory, only if ASR is unfinished.")
+    ] = None,
+    prepare_next: Annotated[
+        bool, typer.Option(help="Prepare the next eligible map or reduce package locally.")
+    ] = False,
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Export an already validated summary to this directory.")
+    ] = None,
+) -> None:
+    """Continue local episode stages and locate the next summary step without uploading."""
+    _episode_run(workspace, model_dir, prepare_next=prepare_next, export_dir=export_dir)
 
 
 @app.command("asr-check")

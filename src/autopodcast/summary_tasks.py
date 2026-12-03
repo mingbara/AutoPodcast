@@ -5,7 +5,6 @@ import heapq
 import json
 import os
 import re
-import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
-from autopodcast.artifacts import publish_new_file
+from autopodcast.artifacts import publish_new_directory, publish_new_file
 from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
 from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 from autopodcast.transcript import Transcript
@@ -95,10 +94,17 @@ def _package_content(transcript: Transcript) -> tuple[bytes, list[str]]:
 
 
 def prepare(transcript_path: Path, data_dir: Path, language: str) -> Package:
+    return _prepare_task(transcript_path, data_dir, language, f"task_{uuid4().hex}")
+
+
+def _prepare_task(
+    transcript_path: Path, data_dir: Path, language: str, task_id: str, *, reuse: bool = False
+) -> Package:
+    if not re.fullmatch(r"task_[0-9a-f]{32}", task_id):
+        raise SummaryError("Invalid task ID")
     data = _read(transcript_path, TRANSCRIPT_JSON_LIMIT)
     transcript = _parse(Transcript, data)
     rows, chunks = _package_content(transcript)
-    task_id = f"task_{uuid4().hex}"
     try:
         manifest = Manifest(
             schema_version="2.0",
@@ -123,14 +129,14 @@ def prepare(transcript_path: Path, data_dir: Path, language: str) -> Package:
     if root.is_symlink():
         raise SummaryError("Task store must not be a symlink")
     task = root / task_id
-    task.mkdir(mode=0o700)
-    try:
+    if reuse and os.path.lexists(task):
+        if task.is_symlink() or not task.is_dir():
+            raise SummaryError("Task directory must be real")
         for name, content in files.items():
-            with (task / name).open("xb") as f:
-                f.write(content)
-    except BaseException:
-        shutil.rmtree(task, ignore_errors=True)
-        raise
+            if _read(task / name, len(content)) != content:
+                raise SummaryError("Existing summary package differs from the episode")
+    else:
+        publish_new_directory(task, files)
     return Package(task_id, task, sum(map(len, files.values())))
 
 

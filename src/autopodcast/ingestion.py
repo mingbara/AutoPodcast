@@ -85,6 +85,18 @@ def _hash_source(
     return hasher.hexdigest(), size
 
 
+def load_stored_audio(data_dir: Path, digest: str, size: int) -> IngestedFile:
+    """Verify a stored copy identified by a trusted local manifest."""
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise IngestionError("invalid stored audio digest")
+    root = data_dir / "audio"
+    if root.is_symlink() or not root.is_dir():
+        raise IngestionError("audio storage must be a real directory")
+    path = root / digest
+    _verify_existing(path, digest, size)
+    return IngestedFile(digest, size, path, reused=True)
+
+
 def ingest_file(source: Path, data_dir: Path, *, max_bytes: int) -> IngestedFile:
     """Hash first to reuse existing files without allocating a temporary copy.
 

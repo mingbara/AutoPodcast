@@ -99,6 +99,23 @@ def transcribe_file_with_info(
     if output.resolve().parent == (data_dir / "audio").resolve():
         raise TranscriptionOutputError("Output must not be inside the audio storage directory")
     audio = ingest_file(source, data_dir, max_bytes=1024 * 1024 * 1024)
+    return transcribe_stored_audio(
+        audio, output, backend, checkpoint_path=checkpoint_path, original_source=source
+    )
+
+
+def transcribe_stored_audio(
+    audio: IngestedFile,
+    output: Path,
+    backend: ASRBackend,
+    *,
+    checkpoint_path: Path | None = None,
+    original_source: Path | None = None,
+) -> TranscriptionResult:
+    """Transcribe a verified stored copy in trusted private directories."""
+    check_output_path(output)
+    if output.resolve().parent == audio.path.parent.resolve():
+        raise TranscriptionOutputError("Output must not be inside the audio storage directory")
     episode_id = f"sha256:{audio.sha256}"
     transcript_id = f"tr-{uuid4().hex}"
     model_id: str | None = None
@@ -153,7 +170,10 @@ def transcribe_file_with_info(
 
     try:
         if checkpoint_path is not None:
-            _check_checkpoint_paths(checkpoint_path, (source, output, audio.path))
+            protected: tuple[Path, ...] = (output, audio.path)
+            if original_source is not None:
+                protected += (original_source,)
+            _check_checkpoint_paths(checkpoint_path, protected)
             key = getattr(backend, "checkpoint_key", None)
             if not isinstance(key, str) or not key or len(key) > 256:
                 raise CheckpointError("Backend does not support checkpoint identity")

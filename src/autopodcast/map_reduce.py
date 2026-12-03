@@ -4,17 +4,14 @@ Task directories are trusted, private and must not be modified concurrently.
 The map and reduce outputs are never treated as independent factual verification.
 """
 
-import ctypes
 import json
 import os
 import re
-import shutil
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
-from autopodcast.artifacts import publish_new_file
+from autopodcast.artifacts import publish_new_directory, publish_new_file
 from autopodcast.summary import (
     Manifest,
     Quote,
@@ -81,37 +78,6 @@ def _safe_dir(path: Path) -> None:
         raise SummaryError("Task package must be a real directory")
 
 
-def _rename_noreplace(source: Path, destination: Path) -> None:
-    """Atomically publish a directory without replacing even an empty destination."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    try:
-        rename = libc.renameat2
-    except AttributeError:
-        raise SummaryError("Atomic package publication requires Linux renameat2") from None
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1) != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
-
-
-def _write_new_dir(path: Path, files: dict[str, bytes]) -> None:
-    """Publish a fully built package by renaming a private sibling directory."""
-    staging = Path(tempfile.mkdtemp(prefix=".package-", dir=path.parent))
-    try:
-        for name, content in files.items():
-            with (staging / name).open("xb") as f:
-                f.write(content)
-                f.flush()
-                os.fsync(f.fileno())
-        if os.path.lexists(path):
-            raise SummaryError("Package already exists")
-        _rename_noreplace(staging, path)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
-
-
 def _equal_package(path: Path, files: dict[str, bytes]) -> bool:
     _safe_dir(path)
     if {p.name for p in path.iterdir()} != set(files):
@@ -149,7 +115,7 @@ def _map_prepare(
         if not _equal_package(path, files):
             raise SummaryError("Existing map package differs from task")
     elif create:
-        _write_new_dir(path, files)
+        publish_new_directory(path, files)
     else:
         raise SummaryError("Map package has not been prepared")
     return path
@@ -442,7 +408,7 @@ def prepare_reduce_snapshot(
         if not _equal_package(path, files):
             raise SummaryError("Existing reduce package does not match validated maps")
     else:
-        _write_new_dir(path, files)
+        publish_new_directory(path, files)
     return path, files
 
 
