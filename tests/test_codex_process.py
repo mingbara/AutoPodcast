@@ -34,6 +34,23 @@ def test_returns_bounded_output(prlimit: Path) -> None:
     assert run("print('local synthetic')", prlimit) == b"local synthetic\n"
 
 
+def test_separate_stderr_preserves_stdout_and_combined_cap(prlimit: Path) -> None:
+    def invoke(limit: int) -> bytes:
+        return run_bounded(
+            [sys.executable, "-c", "import os; os.write(1, b'json'); os.write(2, b'private')"],
+            env={},
+            prlimit=prlimit,
+            timeout=5,
+            max_output=limit,
+            separate_stderr=True,
+        )
+
+    assert invoke(11) == b"json"
+    with pytest.raises(ProcessError, match="output limit") as exc:
+        invoke(10)
+    assert "private" not in str(exc.value)
+
+
 def test_explicit_stdin_and_workdir(prlimit: Path, tmp_path: Path) -> None:
     source = tmp_path / "synthetic-input"
     source.write_bytes(b"synthetic only")

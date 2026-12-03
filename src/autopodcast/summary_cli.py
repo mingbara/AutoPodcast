@@ -16,6 +16,7 @@ from autopodcast.codex_provider import (
     run_map,
     run_reduce,
 )
+from autopodcast.codex_usage import UsageAttempt, estimate
 from autopodcast.map_reduce import (
     map_import,
     map_prepare,
@@ -36,6 +37,8 @@ from autopodcast.summary_tasks import (
 
 app = typer.Typer(no_args_is_help=True, help="Prepare, validate and run summary tasks.")
 Store = Annotated[Path, typer.Option(help="Trusted private local task storage.")]
+# Keep the existing wire invocation until the separately consented JSONL live gate passes.
+_CODEX_USAGE_EVENTS = False
 
 
 @app.command("prepare")
@@ -302,6 +305,7 @@ def codex_reduce_command(
     def confirm(scope: ReduceScope) -> bool:
         typer.echo(
             f"Cloud transfer: task={task_id}, stage=reduce, model={model}, effort={effort}, "
+            f"speed={'standard' if _CODEX_USAGE_EVENTS else 'default'}, "
             f"request_and_schema_bytes={scope.size_bytes}"
         )
         typer.echo(
@@ -323,10 +327,11 @@ def codex_reduce_command(
             task_id,
             transcript,
             data_dir,
-            Settings(model, effort),
+            Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS),
             LocalCodex(),
             confirm=confirm,
             included_only=included_only,
+            report_usage=_report_usage,
         )
     except CodexCancelled as exc:
         typer.echo(str(exc))
@@ -362,7 +367,8 @@ def codex_map_command(
     def confirm(amount: int) -> bool:
         typer.echo(
             f"Cloud transfer: task={task_id}, chunk={chunk}, model={model}, "
-            f"effort={effort}, request_and_schema_bytes={amount}"
+            f"effort={effort}, speed={'standard' if _CODEX_USAGE_EVENTS else 'default'}, "
+            f"request_and_schema_bytes={amount}"
         )
         typer.echo("Includes this chunk's raw transcript and task metadata, prompt and schema.")
         typer.echo(
@@ -374,7 +380,7 @@ def codex_map_command(
         )
 
     try:
-        settings = Settings(model, effort)
+        settings = Settings(model, effort, usage_events=_CODEX_USAGE_EVENTS)
         result = run_map(
             task_id,
             chunk,
@@ -384,6 +390,7 @@ def codex_map_command(
             LocalCodex(),
             confirm=confirm,
             included_only=included_only,
+            report_usage=_report_usage,
         )
     except CodexCancelled as exc:
         typer.echo(str(exc))
@@ -392,6 +399,45 @@ def codex_map_command(
         _codex_fail(exc)
         return
     typer.echo(json.dumps({"validated": str(result), "model": model, "effort": effort}))
+
+
+def _report_usage(attempt: UsageAttempt, saved: bool) -> None:
+    row = attempt.receipt
+    elapsed = "unknown" if row.elapsed_ms is None else f"{row.elapsed_ms / 1000:.3f}s"
+    typer.echo(
+        f"Codex usage {row.request_id}: {row.stage} {row.state}; "
+        f"requested_model={row.requested_model}, requested_speed={row.requested_speed}, "
+        f"effort={row.effort}, elapsed={elapsed}",
+        err=True,
+    )
+    tokens = row.tokens
+    if tokens is None:
+        typer.echo(
+            "Tokens: total=unknown, input=unknown, output=unknown, cached_input=unknown", err=True
+        )
+    else:
+        uncached = tokens.input_tokens - tokens.cached_input_tokens
+        cache_write = tokens.cache_write_input_tokens
+        reasoning = tokens.reasoning_output_tokens
+        typer.echo(
+            f"Tokens: total={tokens.input_tokens + tokens.output_tokens}, "
+            f"input={tokens.input_tokens} (uncached={uncached}, "
+            f"cached={tokens.cached_input_tokens}), output={tokens.output_tokens}, "
+            f"cache_write={cache_write if cache_write is not None else 'unknown'}, "
+            f"reasoning={reasoning if reasoning is not None else 'unknown'}",
+            err=True,
+        )
+    price = estimate(row.requested_model, row.requested_speed, tokens)
+    value = "unknown" if price is None else f"{price.credits} Codex credits"
+    typer.echo(f"Reference price: {value} (not a charge or included-allowance usage)", err=True)
+    if saved:
+        typer.echo(f"Local receipt: {str(attempt.path)!a}", err=True)
+    else:
+        typer.echo(
+            f"Could not finalize local usage receipt: {str(attempt.path)!a}; "
+            "do not resend for telemetry.",
+            err=True,
+        )
 
 
 def _interactive_terminal() -> bool:

@@ -173,6 +173,14 @@ Use the same `--data-dir` as `summary prepare` if it was customized. Map approva
 
 If validation fails, keep the private `codex-reduce-response-*.json` and use a corrected copy with offline `summary reduce-import --export-dir`. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
 
+### Codex usage receipts
+
+After each confirmed map or reduce attempt, the terminal prints usage on stderr and gives the path to its private JSON receipt in the task's `codex-usage/` directory. The receipt is created before provider execution, so a crash can leave a `started` record. A `response_received` receipt means only that a bounded response arrived, not that the summary passed validation. No receipt is created for a decline, an already-completed request, or a local prerequisite failure before the recorded attempt begins.
+
+Receipts show requested model, speed, effort, and elapsed time, not the server's resolved model or speed. The staged token collector uses the Codex CLI's completed-turn counters: total, input (cached/uncached), output, and cache-write and reasoning counts when reported. These are per AutoPodcast invocation, not per internal provider reconnect. Once released, it estimates the reference price in **Codex credits** using the [published standard-speed rate card](https://developers.openai.com/codex/pricing#token-rates) snapshot stored with the estimate. It is not a charge, a USD quote, or a measure of included subscription allowance. Missing counts or rates are unknown, never zero. Check the [account usage dashboard](https://chatgpt.com/codex/settings/usage) for remaining allowance.
+
+The existing cloud commands currently record attempt metadata only. Numeric token counts and reference credits remain behind the separate synthetic compatibility gate. Old requests are not backfilled; nothing is resent to collect usage. Receipts never contain the request, response, or subprocess log.
+
 ## Local Obsidian export
 
 After a successful `summary import`, export by task ID into an existing **private, trusted** directory (default `./exports`):

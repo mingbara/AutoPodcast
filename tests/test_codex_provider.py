@@ -15,6 +15,7 @@ from autopodcast.cli import app
 from autopodcast.codex_process import ProcessError, ProcessFailure
 from autopodcast.codex_process import run_bounded as real_run_bounded
 from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, Settings, run_map
+from autopodcast.codex_usage import UsageAttempt
 from autopodcast.summary_tasks import prepare
 
 
@@ -69,6 +70,7 @@ def response(task: tuple[Path, Path, str]) -> bytes:
     return json.dumps(value, ensure_ascii=False).encode()
 
 
+@pytest.mark.parametrize("usage_events", [False, True])
 @pytest.mark.parametrize(
     ("failure", "message", "call_count"),
     [
@@ -90,6 +92,7 @@ def test_actual_provider_runs_fake_program_once(
     failure: str | None,
     message: str,
     call_count: int,
+    usage_events: bool,
 ) -> None:
     source, data, task_id = task
     home = tmp_path / "codex-home"
@@ -136,6 +139,10 @@ def test_actual_provider_runs_fake_program_once(
         "data = sys.stdin.buffer.read()\n"
         "assert b'TRANSCRIPT JSONL:' in data and b's0001' in data\n"
         "pathlib.Path(sys.argv[1]).write_bytes(pathlib.Path(sys.argv[2]).read_bytes())\n"
+        'print(\'{"type":"item.completed","text":"private sentinel"}\')\n'
+        'print(\'{"type":"turn.completed","usage":{"input_tokens":1000,\'\n'
+        '      \'"cached_input_tokens":200,"output_tokens":500,"reasoning_output_tokens":10}}\')\n'
+        "print('private diagnostics', file=sys.stderr)\n"
     )
     response_file = tmp_path / "fake-response.json"
     response_file.write_bytes(expected)
@@ -172,6 +179,9 @@ def test_actual_provider_runs_fake_program_once(
         assert 'log_dir="/work/state"' in command
         assert kwargs["file_size_limit"] == 16 * 1024 * 1024
         assert kwargs["max_output"] == 512 * 1024
+        assert kwargs["separate_stderr"] is usage_events
+        assert ("--json" in command) is usage_events
+        assert ('service_tier="default"' in command) is usage_events
         output_dir = Path(command[command.index("/work/output") - 1])
         assert isinstance(kwargs["stdin_path"], Path)
         assert isinstance(kwargs["cwd"], Path)
@@ -180,7 +190,10 @@ def test_actual_provider_runs_fake_program_once(
         if failure == "interrupt":
             raise KeyboardInterrupt
         if failure == "missing":
-            return b"private sentinel"
+            return (
+                b'{"type":"turn.completed","usage":'
+                b'{"input_tokens":4,"cached_input_tokens":0,"output_tokens":1}}\n'
+            )
         child = [sys.executable, str(script), str(output_dir / "response.json"), str(response_file)]
         if failure == "nonzero":
             child = [sys.executable, "-c", "print('private sentinel'); raise SystemExit(7)"]
@@ -192,6 +205,7 @@ def test_actual_provider_runs_fake_program_once(
             max_output=1024,
             stdin_path=kwargs["stdin_path"],
             cwd=kwargs["cwd"],
+            separate_stderr=usage_events,
         )
 
     monkeypatch.setattr(codex_provider, "run_bounded", execute)
@@ -202,7 +216,7 @@ def test_actual_provider_runs_fake_program_once(
             "c001",
             source,
             data,
-            Settings("gpt-6-luna", "medium"),
+            Settings("gpt-6-luna", "medium", usage_events=usage_events),
             LocalCodex(),
             confirm=lambda _: True,
             included_only=True,
@@ -219,6 +233,19 @@ def test_actual_provider_runs_fake_program_once(
     assert len(calls) == call_count
     assert sum("--share-net" in cmd for cmd in calls) == int(call_count == 4)
     assert (home / "auth.json").read_text() == "synthetic auth placeholder"
+    [receipt] = list((data / "summary-tasks" / task_id / "codex-usage").glob("*.json"))
+    assert receipt.stat().st_mode & 0o777 == 0o600
+    raw = receipt.read_bytes()
+    assert b"private sentinel" not in raw and b"private diagnostics" not in raw
+    saved = json.loads(raw)
+    assert saved["state"] == ("response_received" if failure is None else "failed")
+    assert saved["requested_model"] == "gpt-6-luna"
+    assert saved["requested_speed"] == ("standard" if usage_events else "default")
+    if usage_events and failure in {None, "missing", "cleanup"}:
+        assert saved["tokens"]["input_tokens"] == (4 if failure == "missing" else 1000)
+        assert saved["reference_price"]["credits"]
+    else:
+        assert saved["tokens"] is None and saved["reference_price"] is None
 
 
 def test_relative_codex_home_refused_before_preflight(
@@ -514,6 +541,70 @@ def test_save_failure_does_not_leak_content_or_mask_validation_error(
     assert not list(root.glob("unvalidated-*.json")) and not (root / "map-results").exists()
 
 
+@pytest.mark.parametrize("failure", ["create", "finalize", "report", "provider-and-report"])
+def test_usage_receipt_io_preserves_provider_boundary(
+    task: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    source, data, task_id = task
+    directory = data / "summary-tasks" / task_id / "codex-usage"
+    if failure == "create":
+        directory.touch()
+    if failure == "finalize":
+
+        def fail_finish(*args: object, **kwargs: object) -> None:
+            raise OSError("synthetic disk error")
+
+        monkeypatch.setattr(UsageAttempt, "finish", fail_finish)
+
+    class Runner(FakeRunner):
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+            [pending] = list(directory.glob("*.json"))
+            assert pending.stat().st_mode & 0o777 == 0o600
+            assert json.loads(pending.read_bytes())["state"] == "started"
+            return super().execute(request, schema, settings)
+
+    reports: list[bool] = []
+
+    def report(attempt: UsageAttempt, saved: bool) -> None:
+        reports.append(saved)
+        if failure in {"report", "provider-and-report"}:
+            raise OSError("synthetic closed stderr")
+
+    runner = Runner(response(task), error=failure == "provider-and-report")
+
+    def invoke() -> Path:
+        return run_map(
+            task_id,
+            "c001",
+            source,
+            data,
+            Settings("gpt-6-luna", "medium"),
+            runner,
+            confirm=lambda _: True,
+            included_only=True,
+            report_usage=report,
+        )
+
+    if failure == "create":
+        with pytest.raises(CodexError, match="no Codex call was made"):
+            invoke()
+        assert runner.calls == 0 and reports == []
+        return
+    if failure == "provider-and-report":
+        with pytest.raises(CodexError, match="Simulated provider failure"):
+            invoke()
+    else:
+        assert invoke().is_file()
+    assert runner.calls == 1 and reports == [failure != "finalize"]
+    [receipt] = list(directory.glob("*.json"))
+    expected = {
+        "finalize": "started",
+        "report": "response_received",
+        "provider-and-report": "failed",
+    }
+    assert json.loads(receipt.read_bytes())["state"] == expected[failure]
+
+
 def test_cli_requires_billing_confirmation_and_interactive_consent(
     task: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -545,7 +636,13 @@ def test_cli_requires_billing_confirmation_and_interactive_consent(
     assert eof.exit_code == 1 and runner.calls == 0
     second = CliRunner().invoke(app, [*args, "--included-only"], input="n\n")
     assert second.exit_code == 0 and runner.calls == 0 and "Cancelled" in second.output
+    directory = data / "summary-tasks" / task_id / "codex-usage"
+    assert not directory.exists()
     third = CliRunner().invoke(app, [*args, "--included-only"], input="y\n")
     assert third.exit_code == 0, third.output
     assert runner.calls == 1 and "gpt-6-luna" in third.output and "medium" in third.output
     assert "今天討論" not in third.output
+    assert "Codex usage" in third.stderr and "Codex usage" not in third.stdout
+    again = CliRunner().invoke(app, [*args, "--included-only"], input="y\n")
+    assert again.exit_code == 1 and runner.calls == 1
+    assert len(list(directory.glob("*.json"))) == 1

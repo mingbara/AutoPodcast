@@ -10,6 +10,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -17,6 +18,7 @@ from uuid import uuid4
 
 from autopodcast.artifacts import publish_new_file
 from autopodcast.codex_process import ProcessError, run_bounded
+from autopodcast.codex_usage import Execution, Stage, TokenCounts, UsageAttempt, completed_usage
 from autopodcast.json_input import JSONInputError, read_bounded
 from autopodcast.map_reduce import map_import, map_prepare, prepare_reduce_snapshot, reduce_import
 from autopodcast.summary import SummaryError
@@ -49,6 +51,10 @@ _DISABLED = (
 class CodexError(ValueError):
     """Sanitized error without subprocess output or transcript content."""
 
+    def __init__(self, message: str, *, tokens: TokenCounts | None = None) -> None:
+        super().__init__(message)
+        self.tokens = tokens
+
 
 class CodexCancelled(CodexError):
     """No provider call was made because the operator declined."""
@@ -58,6 +64,7 @@ class CodexCancelled(CodexError):
 class Settings:
     model: str
     effort: str
+    usage_events: bool = False
 
     def validate(self) -> None:
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,99}", self.model):
@@ -67,13 +74,13 @@ class Settings:
 
 
 class Runner(Protocol):
-    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes: ...
+    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes | Execution: ...
 
 
 class LocalCodex:
     """One call via the installed Codex CLI; the caller must enforce consent."""
 
-    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+    def execute(self, request: bytes, schema: bytes, settings: Settings) -> Execution:
         settings.validate()
         if os.geteuid() == 0:
             raise CodexError("Run the supervised provider as a non-root user")
@@ -252,10 +259,11 @@ def _execute_once(
     bwrap: Path,
     prlimit: Path,
     closure: list[str],
-) -> bytes:
+) -> Execution:
     """Run with only the task, Nix closure, and operator's whole Codex home mounted."""
     temporary = tempfile.TemporaryDirectory(prefix="autopodcast-codex-")
     attempted = False
+    tokens = None
     try:
         root = Path(temporary.name)
         inp, out = root / "input", root / "output"
@@ -296,6 +304,8 @@ def _execute_once(
         )
         for flag in _DISABLED:
             args.extend(("--disable", flag))
+        if settings.usage_events:
+            args.extend(("--json", "-c", 'service_tier="default"'))
         args.extend(
             (
                 "-m",
@@ -319,7 +329,7 @@ def _execute_once(
         )
         attempted = True
         try:
-            run_bounded(
+            capture = run_bounded(
                 args,
                 env={},
                 prlimit=prlimit,
@@ -328,7 +338,10 @@ def _execute_once(
                 file_size_limit=_EXEC_FILE_LIMIT,
                 stdin_path=request_file,
                 cwd=root,
+                separate_stderr=settings.usage_events,
             )
+            if settings.usage_events:
+                tokens = completed_usage(capture)
         except ProcessError as exc:
             raise CodexError(
                 f"Codex execution failed: {exc.kind.value}; delivery unknown; no retry was made"
@@ -343,9 +356,10 @@ def _execute_once(
         except (OSError, JSONInputError):
             raise CodexError(
                 "Codex response collection failed: Expected a readable, bounded response file; "
-                "no retry was made"
+                "no retry was made",
+                tokens=tokens,
             ) from None
-        return response
+        return Execution(response, tokens)
     finally:
         try:
             temporary.cleanup()
@@ -353,7 +367,8 @@ def _execute_once(
             if attempted:
                 raise CodexError(
                     "Codex workspace cleanup failed after execution was attempted; "
-                    "delivery unknown; no retry was made"
+                    "delivery unknown; no retry was made",
+                    tokens=tokens,
                 ) from None
             raise CodexError("Codex workspace cleanup failed before execution") from None
 
@@ -363,6 +378,55 @@ def _read(path: Path, limit: int) -> bytes:
         return read_bounded(path, limit)
     except JSONInputError:
         raise CodexError("Codex input or output exceeds limits or is not a regular file") from None
+
+
+def _run_recorded(
+    task: Path,
+    stage: Stage,
+    chunk: str | None,
+    request: bytes,
+    schema: bytes,
+    settings: Settings,
+    runner: Runner,
+    report_usage: Callable[[UsageAttempt, bool], None] | None,
+) -> bytes:
+    try:
+        attempt = UsageAttempt(
+            task,
+            stage,
+            chunk,
+            settings.model,
+            settings.effort,
+            "standard" if settings.usage_events else "default",
+        )
+    except OSError:
+        raise CodexError("Cannot create local usage receipt; no Codex call was made") from None
+    tokens = None
+    succeeded = False
+    try:
+        result = runner.execute(request, schema, settings)
+        response = result
+        if isinstance(result, Execution):
+            response, tokens = result.response, result.tokens
+        if not isinstance(response, bytes) or len(response) > _LIMIT:
+            raise CodexError("Codex response exceeds the size limit")
+        succeeded = True
+        return response
+    except CodexError as exc:
+        if exc.tokens is not None:
+            tokens = exc.tokens
+        raise
+    finally:
+        saved = True
+        try:
+            attempt.finish(succeeded=succeeded, tokens=tokens)
+        except OSError:
+            # A completed response must remain recoverable; the original start record remains.
+            saved = False
+        if report_usage is not None:
+            # A closed stderr cannot discard a response or replace the provider error.
+            with suppress(OSError, ValueError):
+                report_usage(attempt, saved)
 
 
 def run_map(
@@ -375,6 +439,7 @@ def run_map(
     *,
     confirm: Callable[[int], bool],
     included_only: bool,
+    report_usage: Callable[[UsageAttempt, bool], None] | None = None,
 ) -> Path:
     """Ask for consent on the in-memory request before launching the provider once."""
     if not included_only:
@@ -404,9 +469,9 @@ def run_map(
         raise CodexCancelled("Cancelled; no Codex process was started.")
     if os.path.lexists(output):
         raise CodexError("Map result already exists; no Codex call was made")
-    response = runner.execute(request, schema, settings)
-    if not isinstance(response, bytes) or len(response) > _LIMIT:
-        raise CodexError("Codex response exceeds the size limit")
+    response = _run_recorded(
+        package.parent.parent, "map", chunk, request, schema, settings, runner, report_usage
+    )
     with tempfile.TemporaryDirectory(prefix="map-response-", dir=data_dir) as temporary:
         path = Path(temporary) / "response.json"
         with path.open("xb") as f:
@@ -439,6 +504,7 @@ def run_reduce(
     *,
     confirm: Callable[[ReduceScope], bool],
     included_only: bool,
+    report_usage: Callable[[UsageAttempt, bool], None] | None = None,
 ) -> Path:
     """Send only the confirmed reduce snapshot; preserve the response before import."""
     if not included_only:
@@ -472,9 +538,7 @@ def run_reduce(
         raise CodexCancelled("Cancelled; no Codex process was started.")
     if os.path.lexists(output):
         raise CodexError("Validated summary already exists; use export without a Codex call")
-    response = runner.execute(request, schema, settings)
-    if not isinstance(response, bytes) or len(response) > _LIMIT:
-        raise CodexError("Codex response exceeds the size limit")
+    response = _run_recorded(task, "reduce", None, request, schema, settings, runner, report_usage)
     saved = task / f"codex-reduce-response-{uuid4().hex}.json"
     try:
         publish_new_file(saved, response)

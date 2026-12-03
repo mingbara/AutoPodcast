@@ -18,6 +18,7 @@ import autopodcast.codex_provider as codex_provider
 import autopodcast.summary_cli as summary_cli
 from autopodcast.asr import ASRSegment
 from autopodcast.codex_provider import Settings
+from autopodcast.codex_usage import Execution, TokenCounts
 
 # Each window's text fits the byte budget alone; together they require two chunks.
 EXCERPTS = ("合成內容：本機音訊。", "Synthetic evidence: local export.")
@@ -217,34 +218,34 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     class FakeReduceRunner:
         calls = 0
 
-        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> Execution:
             self.calls += 1
-            assert settings == Settings("gpt-6-luna", "medium")
+            assert settings == Settings("gpt-6-luna", "medium", usage_events=True)
             for name in ("maps.jsonl", "evidence.jsonl", "manifest.json", "prompt.md"):
                 assert (reduce_dir / name).read_bytes() in request
             assert schema == (reduce_dir / "summary.schema.json").read_bytes()
             assert b"RIFF" not in request
-            if route == "repair":
-                return json.dumps(
-                    final
-                    | {
-                        "quotes": [
-                            {"quote": "private sentinel", "segment_ids": [ids[0]]},
-                        ]
-                    }
-                ).encode()
-            return json.dumps(final).encode()
+            value = (
+                final
+                if route != "repair"
+                else final | {"quotes": [{"quote": "private sentinel", "segment_ids": [ids[0]]}]}
+            )
+            return Execution(
+                json.dumps(value).encode(),
+                TokenCounts(input_tokens=1000, cached_input_tokens=200, output_tokens=500),
+            )
 
     fake = FakeReduceRunner()
 
     def execute(
         provider: codex_provider.LocalCodex, request: bytes, schema: bytes, settings: Settings
-    ) -> bytes:
+    ) -> Execution:
         assert type(provider) is codex_provider.LocalCodex
         return fake.execute(request, schema, settings)
 
     monkeypatch.setattr(summary_cli, "LocalCodex", codex_provider.LocalCodex)
     monkeypatch.setattr(codex_provider.LocalCodex, "execute", execute)
+    monkeypatch.setattr(summary_cli, "_CODEX_USAGE_EVENTS", True)
     assert "Confirm subscription-only billing" in _call(*reduce_cloud[:-1], reply="y\n", code=1)
     with monkeypatch.context() as context:
         context.setattr(summary_cli, "_interactive_terminal", lambda: False)
@@ -259,6 +260,7 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
                     raise OSError("private problem")
 
                 context.setattr(summary_cli, "export_note", fail_export)
+                context.setattr(summary_cli, "_report_usage", fail_export)
                 result = CliRunner().invoke(cli.app, list(reduce_cloud), input="y\n")
             assert result.exit_code == 1 and "Run the local export" in result.stderr
             assert "private problem" not in result.output and not list(notes.iterdir())
@@ -267,13 +269,18 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
             note_receipt = json.loads(_call(*export))
             finished.update(note=note_receipt["path"], reused_note=note_receipt["reused"])
         else:
-            receipt = _call(*reduce_cloud, reply="y\n")
-            assert "2 map summaries, 2 raw evidence rows" in receipt
-            finished = json.loads(receipt.splitlines()[-1])
+            result = CliRunner().invoke(cli.app, list(reduce_cloud), input="y\n")
+            assert result.exit_code == 0, result.output
+            assert "2 map summaries, 2 raw evidence rows" in result.stdout
+            assert "requested_speed=standard" in result.stderr and "total=1500" in result.stderr
+            assert "Codex credits" in result.stderr and "not a charge" in result.stderr
+            assert "Codex usage" not in result.stdout
+            finished = json.loads(result.stdout.splitlines()[-1])
     else:
         if route == "repair":
             receipt = _call(*reduce_cloud, reply="y\n", code=1)
             assert "Quote not found" in receipt and "private sentinel" not in receipt
+            assert "total=1500" in receipt
             assert "unvalidated response saved locally" in receipt and not list(notes.iterdir())
             assert not (package / "validated.json").exists()
             [saved] = list(package.glob("codex-reduce-response-*.json"))
@@ -287,6 +294,13 @@ def test_offline_episode_to_obsidian_with_incremental_maps(
     assert fake.calls == int(route != "manual")
     assert "already exists" in _call(*reduce_cloud, reply="y\n", code=1)
     assert fake.calls == int(route != "manual")
+    receipts = [json.loads(path.read_bytes()) for path in (package / "codex-usage").glob("*.json")]
+    reduce_receipts = [record for record in receipts if record["stage"] == "reduce"]
+    assert len(receipts) == 2 + len(reduce_receipts)
+    assert len(reduce_receipts) == int(route != "manual")
+    if reduce_receipts:
+        assert reduce_receipts[0]["tokens"]["uncached_input_tokens"] == 800
+        assert reduce_receipts[0]["state"] == "response_received"
     complete = Path(finished["validated"])
     validated = json.loads(complete.read_bytes())
     assert validated["summary"]["coverage"] == {"status": "complete", "chunk_ids": ["c001", "c002"]}

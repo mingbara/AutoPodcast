@@ -59,6 +59,22 @@ def test_supervised_codex_reduce_on_synthetic_fixture(
     assert os.environ.get("AUTOPODCAST_SYNTHETIC_REDUCE_CONSENT") == (
         "transcript-v1:gpt-6-luna:medium:included-only"
     ), "Confirm the synthetic reduce fixture, model, effort and billing before running"
+    _run_synthetic_reduce(tmp_path, monkeypatch, usage_events=False)
+
+
+@pytest.mark.live
+def test_supervised_codex_usage_on_synthetic_reduce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert os.environ.get("AUTOPODCAST_SYNTHETIC_USAGE_CONSENT") == (
+        "transcript-v1:gpt-6-luna:medium:standard:included-only"
+    ), "Confirm the synthetic reduce fixture, model, effort, speed and billing before running"
+    _run_synthetic_reduce(tmp_path, monkeypatch, usage_events=True)
+
+
+def _run_synthetic_reduce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, usage_events: bool
+) -> None:
     fixture = Path(__file__).parent.parent / "fixtures/transcript-v1.json"
     source = tmp_path / "synthetic.json"
     source.write_bytes(fixture.read_bytes())
@@ -108,6 +124,7 @@ def test_supervised_codex_reduce_on_synthetic_fixture(
     notes.mkdir(mode=0o700)
     # CliRunner simulates the terminal after the scoped live consent check.
     monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    monkeypatch.setattr(summary_cli, "_CODEX_USAGE_EVENTS", usage_events)
     result = CliRunner().invoke(
         app,
         [
@@ -134,3 +151,11 @@ def test_supervised_codex_reduce_on_synthetic_fixture(
     assert saved["summary"]["coverage"]["chunk_ids"] == ["c001"]
     assert saved["locations"] and all(row["segment_id"] == "s0001" for row in saved["locations"])
     assert Path(receipt["note"]).parent == notes and Path(receipt["note"]).is_file()
+    if usage_events:
+        [path] = list((task.path / "codex-usage").glob("*.json"))
+        row = json.loads(path.read_bytes())
+        assert row["requested_model"] == "gpt-6-luna" and row["requested_speed"] == "standard"
+        counts = row["tokens"]
+        assert counts["input_tokens"] > 0 and counts["output_tokens"] > 0
+        assert 0 <= counts["cached_input_tokens"] <= counts["input_tokens"]
+        assert row["reference_price"]["credits"] and "Codex credits" in result.stderr
