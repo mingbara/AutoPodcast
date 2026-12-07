@@ -30,10 +30,12 @@ Create a private workspace at a **new** path whose parent already exists. This i
 
 ```sh
 uv run --locked --offline podcast-ai episode prepare ./episode.mp3 ./data/episode-01 \
-  --model-dir /absolute/path/to/provisioned-model
+  --model-dir /absolute/path/to/provisioned-model --title '第二集：本機 AI' --show '科技週報'
 uv run --locked --offline podcast-ai episode status ./data/episode-01
 uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-next
 ```
+
+`--title` (episode title) and `--show` (podcast name) are optional single-line labels, up to 120 characters each. They are stored in a private workspace sidecar and shown by `episode status` and in notes exported from that workspace. They do not affect task identity or enter the Codex request. Existing workspaces without labels need no migration.
 
 `episode status` is read-only. Before the transcript is published it reports any verified saved checkpoint windows, not a completion percentage or a check of source PCM. After publication it checks the transcript hash and reports either pending summary preparation or the next summary action, including recovery paths. It does not read audio, render subtitles, export a note, or launch a provider. An active workspace writer causes the status check to stop.
 
@@ -254,7 +256,7 @@ uv run --locked --offline podcast-ai export "$TASK_ID" \
   --transcript ./data/transcript.json --export-dir ./exports
 ```
 
-Use the same `--data-dir` as `summary prepare` if it was customized. Export rechecks the original file hash and saved summary against the retained manifest, and re-derives all citation locations. The Markdown includes core summary sections, same-note Obsidian links to cited raw excerpts and their segment time ranges, and a `我的筆記` section for your notes. Excerpts are rendered as plain prose with whitespace folded, not a substitute for the raw transcript. Episode metadata unavailable from the local-file workflow is empty rather than guessed (including full duration and source languages); `summary_language` is the requested summary language, not the source language. This exporter accepts the CLI's `sha256:<hex>` episode IDs and alphanumeric/underscore/hyphen-style IDs in properties; other episode or transcript IDs are rejected rather than inserted as active property syntax.
+Use the same `--data-dir` as `summary prepare` if it was customized. Export rechecks the original file hash and saved summary against the retained manifest, and re-derives all citation locations. The Markdown includes core summary sections, same-note Obsidian links to cited raw excerpts and their segment time ranges, and a `我的筆記` section for your notes. Excerpts are rendered as plain prose with whitespace folded, not a substitute for the raw transcript. A named workspace adds a literal note heading and/or show line, and a short filename prefix when possible; the episode hash remains in the filename. Unnamed exports keep the original filename and content format. Episode metadata unavailable from the local-file workflow is empty rather than guessed (including full duration and source languages); `summary_language` is the requested summary language, not the source language. This exporter accepts the CLI's `sha256:<hex>` episode IDs and alphanumeric/underscore/hyphen-style IDs in properties; other episode or transcript IDs are rejected rather than inserted as active property syntax.
 
 The filename is derived from the episode ID, never a supplied title or output path. An unchanged generated prefix through the `我的筆記` heading is reused even if you write on the very next line. A change to that prefix, including frontmatter, leaves the existing file untouched and creates or reuses a versioned sibling (`-v2`, etc.; up to 32 slots). Notes are not copied across versions; this is not a merge. The directory and its ancestors may not be symlinks or use `..`, and existing symlink or non-regular destinations are refused. Notes are published atomically without replacement on a hard-link-capable filesystem. Use a directory trusted against concurrent path changes; this is not a sandbox. Output contains transcript excerpts; keep it out of shared or synced directories unless you intend to disclose those excerpts.
 

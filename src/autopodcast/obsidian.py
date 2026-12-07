@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+from autopodcast.episode_labels import EpisodeLabels, load_episode_labels
 from autopodcast.summary import Point, SummaryError, ValidatedSummary
 from autopodcast.summary_tasks import load_export_source
 from autopodcast.transcript import Transcript
@@ -31,7 +32,11 @@ def _time(ms: int) -> str:
 
 
 def _render(
-    transcript: Transcript, result: ValidatedSummary, *, revision: str | None = None
+    transcript: Transcript,
+    result: ValidatedSummary,
+    labels: EpisodeLabels,
+    *,
+    revision: str | None = None,
 ) -> bytes:
     summary = result.summary
     # A quoted YAML property can itself be an active Obsidian link. Only put
@@ -60,9 +65,11 @@ def _render(
         *(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in properties.items()),
         "---",
         "",
-        "# Podcast 摘要",
+        f"# {_literal(labels.title)}" if labels.title else "# Podcast 摘要",
         "",
     ]
+    if labels.show is not None:
+        lines.extend([f"節目：{_literal(labels.show)}", ""])
     cited = {location.segment_id for location in result.locations}
     anchors = {s.id: f"seg-{i}" for i, s in enumerate(transcript.segments, 1) if s.id in cited}
 
@@ -153,8 +160,14 @@ def export_note(
     """Use a private existing export root trusted against concurrent path changes."""
     root = check_export_root(root)
     transcript, result = load_export_source(task_id, transcript_path, data_dir, revision=revision)
-    generated = _render(transcript, result, revision=revision)
-    stem = "Episode-" + hashlib.sha256(transcript.episode_id.encode()).hexdigest()
+    labels = load_episode_labels(data_dir, task_id, transcript.episode_id)
+    generated = _render(transcript, result, labels, revision=revision)
+    slugs = (
+        re.sub(r"[\W_]+", "-", name or "")[:24].strip("-") for name in (labels.title, labels.show)
+    )
+    slug = next((candidate for candidate in slugs if candidate), "")
+    digest = hashlib.sha256(transcript.episode_id.encode()).hexdigest()
+    stem = f"Episode-{slug}-{digest}" if slug else f"Episode-{digest}"
     available: list[Path] = []
     for version in range(1, 33):
         path = root / (f"{stem}.md" if version == 1 else f"{stem}-v{version}.md")

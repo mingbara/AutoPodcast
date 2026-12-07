@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 import autopodcast.cli as cli
 from autopodcast.asr import ASRSegment
+from autopodcast.episode_labels import FILENAME as DISPLAY_FILE
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,47 @@ def test_transcribe_prepare_import_export_and_reuse(episode: Episode) -> None:
     assert note.read_text(encoding="utf-8") == generated + "我的手寫心得\n"
     assert list(episode.note_dir.iterdir()) == [note]
     assert episode.transcript.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "damage", ["task", "audio", "malformed", "size", "version", "control", "length"]
+)
+def test_local_labels_reject_or_ignore_bad_sidecars(episode: Episode, damage: str) -> None:
+    episode.export()
+    original = episode.base.read_bytes() + b"Preserve this handwritten note.\n"
+    episode.base.write_bytes(original)
+    marker = "Private display label"
+    record = {
+        "version": 1,
+        "task_id": episode.task_id,
+        "audio_sha256": episode.episode_id.removeprefix("sha256:"),
+        "labels": {"title": marker},
+    }
+    if damage == "task":
+        record["task_id"] = "task_" + "0" * 32
+    elif damage == "audio":
+        record["audio_sha256"] = "0" * 64
+    elif damage == "version":
+        record["version"] = 2
+    elif damage == "control":
+        record["labels"] = {"title": marker + "\x1b"}
+    elif damage == "length":
+        record["labels"] = {"title": marker * 10}
+    raw = json.dumps(record).encode()
+    if damage == "malformed":
+        raw = raw[:-1]
+    elif damage == "size":
+        raw += b" " * 4096
+    (episode.data_dir / DISPLAY_FILE).write_bytes(raw)
+    outcome = episode.export(ok=damage == "task")
+    if damage == "task":
+        assert json.loads(outcome) == {"path": str(episode.base), "reused": True}
+    else:
+        assert "episode display metadata" in outcome.lower()
+    assert marker not in outcome
+    assert episode.base.read_bytes() == original and list(episode.note_dir.iterdir()) == [
+        episode.base
+    ]
 
 
 def test_summary_revision_roundtrip_is_private_and_preserves_prior_note(

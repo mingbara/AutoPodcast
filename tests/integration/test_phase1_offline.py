@@ -22,9 +22,12 @@ import autopodcast.summary_cli as summary_cli
 from autopodcast.asr import ASRBackendError, ASRSegment
 from autopodcast.codex_provider import Settings
 from autopodcast.codex_usage import Execution, TokenCounts
+from autopodcast.episode_labels import FILENAME as DISPLAY_FILE
 
 # Each window's text fits the byte budget alone; together they require two chunks.
 EXCERPTS = ("合成內容：本機音訊。", "Synthetic evidence: local export.")
+TITLE = "合成單集：[[PrivateEpisodeTitle]] / 第二集"
+SHOW = "合成節目 ![[PrivateShowName.png]]"
 RAW_TEXTS = tuple(excerpt + " " + "sample " * 650 + "end" for excerpt in EXCERPTS)
 # Unsigned 8-bit WAV samples 129 and 130 convert to signed PCM values 256 and 512.
 PCM_WINDOWS = (b"\x00\x01" * 320_000, b"\x00\x02" * 16_000)
@@ -82,6 +85,8 @@ def test_episode_status_does_not_start_a_workspace(tmp_path: Path) -> None:
     report = json.loads(_call(*status))
     assert report["state"] == "transcription_pending" and report["checkpoint"] is None
     assert report["model"] == "x-asr" and report["language"] == "en"
+    assert "title" not in report and "show" not in report
+    assert not (workspace / DISPLAY_FILE).exists()
     assert sorted(workspace.rglob("*")) == before
     link = tmp_path / "workspace-link"
     link.symlink_to(workspace, target_is_directory=True)
@@ -132,7 +137,21 @@ def test_episode_workspace_resumes_local_audio_to_note(
     monkeypatch.setattr(cli, "WhisperSmallBackend", lambda _: interrupted)
     monkeypatch.setattr(cli, "XASRBackend", forbid)
     start = ("episode", "prepare", str(source), str(workspace), "--model-dir", str(tmp_path))
-    assert "failed" in _call(*start, "--model", "whisper-small", "--language", "en", code=1)
+    invalid_label = _call(*start, "--title", "private\nforged label", code=1)
+    assert "visible single lines" in invalid_label and "forged label" not in invalid_label
+    assert not workspace.exists()
+    assert "failed" in _call(
+        *start,
+        "--model",
+        "whisper-small",
+        "--language",
+        "en",
+        "--title",
+        TITLE,
+        "--show",
+        SHOW,
+        code=1,
+    )
     assert not (workspace / "transcription").exists()
     cloud = ("--workspace", "--model", "gpt-6-luna", "--effort", "medium", "--included-only")
     first_map = ("summary", "codex-map", str(workspace), "c001", *cloud)
@@ -156,6 +175,8 @@ def test_episode_workspace_resumes_local_audio_to_note(
         context.setattr(episode, "write_subtitles", forbid)
         report = json.loads(_call(*status))
     assert report["state"] == "transcription_pending" and report["audio_sha256"] == digest
+    assert (report["title"], report["show"]) == (TITLE, SHOW)
+    assert (workspace / DISPLAY_FILE).stat().st_mode & 0o777 == 0o600
     assert report["checkpoint"] == {
         "version": 3,
         "saved_windows": 1,
@@ -205,6 +226,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
     parked_task.rename(task_dir)
     report = json.loads(_call(*status))
     assert report["state"] == "summary" and report["summary"]["next"] == "map"
+    assert (report["title"], report["show"]) == (TITLE, SHOW)
     if route == "supervised":
         assert "--included-only" in _call(*first_map[:-1], reply="y\n", code=1)
         preview = json.loads(_call(*next_step))
@@ -338,6 +360,8 @@ def test_episode_workspace_resumes_local_audio_to_note(
 
             def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
                 assert settings == Settings("gpt-6-luna", "medium")
+                for marker in (b"PrivateEpisodeTitle", b"PrivateShowName"):
+                    assert marker not in request and marker not in schema
                 assert schema == (Path(plan["package"]) / "summary.schema.json").read_bytes()
                 for name in ("maps.jsonl", "evidence.jsonl", "manifest.json", "prompt.md"):
                     assert (Path(plan["package"]) / name).read_bytes() in request
@@ -361,6 +385,17 @@ def test_episode_workspace_resumes_local_audio_to_note(
         assert len(list((task_dir / "codex-usage").glob("*.json"))) == 3
     note = Path(exported["note"])
     assert note.parent == notes and not exported["reused_note"]
+    assert note.name.startswith("Episode-合成單集-") and re.search(r"-[0-9a-f]{64}\.md$", note.name)
+    markdown = note.read_text(encoding="utf-8")
+    frontmatter, _, body = markdown.removeprefix("---\n").partition("\n---\n")
+    assert "PrivateEpisodeTitle" not in frontmatter and "PrivateShowName" not in frontmatter
+    assert f"# {TITLE}" in html.unescape(body) and f"節目：{SHOW}" in html.unescape(body)
+    assert "[[PrivateEpisodeTitle]]" not in body and "![[PrivateShowName.png]]" not in body
+    edited = markdown + "我的手寫筆記\n"
+    note.write_text(edited, encoding="utf-8")
+    standalone = _call("export", task_id, *common, *destination)
+    assert json.loads(standalone) == {"path": str(note), "reused": True}
+    assert note.read_text(encoding="utf-8") == edited
     assert len(list((workspace / "summary-tasks").iterdir())) == 1
     srt = Path(result["subtitles"]["srt"])
     srt.write_bytes(b"manually edited subtitle")
@@ -399,6 +434,8 @@ class FakeMapRunner:
         self.calls += 1
         assert settings == Settings("gpt-6-luna", "medium")
         assert {"coverage", "quotes"} <= json.loads(schema)["properties"].keys()
+        for marker in (b"PrivateEpisodeTitle", b"PrivateShowName"):
+            assert marker not in request and marker not in schema
         _, payload = request.split(b"\nMANIFEST JSON:\n", 1)
         metadata, rows = payload.split(b"\nTRANSCRIPT JSONL:\n", 1)
         manifest = json.loads(metadata)

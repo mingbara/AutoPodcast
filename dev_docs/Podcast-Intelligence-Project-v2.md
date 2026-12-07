@@ -372,7 +372,7 @@ Podcasts/
 
 每集 Markdown 包含 YAML frontmatter (episode_id, podcast, date, source_url, duration_ms, languages, transcript_hash, summary_provider, tags)、TL;DR、摘要、章節、知識、引文、待查證資訊及使用者筆記。英文來源預設英文摘要，中文來源繁體中文，混語可指定；逐字稿維持原始語言。匯出生成區塊與 user notes 分離；如檔案已有使用者修改，做 diff 或另建新版本，不覆蓋。檔名清理、防 path traversal、原子寫入、重複匯出可驗證。
 
-第一版先用 `podcast-ai export <task_id> --transcript <原始 JSON>` 匯出單份本機筆記，不依賴尚未實作的集數資料庫或 vault 索引。匯出重新驗證任務與原始逐字稿，引用跳至同筆記中的原文與段落時間；顯示文字會折疊空白。缺少的集數屬性留空，不由摘要或末段時間推測。檔名由集數 ID 雜湊決定，與一般 vault 架構無關；生成區塊不變時重用現有檔案，若已編輯則另存同目錄的新版本，不合併手寫筆記或覆蓋原檔。驗收使用合成音訊與臨時目錄；保留舊檔即可回退。詳見 [CLI 說明](../README.md#local-obsidian-export)。
+第一版先用 `podcast-ai export <task_id> --transcript <原始 JSON>` 匯出單份本機筆記，不依賴尚未實作的集數資料庫或 vault 索引。匯出重新驗證任務與原始逐字稿，引用跳至同筆記中的原文與段落時間；顯示文字會折疊空白。缺少的集數屬性留空，不由摘要或末段時間推測。`episode prepare` 可選填 `--title`／`--show`，保存在私有的版本化展示資料檔，不寫入逐字稿、摘要任務或 Codex 請求。`episode status` 顯示這些欄位；筆記只在正文以純文字顯示，檔名可加安全的短名稱前綴，仍保留集數 ID 雜湊。沒有展示資料的舊工作區不需遷移，匯出名稱與內容不變。第一版命名與一般 vault 架構無關；生成區塊不變時重用現有檔案，若已編輯則另存同目錄的新版本，不合併手寫筆記或覆蓋原檔。驗收使用合成音訊與臨時目錄；保留舊檔即可回退。詳見 [CLI 說明](../README.md#local-obsidian-export)。
 
 ## 12. RAG 與搜尋（第三階段）
 

@@ -147,11 +147,13 @@ def episode_prepare_command(
     model_dir: ModelDir,
     model: Model = ASRModel.XASR,
     language: Annotated[str, typer.Option(help="Requested summary language.")] = "zh-TW",
+    title: Annotated[str | None, typer.Option(help="Local display title of the episode.")] = None,
+    show: Annotated[str | None, typer.Option(help="Local display name of the show.")] = None,
 ) -> None:
     """Create a workspace, transcribe, and prepare the first local summary package."""
     try:
         selected: EpisodeModel = "whisper-small" if model == ASRModel.WHISPER_SMALL else "x-asr"
-        workspace = create_workspace(source, workspace, selected, language)
+        workspace = create_workspace(source, workspace, selected, language, title=title, show=show)
     except (EpisodeError, IngestionError, OSError) as exc:
         reason = "Cannot create episode workspace" if isinstance(exc, OSError) else str(exc)
         typer.echo(f"Episode preparation failed: {reason}", err=True)

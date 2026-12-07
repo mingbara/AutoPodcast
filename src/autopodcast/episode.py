@@ -16,6 +16,12 @@ from pydantic import Field, ValidationError
 from autopodcast.artifacts import publish_new_file, rename_new_directory
 from autopodcast.asr import ASRBackend
 from autopodcast.checkpoint import check_absent_checkpoint, checkpoint_status
+from autopodcast.episode_labels import (
+    FILENAME,
+    EpisodeLabels,
+    WorkspaceDisplay,
+    load_episode_labels,
+)
 from autopodcast.ingestion import ingest_file, load_stored_audio
 from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
 from autopodcast.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
@@ -84,7 +90,21 @@ def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[None]:
         os.close(fd)
 
 
-def create_workspace(source: Path, workspace: Path, model: Model, language: str) -> Path:
+def create_workspace(
+    source: Path,
+    workspace: Path,
+    model: Model,
+    language: str,
+    *,
+    title: str | None = None,
+    show: str | None = None,
+) -> Path:
+    try:
+        labels = EpisodeLabels(title=title, show=show)
+    except ValidationError:
+        raise EpisodeError(
+            "Episode title and show must be visible single lines of 1–120 characters"
+        ) from None
     path = _path(workspace)
     if os.path.lexists(path):
         raise EpisodeError("Episode workspace already exists; use episode resume")
@@ -104,6 +124,14 @@ def create_workspace(source: Path, workspace: Path, model: Model, language: str)
         except ValidationError:
             raise EpisodeError("Unsupported episode model or summary language") from None
         publish_new_file(staging / "episode.json", identity.model_dump_json().encode())
+        if labels.title is not None or labels.show is not None:
+            display = WorkspaceDisplay(
+                version=1,
+                task_id=identity.task_id,
+                audio_sha256=audio.sha256,
+                labels=labels,
+            )
+            publish_new_file(staging / FILENAME, display.model_dump_json().encode())
         rename_new_directory(staging, path)
     return path
 
@@ -225,6 +253,8 @@ def episode_status(workspace: Path) -> dict[str, object]:
             "language": identity.language,
             "task_id": identity.task_id,
         }
+        labels = load_episode_labels(path, identity.task_id, f"sha256:{identity.audio_sha256}")
+        report.update(labels.model_dump(exclude_none=True))
         if not _entry_exists(path / "transcription"):
             checkpoint = path / "checkpoint.json"
             report["state"] = "transcription_pending"
