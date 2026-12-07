@@ -478,7 +478,7 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 - [ ] 檔案匯入、SHA256、FFmpeg、ASR。
 - [ ] 保存 raw transcript JSON/SRT/VTT（本機 CLI 已支援分開保存，仍待一集真實音訊驗收）。
 - [ ] Pydantic manifest / summary schema。
-- 本機 `episode prepare` 建立新的私有工作區，保存音訊內容雜湊、選定模型、摘要語言與固定的摘要任務 ID。`episode resume` 不需要原始音檔路徑；未完成轉錄須提供相符的本機模型，已完成則驗證逐字稿雜湊後接續。字幕不支援的字元或既有衝突單獨回報，不修改原始逐字稿。工作區格式初版不遷移既有任務，也不自動傳送資料。
+- 本機 `episode prepare` 建立新的私有工作區，保存音訊內容雜湊、選定模型、摘要語言與固定的摘要任務 ID。`episode resume` 不需要原始音檔路徑；未完成轉錄須提供相符的本機模型，已完成則驗證逐字稿雜湊後接續。字幕不支援的字元或既有衝突單獨回報，不修改原始逐字稿。工作區格式初版不遷移既有任務，也不自動傳送資料。`episode status` 在本機唯讀檢查已保存的轉錄視窗、逐字稿完整性與摘要下一步，不讀取音檔或產生新檔；視窗數不是進度百分比。
 - [ ] CodexProvider、task package、prompt、JSON Schema、evidence validation。
 - [ ] Markdown emitter、版本管理、CLI 錯誤訊息。
 

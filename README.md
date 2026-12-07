@@ -31,8 +31,11 @@ Create a private workspace at a **new** path whose parent already exists. This i
 ```sh
 uv run --locked --offline podcast-ai episode prepare ./episode.mp3 ./data/episode-01 \
   --model-dir /absolute/path/to/provisioned-model
+uv run --locked --offline podcast-ai episode status ./data/episode-01
 uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-next
 ```
+
+`episode status` is read-only. Before the transcript is published it reports any verified saved checkpoint windows, not a completion percentage or a check of source PCM. After publication it checks the transcript hash and reports either pending summary preparation or the next summary action, including recovery paths. It does not read audio, render subtitles, export a note, or launch a provider. An active workspace writer causes the status check to stop.
 
 Use `--model whisper-small` with the matching installed model if desired (default: X-ASR). If transcription stops partway through, resume with the matching `--model-dir`. The workspace records the original model and contains a verified copy of the audio plus its ASR checkpoint, so the original source path is not needed. After the transcript is saved, resuming does not load a model or decode again. Keep the workspace private and do not change its files concurrently. Workspace ancestors must have trusted ownership, must not be symlinks, and cannot be shared writable directories unless protected by the sticky bit. Use a new workspace to change the selected model or summary language. This is local recovery between stages, not a power-loss durability guarantee.
 

@@ -140,7 +140,18 @@ class CheckpointStatus(TypedDict):
     source_pcm_verified: Literal[False]
 
 
-def checkpoint_status(path: Path) -> CheckpointStatus:
+def check_absent_checkpoint(path: Path) -> None:
+    """Under the workspace lock, refuse saved windows without checkpoint identity."""
+    directory = path.parent / "checkpoint-windows"
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return
+    if _window_indices(directory):
+        raise CheckpointError("Checkpoint identity is missing for existing windows")
+
+
+def checkpoint_status(path: Path, *, expected_audio_sha256: str | None = None) -> CheckpointStatus:
     """Verify a stopped checkpoint without opening its audio or initializing ASR."""
     if path.name != "checkpoint.json":
         raise CheckpointError("Checkpoint must be named checkpoint.json")
@@ -152,6 +163,8 @@ def checkpoint_status(path: Path) -> CheckpointStatus:
         except BlockingIOError:
             raise CheckpointError("Checkpoint is already in use") from None
         identity = _load_identity(path)
+        if expected_audio_sha256 is not None and identity.audio_sha256 != expected_audio_sha256:
+            raise CheckpointError("Checkpoint audio hash does not match the episode")
         directory = path.parent / "checkpoint-windows"
         indices = _window_indices(directory)
         if indices and max(indices) != len(indices) - 1:

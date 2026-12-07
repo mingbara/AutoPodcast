@@ -10,7 +10,7 @@ import typer
 from autopodcast.asr import ASRBackend, ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
 from autopodcast.checkpoint import CheckpointError, checkpoint_status
-from autopodcast.episode import EpisodeError, advance_episode, create_workspace
+from autopodcast.episode import EpisodeError, advance_episode, create_workspace, episode_status
 from autopodcast.episode import Model as EpisodeModel
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
@@ -157,6 +157,18 @@ def episode_prepare_command(
         typer.echo(f"Episode preparation failed: {reason}", err=True)
         raise typer.Exit(code=1) from None
     _episode_run(workspace, model_dir, prepare_next=True, export_dir=None)
+
+
+@episode_app.command("status")
+def episode_status_command(workspace: Workspace) -> None:
+    """Inspect saved episode progress without running stages or writing files."""
+    try:
+        report = episode_status(workspace)
+    except (CheckpointError, EpisodeError, JSONInputError, SummaryError, OSError) as exc:
+        reason = "Cannot read episode files" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Episode status failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps(report))
 
 
 @episode_app.command("resume")

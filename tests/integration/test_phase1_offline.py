@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 import autopodcast.cli as cli
 import autopodcast.codex_provider as codex_provider
+import autopodcast.episode as episode
 import autopodcast.summary_cli as summary_cli
 from autopodcast.asr import ASRBackendError, ASRSegment
 from autopodcast.codex_provider import Settings
@@ -70,6 +71,21 @@ class FakeASR:
         assert pcm == PCM_WINDOWS[index]
         self.windows += 1
         return [ASRSegment(0, len(pcm) // 32, RAW_TEXTS[index])]
+
+
+def test_episode_status_does_not_start_a_workspace(tmp_path: Path) -> None:
+    audio = tmp_path / "synthetic.wav"
+    audio.write_bytes(b"synthetic placeholder; not decoded")
+    workspace = episode.create_workspace(audio, tmp_path / "episode", "x-asr", "en")
+    before = sorted(workspace.rglob("*"))
+    status = ("episode", "status", str(workspace))
+    report = json.loads(_call(*status))
+    assert report["state"] == "transcription_pending" and report["checkpoint"] is None
+    assert report["model"] == "x-asr" and report["language"] == "en"
+    assert sorted(workspace.rglob("*")) == before
+    link = tmp_path / "workspace-link"
+    link.symlink_to(workspace, target_is_directory=True)
+    assert "Cannot read episode files" in _call("episode", "status", str(link), code=1)
 
 
 def test_episode_workspace_rejects_shared_writable_ancestors(tmp_path: Path) -> None:
@@ -131,6 +147,32 @@ def test_episode_workspace_resumes_local_audio_to_note(
     assert interrupted.windows == 1
     assert "already exists" in _call(*start, code=1)
     source.unlink()
+    status = ("episode", "status", str(workspace))
+    before = sorted(workspace.rglob("*"))
+    with monkeypatch.context() as context:
+        context.setattr(cli, "WhisperSmallBackend", forbid)
+        context.setattr(episode, "load_stored_audio", forbid)
+        context.setattr(episode, "transcribe_stored_audio", forbid)
+        context.setattr(episode, "write_subtitles", forbid)
+        report = json.loads(_call(*status))
+    assert report["state"] == "transcription_pending" and report["audio_sha256"] == digest
+    assert report["checkpoint"] == {
+        "version": 3,
+        "saved_windows": 1,
+        "stored_results_verified": True,
+        "source_pcm_verified": False,
+    }
+    assert sorted(workspace.rglob("*")) == before
+    checkpoint = workspace / "checkpoint.json"
+    raw_checkpoint = checkpoint.read_bytes()
+    parked_checkpoint = tmp_path / "parked-checkpoint.json"
+    checkpoint.rename(parked_checkpoint)
+    assert "Checkpoint identity is missing" in _call(*status, code=1)
+    assert not checkpoint.exists()
+    parked_checkpoint.rename(checkpoint)
+    checkpoint.write_text(json.dumps(json.loads(raw_checkpoint) | {"audio_sha256": "0" * 64}))
+    assert "Checkpoint audio hash does not match" in _call(*status, code=1)
+    checkpoint.write_bytes(raw_checkpoint)
     resume = ("episode", "resume", str(workspace))
     assert "--model-dir" in _call(*resume, code=1)
 
@@ -155,6 +197,14 @@ def test_episode_workspace_resumes_local_audio_to_note(
     destination = ("--export-dir", str(notes))
     reduce_cloud = ("summary", "codex-reduce", str(workspace), *cloud, *destination)
     task_dir = workspace / "summary-tasks" / task_id
+    parked_task = tmp_path / "parked-task"
+    task_dir.rename(parked_task)
+    report = json.loads(_call(*status))
+    assert report["state"] == "summary_preparation_pending" and not task_dir.exists()
+    assert report["transcript"] == str(transcript) and report["duration_check"] == "checked"
+    parked_task.rename(task_dir)
+    report = json.loads(_call(*status))
+    assert report["state"] == "summary" and report["summary"]["next"] == "map"
     if route == "supervised":
         assert "--included-only" in _call(*first_map[:-1], reply="y\n", code=1)
         preview = json.loads(_call(*next_step))
@@ -177,6 +227,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert "already in use" in _call(*first_map, reply="y\n", code=1)
             assert "already in use" in _call(*next_cloud, reply="y\n", code=1)
+            assert "already in use" in _call(*status, code=1)
         finally:
             os.close(lock)
     for index in range(2):
@@ -194,6 +245,9 @@ def test_episode_workspace_resumes_local_audio_to_note(
             assert EXCERPTS[0] not in report
             reviewed = json.loads(report)["summary"]
             assert reviewed["next"] == "review_map" and reviewed["path"] == str(retained)
+            listed = _call(*status)
+            assert EXCERPTS[0] not in listed
+            assert json.loads(listed)["summary"] == reviewed
             blocked = CliRunner().invoke(cli.app, list(next_cloud), input="y\n")
             assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
             assert json.loads(blocked.stdout)["path"] == str(retained)
@@ -316,6 +370,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
     monkeypatch.setattr(summary_cli, "LocalCodex", forbid)
     monkeypatch.setattr(summary_cli, "_interactive_terminal", forbid)
     assert json.loads(_call(*next_step))["next"] == "export"
+    assert json.loads(_call(*status))["summary"]["next"] == "export"
     assert json.loads(_call(*next_step, *destination))["reused_note"]
     final = Path(exported["validated"])
     final.write_bytes(b"private invalid summary sentinel")
@@ -327,6 +382,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
     transcript.write_bytes(raw + b"\n")
     assert "hash does not match" in _call(*resume, code=1)
     assert "hash does not match" in _call(*next_step, code=1)
+    assert "hash does not match" in _call(*status, code=1)
     monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
     if route == "supervised":
         monkeypatch.setattr(summary_cli, "LocalCodex", forbid)

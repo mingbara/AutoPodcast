@@ -15,6 +15,7 @@ from pydantic import Field, ValidationError
 
 from autopodcast.artifacts import publish_new_file, rename_new_directory
 from autopodcast.asr import ASRBackend
+from autopodcast.checkpoint import check_absent_checkpoint, checkpoint_status
 from autopodcast.ingestion import ingest_file, load_stored_audio
 from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
 from autopodcast.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
@@ -67,14 +68,15 @@ def _path(workspace: Path) -> Path:
 
 
 @contextmanager
-def _workspace_lock(path: Path) -> Iterator[None]:
+def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[None]:
     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
             raise EpisodeError("Episode workspace must be private and owned by the current user")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError:
             raise EpisodeError("Episode workspace is already in use") from None
         yield
@@ -155,6 +157,12 @@ def _read_identity(path: Path) -> EpisodeIdentity:
     return parse_json(EpisodeIdentity, read_bounded(path / "episode.json", 4096))
 
 
+def _check_summary_task(path: Path, identity: EpisodeIdentity, transcript: Path) -> None:
+    _, manifest, _ = _load_task(identity.task_id, transcript, path)
+    if manifest.language != identity.language:
+        raise EpisodeError("Saved summary language does not match the episode")
+
+
 @contextmanager
 def episode_summary_target(workspace: Path) -> Iterator[tuple[str, Path, Path]]:
     """Resolve an existing episode task; hold the workspace lock until the caller exits."""
@@ -163,11 +171,9 @@ def episode_summary_target(workspace: Path) -> Iterator[tuple[str, Path, Path]]:
         identity = _read_identity(path)
         transcript, _ = _read_finished_transcript(path, identity)
         try:
-            _, manifest, _ = _load_task(identity.task_id, transcript, path)
+            _check_summary_task(path, identity, transcript)
         except FileNotFoundError:
             raise EpisodeError("Summary task is missing; run episode resume first") from None
-        if manifest.language != identity.language:
-            raise EpisodeError("Saved summary language does not match the episode")
         yield identity.task_id, transcript, path
 
 
@@ -197,6 +203,59 @@ def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
         result["import_argv"] = [*prefix, "reduce-import", str(workspace), draft, "--workspace"]
         result["notice"] = "Save a corrected private copy at the draft path, then import it."
     return result
+
+
+def _entry_exists(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def episode_status(workspace: Path) -> dict[str, object]:
+    """Inspect a stopped workspace without reading audio, running stages or writing files."""
+    path = _path(workspace)
+    with _workspace_lock(path, shared=True):
+        identity = _read_identity(path)
+        report: dict[str, object] = {
+            "workspace": str(path),
+            "audio_sha256": identity.audio_sha256,
+            "model": identity.model,
+            "language": identity.language,
+            "task_id": identity.task_id,
+        }
+        if not _entry_exists(path / "transcription"):
+            checkpoint = path / "checkpoint.json"
+            report["state"] = "transcription_pending"
+            if _entry_exists(checkpoint):
+                report["checkpoint"] = checkpoint_status(
+                    checkpoint, expected_audio_sha256=identity.audio_sha256
+                )
+            else:
+                check_absent_checkpoint(checkpoint)
+                report["checkpoint"] = None
+            return report
+
+        transcript, receipt = _read_finished_transcript(path, identity)
+        report.update(
+            transcript=str(transcript),
+            duration_check="checked" if receipt.duration_checked else "unavailable",
+        )
+        root = path / "summary-tasks"
+        if _entry_exists(root) and (root.is_symlink() or not root.is_dir()):
+            raise EpisodeError("Summary task store must be a real directory")
+        if not _entry_exists(root / identity.task_id):
+            report["state"] = "summary_preparation_pending"
+            return report
+
+        _check_summary_task(path, identity, transcript)
+        plan = resume_plan(identity.task_id, transcript, path)
+        summary: dict[str, object] = dict(plan)
+        if plan["next"] in ("review_map", "review_reduce"):
+            summary["recovery"] = _recovery_commands(path, plan)
+        report.update(state="summary", summary=summary)
+        return report
 
 
 def advance_episode(
