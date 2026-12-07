@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -11,10 +12,12 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from autopodcast.episode_labels import EpisodeLabels, load_episode_labels
+from autopodcast.export_history import record_export
 from autopodcast.summary import Point, SummaryError, ValidatedSummary
 from autopodcast.summary_tasks import load_export_source
 from autopodcast.transcript import Transcript
 
+_LOG = logging.getLogger(__name__)
 _ENTITIES = str.maketrans({c: f"&#{ord(c)};" for c in string.punctuation})
 
 
@@ -162,6 +165,19 @@ def export_note(
     transcript, result = load_export_source(task_id, transcript_path, data_dir, revision=revision)
     labels = load_episode_labels(data_dir, task_id, transcript.episode_id)
     generated = _render(transcript, result, labels, revision=revision)
+    note, reused = _publish_note(transcript, labels, generated, root)
+    try:
+        record_export(data_dir / "summary-tasks" / task_id, task_id, note, revision)
+    except (OSError, ValueError):
+        _LOG.warning(
+            "Note exported, but its local receipt could not be saved; export again to record it"
+        )
+    return note, reused
+
+
+def _publish_note(
+    transcript: Transcript, labels: EpisodeLabels, generated: bytes, root: Path
+) -> tuple[Path, bool]:
     slugs = (
         re.sub(r"[\W_]+", "-", name or "")[:24].strip("-") for name in (labels.title, labels.show)
     )

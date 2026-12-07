@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Phase 1 — local episode inventory, renaming, and export receipts.** `episode list [ROOT]` lists immediate private workspaces and stage hints without opening audio or running processing. `episode rename` updates only the local display sidecar under the workspace lock. The exporter records the latest note path and file identity separately from the note; `episode status` reports an unrecorded, available, missing, changed or unavailable destination. Older exports are not claimed as missing if no receipt was recorded. Re-export can record an existing matching note without altering it. Only local metadata changes; provider inputs and existing notes are unchanged.
+
+`make static` passed. Independent review found the directory-inventory test still expected no display sidecar after rename; fixed and re-reviewed without further actionable findings. `make test` and `make check` each reported 442 passed, one skipped and nine deselected. The offline integration covers skipping workspace symlinks, clearing a label, preserving a note after rename, and reporting a moved note as missing. No live provider, model download or real vault was used.
+
+### Previous local display names
+
 **Phase 1 — recognizable local episode and note names.** `episode prepare` accepts optional `--title` and `--show`, stored in a private versioned `episode-display.json` bound to the task and episode. `episode status` reports the supplied labels. Export uses literal Markdown for the heading and show line and a bounded, cleaned filename prefix while retaining the episode hash. Free-form labels are not emitted in YAML or added to summary packages or Codex requests. Existing unnamed workspaces and notes need no migration, and re-exports preserve handwritten content.
 
 The locked Sherpa environment check and `make static` passed. Independent review requested negative sidecar tests; added coverage for identity mismatch, malformed/oversized records, unsupported versions, and invalid labels. Re-review found no actionable issues. `make test` and `make check` each reported 442 passed, one skipped and nine deselected. The synthetic workspace flow verifies labels stay out of both provider payloads and that standalone export reuses the same named note. No live provider, download, or real vault was used; Obsidian UI rendering was not tested.

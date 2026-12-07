@@ -10,7 +10,14 @@ import typer
 from autopodcast.asr import ASRBackend, ASRError, transcribe_pcm
 from autopodcast.audio import AudioError
 from autopodcast.checkpoint import CheckpointError, checkpoint_status
-from autopodcast.episode import EpisodeError, advance_episode, create_workspace, episode_status
+from autopodcast.episode import (
+    EpisodeError,
+    advance_episode,
+    create_workspace,
+    episode_status,
+    list_episodes,
+    rename_episode,
+)
 from autopodcast.episode import Model as EpisodeModel
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
@@ -159,6 +166,44 @@ def episode_prepare_command(
         typer.echo(f"Episode preparation failed: {reason}", err=True)
         raise typer.Exit(code=1) from None
     _episode_run(workspace, model_dir, prepare_next=True, export_dir=None)
+
+
+@episode_app.command("list")
+def episode_list_command(
+    root: Annotated[Path, typer.Argument(help="Parent of episode workspaces.")] = Path("data"),
+) -> None:
+    """List immediate local workspaces; use status to verify an individual episode."""
+    try:
+        rows = list_episodes(root)
+    except (EpisodeError, OSError) as exc:
+        _episode_metadata_fail(exc)
+        return
+    typer.echo(json.dumps({"episodes": rows}))
+
+
+@episode_app.command("rename")
+def episode_rename_command(
+    workspace: Workspace,
+    title: Annotated[
+        str | None, typer.Option(help="New title; use an empty string to clear.")
+    ] = None,
+    show: Annotated[
+        str | None, typer.Option(help="New show; use an empty string to clear.")
+    ] = None,
+) -> None:
+    """Update local names without reprocessing or modifying existing notes."""
+    try:
+        labels = rename_episode(workspace, title=title, show=show)
+    except (EpisodeError, JSONInputError, SummaryError, OSError) as exc:
+        _episode_metadata_fail(exc)
+        return
+    typer.echo(json.dumps(labels.model_dump()))
+
+
+def _episode_metadata_fail(exc: EpisodeError | JSONInputError | SummaryError | OSError) -> None:
+    reason = "Cannot read or write episode files" if isinstance(exc, OSError) else str(exc)
+    typer.echo(f"Episode metadata failed: {reason}", err=True)
+    raise typer.Exit(code=1) from None
 
 
 @episode_app.command("status")

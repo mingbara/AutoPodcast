@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError
 
-from autopodcast.artifacts import publish_new_file, rename_new_directory
+from autopodcast.artifacts import publish_new_file, rename_new_directory, replace_local_file
 from autopodcast.asr import ASRBackend
 from autopodcast.checkpoint import check_absent_checkpoint, checkpoint_status
 from autopodcast.episode_labels import (
@@ -22,12 +22,13 @@ from autopodcast.episode_labels import (
     WorkspaceDisplay,
     load_episode_labels,
 )
+from autopodcast.export_history import export_status
 from autopodcast.ingestion import ingest_file, load_stored_audio
 from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
 from autopodcast.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
 from autopodcast.obsidian import export_note
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
-from autopodcast.summary import Contract, Hash, Language, TaskID
+from autopodcast.summary import Contract, Hash, Language, SummaryError, TaskID
 from autopodcast.summary_tasks import _load_task, _prepare_task
 from autopodcast.transcript import Transcript
 from autopodcast.transcription import transcribe_stored_audio
@@ -39,6 +40,10 @@ type BackendFactory = Callable[[Model], ASRBackend]
 
 class EpisodeError(ValueError):
     """Local episode failure without private payloads."""
+
+
+class _WorkspaceBusy(EpisodeError):
+    pass
 
 
 class EpisodeIdentity(Contract):
@@ -84,7 +89,7 @@ def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[None]:
             mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
             fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise EpisodeError("Episode workspace is already in use") from None
+            raise _WorkspaceBusy("Episode workspace is already in use") from None
         yield
     finally:
         os.close(fd)
@@ -241,6 +246,84 @@ def _entry_exists(path: Path) -> bool:
     return True
 
 
+def rename_episode(
+    workspace: Path, *, title: str | None = None, show: str | None = None
+) -> EpisodeLabels:
+    if title is None and show is None:
+        raise EpisodeError("Provide --title or --show; pass an empty string to clear a label")
+    path = _path(workspace)
+    with _workspace_lock(path):
+        identity = _read_identity(path)
+        old = load_episode_labels(path, identity.task_id, f"sha256:{identity.audio_sha256}")
+        try:
+            labels = EpisodeLabels(
+                title=old.title if title is None else title or None,
+                show=old.show if show is None else show or None,
+            )
+        except ValidationError:
+            raise EpisodeError(
+                "Episode title and show must be visible single lines of 1–120 characters"
+            ) from None
+        display = WorkspaceDisplay(
+            version=1,
+            task_id=identity.task_id,
+            audio_sha256=identity.audio_sha256,
+            labels=labels,
+        )
+        replace_local_file(path / FILENAME, display.model_dump_json().encode())
+        return labels
+
+
+def list_episodes(root: Path) -> list[dict[str, object]]:
+    """Read immediate workspace children, inventory only; use status for integrity checks."""
+    root = _path(root)
+    info = root.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid not in (0, os.geteuid())
+        or info.st_mode & 0o022
+    ):
+        raise EpisodeError("Episode list root must be a trusted, non-symlink directory")
+    rows: list[dict[str, object]] = []
+    with os.scandir(root) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 4096:
+                raise EpisodeError("Episode list root has more than 4096 entries")
+            path = Path(entry.path)
+            if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                continue
+            if not _entry_exists(path / "episode.json"):
+                continue
+            row: dict[str, object] = {"workspace": str(path)}
+            try:
+                with _workspace_lock(path, shared=True):
+                    identity = _read_identity(path)
+                    labels = load_episode_labels(
+                        path, identity.task_id, f"sha256:{identity.audio_sha256}"
+                    )
+                    task = path / "summary-tasks" / identity.task_id
+                    state = "transcription_pending"
+                    if _entry_exists(path / "transcription"):
+                        state = "summary_preparation_pending"
+                        if _entry_exists(task):
+                            state = (
+                                "summary_saved"
+                                if _entry_exists(task / "validated.json")
+                                else "summary_pending"
+                            )
+                    row.update(
+                        state=state,
+                        task_id=identity.task_id,
+                        **labels.model_dump(exclude_none=True),
+                    )
+            except _WorkspaceBusy:
+                row["state"] = "busy"
+            except (EpisodeError, OSError, JSONInputError, SummaryError):
+                row["state"] = "unavailable"
+            rows.append(row)
+    return sorted(rows, key=lambda row: str(row["workspace"]))
+
+
 def episode_status(workspace: Path) -> dict[str, object]:
     """Inspect a stopped workspace without reading audio, running stages or writing files."""
     path = _path(workspace)
@@ -284,7 +367,11 @@ def episode_status(workspace: Path) -> dict[str, object]:
         summary: dict[str, object] = dict(plan)
         if plan["next"] in ("review_map", "review_reduce"):
             summary["recovery"] = _recovery_commands(path, plan)
-        report.update(state="summary", summary=summary)
+        report.update(
+            state="summary",
+            summary=summary,
+            export=export_status(root / identity.task_id, identity.task_id),
+        )
         return report
 
 

@@ -35,6 +35,21 @@ def publish_new_directory(path: Path, files: dict[str, bytes]) -> None:
         rename_new_directory(staging, path)
 
 
+def replace_local_file(output: Path, contents: bytes) -> None:
+    """Atomically replace mutable metadata in a trusted directory, not its target."""
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as f:
+            temp_path = Path(f.name)
+            f.write(contents)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, output)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
 def publish_new_file(output: Path, contents: bytes) -> None:
     """Atomically link a private file without replacing any existing directory entry."""
     temp_path: Path | None = None

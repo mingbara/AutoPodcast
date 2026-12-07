@@ -87,7 +87,18 @@ def test_episode_status_does_not_start_a_workspace(tmp_path: Path) -> None:
     assert report["model"] == "x-asr" and report["language"] == "en"
     assert "title" not in report and "show" not in report
     assert not (workspace / DISPLAY_FILE).exists()
+    os.symlink(workspace, tmp_path / "alias")
+    listing = ("episode", "list", str(tmp_path))
+    [row] = json.loads(_call(*listing))["episodes"]
+    assert row["workspace"] == str(workspace) and row["state"] == "transcription_pending"
     assert sorted(workspace.rglob("*")) == before
+    renamed = ("episode", "rename", str(workspace))
+    assert json.loads(_call(*renamed, "--title", "第二集", "--show", "節目"))["title"] == "第二集"
+    assert json.loads(_call(*renamed, "--show", "")) == {"title": "第二集", "show": None}
+    [row] = json.loads(_call(*listing))["episodes"]
+    assert row["title"] == "第二集" and "show" not in row
+    assert json.loads(_call(*status))["task_id"] == report["task_id"]
+    assert sorted(workspace.rglob("*")) == sorted([*before, workspace / DISPLAY_FILE])
     link = tmp_path / "workspace-link"
     link.symlink_to(workspace, target_is_directory=True)
     assert "Cannot read episode files" in _call("episode", "status", str(link), code=1)
@@ -226,6 +237,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
     parked_task.rename(task_dir)
     report = json.loads(_call(*status))
     assert report["state"] == "summary" and report["summary"]["next"] == "map"
+    assert report["export"] == {"state": "not_recorded"}
     assert (report["title"], report["show"]) == (TITLE, SHOW)
     if route == "supervised":
         assert "--included-only" in _call(*first_map[:-1], reply="y\n", code=1)
@@ -396,6 +408,18 @@ def test_episode_workspace_resumes_local_audio_to_note(
     standalone = _call("export", task_id, *common, *destination)
     assert json.loads(standalone) == {"path": str(note), "reused": True}
     assert note.read_text(encoding="utf-8") == edited
+    receipt = json.loads(_call(*status))["export"]
+    assert receipt["state"] == "available" and receipt["path"] == str(note)
+    moved = notes / "moved.md"
+    note.rename(moved)
+    assert json.loads(_call(*status))["export"]["state"] == "missing"
+    moved.rename(note)
+    rename = ("episode", "rename", str(workspace), "--title", "更新標題")
+    assert json.loads(_call(*rename))["title"] == "更新標題"
+    newer = json.loads(_call(*next_step, *destination))
+    assert Path(newer["note"]).name.startswith("Episode-更新標題-")
+    assert note.read_text(encoding="utf-8") == edited and transcript.read_bytes() == raw
+    assert json.loads(_call(*status))["export"]["path"] == newer["note"]
     assert len(list((workspace / "summary-tasks").iterdir())) == 1
     srt = Path(result["subtitles"]["srt"])
     srt.write_bytes(b"manually edited subtitle")
