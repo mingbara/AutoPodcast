@@ -2,19 +2,21 @@
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from time import monotonic_ns
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from autopodcast.artifacts import publish_new_file
-from autopodcast.json_input import JSONInputError, parse_json
+from autopodcast.json_input import JSONInputError, parse_json, read_bounded
+from autopodcast.summary import Contract, SummaryError
 
 PRICE_SOURCE = "https://developers.openai.com/codex/pricing#token-rates"
 # Published standard-speed Codex credits per million tokens, snapshot 2026-12-03.
@@ -134,6 +136,88 @@ class Receipt:
             "reference_price": None if price is None else asdict(price),
             "billing_mode": "included_only_operator_asserted",
         }
+
+
+AttemptID = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+CreditValue = Annotated[str, StringConstraints(max_length=64, pattern=r"^[0-9]+(\.[0-9]+)?$")]
+
+
+class _SavedPrice(Contract):
+    credits: CreditValue
+    rate_source: Literal["https://developers.openai.com/codex/pricing#token-rates"]
+    rate_snapshot: Annotated[str, StringConstraints(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    per_million_input: CreditValue
+    per_million_cached_input: CreditValue
+    per_million_output: CreditValue
+
+
+class _SavedTokens(TokenCounts, frozen=True):
+    uncached_input_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+
+
+class _SavedReceipt(Contract):
+    receipt_version: Literal["1.0"]
+    request_id: AttemptID
+    stage: Stage
+    chunk: Annotated[str, StringConstraints(pattern=r"^c[0-9]{3}$")] | None
+    requested_model: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,99}$")]
+    provider_model: None
+    effort: Literal["low", "medium", "high", "xhigh"]
+    requested_speed: Speed
+    provider_speed: None
+    started_at: Annotated[str, StringConstraints(pattern=r"^[0-9T:+.-]{1,40}$")]
+    state: Literal["started", "response_received", "failed"]
+    elapsed_ms: int | None = Field(ge=0)
+    tokens: _SavedTokens | None
+    reference_price: _SavedPrice | None
+    billing_mode: Literal["included_only_operator_asserted"]
+
+
+def usage_page(task: Path, *, limit: int, after: str | None = None) -> dict[str, object]:
+    """List bounded local receipts, never querying an account or exposing raw output."""
+    if not 1 <= limit <= 64 or (after is not None and not re.fullmatch(r"[0-9a-f]{32}", after)):
+        raise SummaryError("Invalid usage page limit or cursor")
+    directory = task / "codex-usage"
+    if not os.path.lexists(directory):
+        return {"attempts": [], "next_after": None}
+    if directory.is_symlink() or not directory.is_dir():
+        raise SummaryError("Usage receipt store must be a real directory")
+    ids: list[str] = []
+    with os.scandir(directory) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 4096:
+                raise SummaryError("Too many entries in the usage receipt directory")
+            if re.fullmatch(r"[0-9a-f]{32}\.json", entry.name):
+                attempt_id = entry.name[:-5]
+                if after is None or attempt_id > after:
+                    ids.append(attempt_id)
+    ids.sort()
+    attempts = []
+    for attempt_id in ids[:limit]:
+        try:
+            saved = parse_json(_SavedReceipt, read_bounded(directory / f"{attempt_id}.json", 8192))
+            counts = saved.tokens
+            if (
+                saved.request_id != attempt_id
+                or (
+                    counts is not None
+                    and (
+                        counts.cached_input_tokens > counts.input_tokens
+                        or counts.uncached_input_tokens
+                        != counts.input_tokens - counts.cached_input_tokens
+                        or counts.total_tokens != counts.input_tokens + counts.output_tokens
+                        or (counts.reasoning_output_tokens or 0) > counts.output_tokens
+                    )
+                )
+                or (counts is None and saved.reference_price is not None)
+            ):
+                raise JSONInputError("Inconsistent receipt")
+        except (OSError, JSONInputError):
+            attempts.append({"request_id": attempt_id, "state": "invalid_receipt"})
+        else:
+            attempts.append(saved.model_dump())
+    return {"attempts": attempts, "next_after": ids[limit - 1] if len(ids) > limit else None}
 
 
 class UsageAttempt:

@@ -18,7 +18,7 @@ from autopodcast.codex_provider import (
     run_map,
     run_reduce,
 )
-from autopodcast.codex_usage import UsageAttempt, estimate
+from autopodcast.codex_usage import UsageAttempt, estimate, usage_page
 from autopodcast.episode import EpisodeError, episode_summary_target
 from autopodcast.json_input import JSONInputError
 from autopodcast.map_reduce import (
@@ -31,8 +31,10 @@ from autopodcast.map_reduce import (
     resume_plan,
 )
 from autopodcast.obsidian import check_export_root, export_note
+from autopodcast.reduce_tree import tree_import, tree_prepare
 from autopodcast.summary import SummaryError
 from autopodcast.summary_tasks import (
+    _load_task,
     import_revision,
     import_summary,
     list_revisions,
@@ -328,6 +330,71 @@ def reduce_import_command(
             _finish_reduce(task, original, store, path, export_dir)
     except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
         _fail(exc)
+
+
+@app.command("usage")
+def usage_command(
+    task_id: TaskTarget,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
+    limit: Annotated[int, typer.Option(min=1, max=64, help="Receipts per page.")] = 20,
+    after: Annotated[str | None, typer.Option(help="Previous page's next_after cursor.")] = None,
+) -> None:
+    """Read recorded Codex requests and token estimates without calling a provider."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            task, _, _ = _load_task(*target)
+            page = usage_page(task, limit=limit, after=after)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
+        return
+    typer.echo(json.dumps({"task_id": task.name, **page}))
+
+
+@app.command("reduce-tree-prepare")
+def reduce_tree_prepare_command(
+    task_id: TaskTarget,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Prepare or recover one bounded hierarchical reduce package, offline."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            pending = tree_prepare(*target)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps(
+            {
+                "node": pending.node.id,
+                "package": str(pending.path),
+                "chunk_ids": pending.node.chunks,
+                "notice": "Contains transcript text; not uploaded.",
+            }
+        )
+    )
+
+
+@app.command("reduce-tree-import")
+def reduce_tree_import_command(
+    task_id: TaskTarget,
+    node: str,
+    response: Path,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Validate one hierarchical reduce reply against its children, offline."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            saved, complete = tree_import(*target, node, response)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
+        return
+    typer.echo(json.dumps({"validated": str(saved), "complete": complete, "node": node}))
 
 
 def _finish_reduce(

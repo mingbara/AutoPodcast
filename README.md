@@ -136,7 +136,19 @@ uv run --locked --offline podcast-ai summary reduce-import "$TASK_ID" ./data/red
 
 All four commands accept `--data-dir` and require the same task storage as `prepare`. `map-import` requires its chunk package to have already been prepared; it never creates one during import. Map packages use the existing summary schema and `manual-map-1` prompt version, but each manifest lists only its chunk; citations and quotes are checked against that chunk alone. Validated map results are saved without overwriting; importing an identical result again is safe. `reduce-prepare` fails until every chunk is present and revalidated, then packages the map results and cited raw segments with prompt version `manual-reduce-1`. Reduce responses use the same schema, list all chunks, and can cite only evidence present in validated maps. `reduce-import` revalidates before publishing the same `validated.json` used by the note exporter. Add `--export-dir ./exports` (an existing trusted private directory) to export the note in the same offline command. If export fails after validation, the summary remains saved: use the standalone `export` command to recover without importing or generating another response. The existing direct `summary import` remains an independent single-pass path; it does not claim to be a map/reduce result.
 
-Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. Reduce is a single level with a 16 MiB package limit; multi-level reduce, unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Structural checks do not establish semantic support; human quality review is optional before export.
+Packages contain transcript text; **these four manual commands never upload or run a provider**. All task directories must be private and trusted against concurrent modification. Package directory publication requires Linux `renameat2` and a filesystem with hard links. Map chunks use the existing 8,000-byte segment-aligned, non-overlapping split, not a token budget. The original single-level reduce has a 16 MiB package limit; use the manual tree below for larger inputs. Unattended summarization and a guarantee that a provider actually read each chunk are not implemented. JSON input structure is bounded to 8,192 items per list and 100,000 value nodes (200,000 for validated saved summaries). Structural checks do not establish semantic support; human quality review is optional before export.
+
+### Multi-level reduce for oversized episodes (offline)
+
+When single-level reduce is too large, prepare one node at a time from validated maps or child summaries. Use the workspace path, or use the task ID with `--transcript` and the original `--data-dir`:
+
+```sh
+podcast-ai summary reduce-tree-prepare ./data/episode-01 --workspace
+# Use the returned package to produce one JSON response; no provider is launched.
+podcast-ai summary reduce-tree-import ./data/episode-01 l01-001 ./data/reply.json --workspace
+```
+
+Use the exact `node` from preparation, not the example ID. Repeat prepare/import until the `final` node validates, then use the normal local exporter. Each node covers at most four children and accepts only citations in their original evidence; later nodes cannot recover evidence omitted earlier. Package and response size limits still apply per node. Accepted nodes are reused and revalidated against their children; neither intermediate nor final results are overwritten. This is a manual offline exchange, not hierarchical Codex dispatch.
 
 ### Check map progress (offline)
 
@@ -243,6 +255,8 @@ uv run --locked --offline podcast-ai summary codex-reduce ./data/episode-01 \
 These are separate cloud requests; do not run either without the scoped approval and account checks above. Do not combine `--workspace` with `--transcript` or `--data-dir`. Workspace selection verifies the saved transcript and task before requesting consent. It does not run ASR, select a chunk for you, or alter the provider payload. Use `episode resume` first if the workspace is unfinished. The workspace lock prevents overlapping workspace-aware runs; do not edit its files or use explicit task-ID commands on the same workspace concurrently.
 
 ### Codex usage receipts
+
+Read saved attempts offline with `podcast-ai summary usage ./data/episode-01 --workspace`. `--limit` and `--after` page in request-ID order, not time order. Model, requested speed, effort, latency, token categories and reference credits are returned when present; `null` means a value was not recorded. Damaged receipts are reported without printing their contents.
 
 After each confirmed map or reduce attempt, the terminal prints usage on stderr and gives the path to its private JSON receipt in the task's `codex-usage/` directory. The receipt is created before provider execution, so a crash can leave a `started` record. A `response_received` receipt means only that a bounded response arrived, not that the summary passed validation. No receipt is created for a decline, an already-completed request, or a local prerequisite failure before the recorded attempt begins.
 
