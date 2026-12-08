@@ -501,6 +501,9 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 Exit gate：已授權新集自動進入 SUMMARIZING 並完成；未授權則 WAITING_FOR_CONSENT，重複執行不重新辨識。
 
 ### Phase 3 — Web UI
+
+可在正式 Phase 3 前先做 localhost 唯讀預覽，僅使用操作者明確選取的已完成本機工作區，不依賴 RSS 或背景排程。開工門檻是 CLI 能產出已驗證摘要與可匯出的單集，並提供版本化的唯讀資料：驗證音訊識別、逐字段落與毫秒區間、摘要與引用對應。第一版預覽只提供單集瀏覽、播放與引用跳轉，不啟動 ASR、雲端或匯出，不替代正式私有部署與驗收。
+
 - [ ] API routing/auth；Vue Library、Episode detail。
 - [ ] 播放器、時間戳、SSE job status。
 - [ ] Summary inbox、JSON 上傳驗證、匯出狀態。

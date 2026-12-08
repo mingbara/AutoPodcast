@@ -19,6 +19,7 @@ from autopodcast.episode import (
     rename_episode,
 )
 from autopodcast.episode import Model as EpisodeModel
+from autopodcast.episode_preview import open_episode_preview
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
@@ -216,6 +217,19 @@ def episode_status_command(workspace: Workspace) -> None:
         typer.echo(f"Episode status failed: {reason}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(json.dumps(report))
+
+
+@episode_app.command("preview-data")
+def episode_preview_data_command(workspace: Workspace) -> None:
+    """Read a validated episode as private, versioned playback data."""
+    try:
+        with open_episode_preview(workspace) as (preview, _):
+            payload = preview.model_dump_json()
+    except (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError) as exc:
+        reason = "Cannot read episode files" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Episode preview failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(payload)
 
 
 @episode_app.command("resume")

@@ -36,6 +36,8 @@ Run `uv run --locked --offline pytest -q tests/integration/test_phase1_offline.p
 
 The workspace label tests cover optional title/show persistence, safe literal Markdown and filename output, unchanged unnamed exports, preservation of handwritten notes, and absence of labels from synthetic map and reduce requests.
 
+`episode preview-data` is exercised with generated WAV audio and a validated synthetic summary. Tests match citation locations to transcript windows and read the verified WAV through the shared playback handle. Missing summaries, exclusive locks, same-size audio corruption and symlinked audio are rejected. This tests the local data contract, not browser playback.
+
 `episode status` is exercised before ASR, after a synthetic interruption, with the transcript published before summary preparation, during summary recovery, and at the export step. The tests check the saved window count, audio identity mismatch, transcript integrity, absence of writes and refusal under an exclusive workspace lock. No source PCM is verified by status.
 
 The `episode summarize-next` case exercises the shared supervised handlers with fake runners: preview without launching a provider, required billing/model/effort/terminal checks, one confirmed map per invocation, reduce only after all maps validate, blocked review/damaged states, and local export without a provider. This is workspace orchestration over the already qualified map/reduce calls; it does not modify the runner, wire invocation, schema or authentication path.

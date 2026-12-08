@@ -23,6 +23,7 @@ from autopodcast.asr import ASRBackendError, ASRSegment
 from autopodcast.codex_provider import Settings
 from autopodcast.codex_usage import Execution, TokenCounts
 from autopodcast.episode_labels import FILENAME as DISPLAY_FILE
+from autopodcast.episode_preview import open_episode_preview
 
 # Each window's text fits the byte budget alone; together they require two chunks.
 EXCERPTS = ("合成內容：本機音訊。", "Synthetic evidence: local export.")
@@ -229,6 +230,9 @@ def test_episode_workspace_resumes_local_audio_to_note(
     destination = ("--export-dir", str(notes))
     reduce_cloud = ("summary", "codex-reduce", str(workspace), *cloud, *destination)
     task_dir = workspace / "summary-tasks" / task_id
+    preview_args = ("episode", "preview-data", str(workspace))
+    assert "needs a validated episode summary" in _call(*preview_args, code=1)
+    assert not (task_dir / "validated.json").exists()
     parked_task = tmp_path / "parked-task"
     task_dir.rename(parked_task)
     report = json.loads(_call(*status))
@@ -413,6 +417,82 @@ def test_episode_workspace_resumes_local_audio_to_note(
         assert "already exists" in _call(*reduce_cloud, reply="y\n", code=1)
         assert fake_reduce.calls == 1
         assert len(list((task_dir / "codex-usage").glob("*.json"))) == 3
+    if route == "manual":
+
+        def snapshot() -> dict[Path, bytes | None]:
+            return {
+                path: path.read_bytes() if path.is_file() else None for path in workspace.rglob("*")
+            }
+
+        before_preview = snapshot()
+        report = json.loads(_call(*preview_args))
+        assert snapshot() == before_preview
+        assert report["version"] == 1 and report["episode_id"] == f"sha256:{digest}"
+        assert report["labels"] == {"title": TITLE, "show": SHOW}
+        assert set(report) == {"version", "episode_id", "audio", "labels", "segments", "sections"}
+        assert set(report["audio"]) == {"sha256", "size_bytes"}
+        stored = workspace / "audio" / digest
+        assert report["audio"] == {"sha256": digest, "size_bytes": stored.stat().st_size}
+        assert str(workspace) not in json.dumps(report)
+        segments = {row["id"]: row for row in report["segments"]}
+        assert [row["raw_text"] for row in segments.values()] == list(RAW_TEXTS)
+        assert [(row["start_ms"], row["end_ms"]) for row in segments.values()] == [
+            (0, 20_000),
+            (20_000, 21_000),
+        ]
+
+        def entry(text: str, sid: str) -> dict[str, object]:
+            return {
+                "text": text,
+                "segment_ids": [sid],
+                "speaker": None,
+                "verification_status": None,
+                "ai_context": None,
+            }
+
+        points = [entry(EXCERPTS[0], "segment-1"), entry(EXCERPTS[1], "segment-2")]
+        assert report["sections"] == [
+            {"id": key, "entries": points}
+            for key in ("tldr", "executive_summary", "detailed_summary", "key_points")
+        ] + [{"id": "quotes", "entries": points[1:]}]
+        assert {
+            sid
+            for section in report["sections"]
+            for item in section["entries"]
+            for sid in item["segment_ids"]
+        } == set(segments)
+        other = tmp_path / "other-audio.wav"
+        with open_episode_preview(workspace) as (_, audio):
+            assert audio.tell() == 0
+            lock = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(lock)
+            stored.rename(other)
+            stored.write_bytes(b"not a WAV")
+            try:
+                with wave.open(audio, "rb") as playback:
+                    assert playback.getnframes() == 21 * playback.getframerate()
+            finally:
+                other.replace(stored)
+        assert audio.closed
+        lock = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert "already in use" in _call(*preview_args, code=1)
+        finally:
+            os.close(lock)
+        audio_bytes = stored.read_bytes()
+        stored.write_bytes(b"?" + audio_bytes[1:])
+        assert "incorrect content" in _call(*preview_args, code=1)
+        stored.write_bytes(audio_bytes)
+        stored.rename(other)
+        stored.symlink_to(other)
+        assert "cannot safely verify" in _call(*preview_args, code=1)
+        stored.unlink()
+        other.rename(stored)
     note = Path(exported["note"])
     assert note.parent == notes and not exported["reused_note"]
     assert note.name.startswith("Episode-合成單集-") and re.search(r"-[0-9a-f]{64}\.md$", note.name)
@@ -451,6 +531,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
     assert json.loads(_call(*next_step, *destination))["reused_note"]
     final = Path(exported["validated"])
     final.write_bytes(b"private invalid summary sentinel")
+    assert "private invalid summary sentinel" not in _call(*preview_args, code=1)
     blocked = CliRunner().invoke(cli.app, [*next_cloud, *destination], input="y\n")
     assert blocked.exit_code == 0 and "No request sent" in blocked.stderr
     assert json.loads(blocked.stdout)["next"] == "invalid_summary"

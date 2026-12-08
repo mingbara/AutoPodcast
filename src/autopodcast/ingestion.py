@@ -9,6 +9,8 @@ import logging
 import os
 import stat
 import tempfile
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, BinaryIO
@@ -30,10 +32,10 @@ class IngestedFile:
     cleanup_warning: bool = False
 
 
-def _open_regular(path: Path) -> BinaryIO:
+def _open_regular(path: Path, *, dir_fd: int | None = None) -> BinaryIO:
     # O_NONBLOCK prevents a FIFO from hanging before fstat can reject it.
     # O_NOFOLLOW rejects final-component symlinks on supported Linux systems.
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise IngestionError("input must be a regular file")
@@ -43,20 +45,32 @@ def _open_regular(path: Path) -> BinaryIO:
         raise
 
 
-def _verify_existing(path: Path, digest: str, expected_size: int) -> None:
-    try:
-        with _open_regular(path) as stored:
-            size = 0
-            hasher = hashlib.sha256()
-            while chunk := stored.read(_CHUNK_SIZE):
-                size += len(chunk)
-                if size > expected_size:
-                    raise IngestionError("existing stored file has incorrect content")
-                hasher.update(chunk)
-            if size != expected_size or hasher.hexdigest() != digest:
+@contextmanager
+def _open_verified(
+    path: Path, digest: str, expected_size: int, *, dir_fd: int | None = None
+) -> Iterator[BinaryIO]:
+    with ExitStack() as stack:
+        try:
+            stored = stack.enter_context(_open_regular(path, dir_fd=dir_fd))
+            initial = os.fstat(stored.fileno())
+            if initial.st_size != expected_size:
                 raise IngestionError("existing stored file has incorrect content")
-    except OSError as exc:
-        raise IngestionError("cannot safely verify existing stored file") from exc
+            try:
+                verified = _hash_source(stored, expected_size)
+                _check_source(stored, initial, verified[1])
+            except IngestionError:
+                raise IngestionError("existing stored file has incorrect content") from None
+            if verified != (digest, expected_size):
+                raise IngestionError("existing stored file has incorrect content")
+            stored.seek(0)
+        except OSError as exc:
+            raise IngestionError("cannot safely verify existing stored file") from exc
+        yield stored
+
+
+def _verify_existing(path: Path, digest: str, expected_size: int) -> None:
+    with _open_verified(path, digest, expected_size):
+        pass
 
 
 def _check_source(incoming: BinaryIO, initial: os.stat_result, size: int) -> None:
@@ -85,14 +99,33 @@ def _hash_source(
     return hasher.hexdigest(), size
 
 
-def load_stored_audio(data_dir: Path, digest: str, size: int) -> IngestedFile:
-    """Verify a stored copy identified by a trusted local manifest."""
+def _stored_audio_path(data_dir: Path, digest: str) -> Path:
     if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
         raise IngestionError("invalid stored audio digest")
     root = data_dir / "audio"
     if root.is_symlink() or not root.is_dir():
         raise IngestionError("audio storage must be a real directory")
-    path = root / digest
+    return root / digest
+
+
+@contextmanager
+def open_stored_audio(data_dir: Path, digest: str, size: int) -> Iterator[BinaryIO]:
+    """Return the same open descriptor checked by a point-in-time verification."""
+    path = _stored_audio_path(data_dir, digest)
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise IngestionError("audio storage must be a real directory") from None
+    try:
+        with _open_verified(Path(path.name), digest, size, dir_fd=directory) as stored:
+            yield stored
+    finally:
+        os.close(directory)
+
+
+def load_stored_audio(data_dir: Path, digest: str, size: int) -> IngestedFile:
+    """Verify a stored copy identified by a trusted local manifest."""
+    path = _stored_audio_path(data_dir, digest)
     _verify_existing(path, digest, size)
     return IngestedFile(digest, size, path, reused=True)
 
