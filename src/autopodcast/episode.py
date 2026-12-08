@@ -79,7 +79,7 @@ def _path(workspace: Path) -> Path:
 
 
 @contextmanager
-def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[None]:
+def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[int]:
     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
         info = os.fstat(fd)
@@ -90,7 +90,7 @@ def _workspace_lock(path: Path, *, shared: bool = False) -> Iterator[None]:
             fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError:
             raise _WorkspaceBusy("Episode workspace is already in use") from None
-        yield
+        yield fd
     finally:
         os.close(fd)
 

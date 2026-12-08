@@ -41,6 +41,14 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 `podcast-ai episode preview-data ./data/episode-01` is the private, read-only data interface for a future localhost player. It verifies the original transcript, its validated summary and the stored audio hash, then prints versioned JSON with labels, audio identifier and size, raw segments and millisecond bounds, and summary citations. It does not return filesystem paths or audio bytes, start a server, check browser codec support, or write files. Audio verification is point-in-time; the workspace lock protects against cooperating writers, not direct writes to the stored file. The JSON contains transcript and summary text: keep it local and out of Git and logs.
 
+### Local browser design preview
+
+```bash
+podcast-ai episode preview ./data/episode-01 --port 0
+```
+
+Open the full URL printed in the terminal. Pass additional completed workspace paths to show them in the episode list. The preview is read-only and supports local WAV and MP3. It binds to `127.0.0.1` and uses an unguessable URL; treat the full URL as private. Do not expose it through a proxy or port forward. `Ctrl+C` closes the preview. It loads no remote assets, launches no ASR or Codex, and does not write notes.
+
 `episode status` also reports the last locally recorded note path, including whether it is missing or points to a changed file. It does not find moved notes or inspect handwritten content. `not_recorded` means no receipt, including notes exported before this feature; re-exporting a matching note records it without rewriting it.
 
 `episode status` is read-only. Before the transcript is published it reports any verified saved checkpoint windows, not a completion percentage or a check of source PCM. After publication it checks the transcript hash and reports either pending summary preparation or the next summary action, including recovery paths. It does not read audio, render subtitles, export a note, or launch a provider. An active workspace writer causes the status check to stop.

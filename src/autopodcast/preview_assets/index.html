@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AutoPodcast · 聆聽筆記</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead"><div class="brand"><span class="mark" aria-hidden="true">◉</span> AutoPodcast</div><span class="mode"><i></i> 本機唯讀</span></header>
+  <div class="layout">
+    <aside class="library" aria-labelledby="library-title">
+      <p class="eyebrow">LIBRARY</p>
+      <h2 id="library-title">單集</h2>
+      <nav id="episodes" aria-label="單集"></nav>
+      <p class="library-note">只顯示本次選取的單集。</p>
+    </aside>
+    <main>
+      <section class="hero" aria-labelledby="title">
+        <p class="eyebrow" id="show">LISTENING NOTES</p>
+        <h1 id="title">聆聽筆記</h1>
+        <p id="episode-meta"></p>
+        <audio id="player" controls preload="metadata" aria-label="單集播放器"></audio>
+        <p id="status" class="status" role="status"></p>
+      </section>
+      <div class="reading">
+        <section class="summary" aria-labelledby="summary-title">
+          <p class="eyebrow">01 / NOTES</p>
+          <h2 id="summary-title">整集摘要</h2>
+          <p class="hint">點時間標籤，跳到對應音訊與逐字稿。</p>
+          <div id="sections"></div>
+        </section>
+        <section class="transcript" aria-labelledby="transcript-title">
+          <p class="eyebrow">02 / SOURCE</p>
+          <h2 id="transcript-title">原始逐字稿</h2>
+          <p class="hint">時間為轉錄區間，不是逐字對齊。</p>
+          <div id="segments" class="segments" tabindex="0" role="region" aria-label="逐字段落"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

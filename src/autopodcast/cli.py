@@ -23,6 +23,7 @@ from autopodcast.episode_preview import open_episode_preview
 from autopodcast.ingestion import IngestionError, ingest_file
 from autopodcast.json_input import JSONInputError
 from autopodcast.obsidian import export_note
+from autopodcast.preview_server import serve_preview
 from autopodcast.sherpa_backend import RUNTIME_VERSION
 from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
 from autopodcast.summary import SummaryError
@@ -217,6 +218,24 @@ def episode_status_command(workspace: Workspace) -> None:
         typer.echo(f"Episode status failed: {reason}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(json.dumps(report))
+
+
+@episode_app.command("preview")
+def episode_preview_command(
+    workspaces: Annotated[list[Path], typer.Argument(help="Completed local workspaces to show.")],
+    port: Annotated[
+        int, typer.Option(min=0, max=65535, help="Loopback port; 0 picks a free port.")
+    ] = 8765,
+) -> None:
+    """Show selected episodes in a read-only local browser preview."""
+    try:
+        serve_preview(workspaces, port, lambda url: typer.echo(f"Open {url} (Ctrl+C to stop)"))
+    except KeyboardInterrupt:
+        return
+    except (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError) as exc:
+        reason = "Cannot start preview or read workspace" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Episode preview failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
 
 
 @episode_app.command("preview-data")

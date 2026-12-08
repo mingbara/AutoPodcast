@@ -1,5 +1,6 @@
 """Versioned, read-only projection for the localhost episode preview."""
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -99,10 +100,17 @@ def _sections(summary: Summary) -> list[PreviewSection]:
 
 
 @contextmanager
-def open_episode_preview(workspace: Path) -> Iterator[tuple[EpisodePreview, BinaryIO]]:
-    """Read a completed private workspace; retain its shared lock and verified audio handle."""
-    path = _path(workspace)
-    with _workspace_lock(path, shared=True):
+def open_episode_preview(
+    workspace: Path, *, expected_directory: tuple[int, int] | None = None
+) -> Iterator[tuple[EpisodePreview, BinaryIO]]:
+    """Read a completed private workspace through its locked directory descriptor."""
+    with _workspace_lock(_path(workspace), shared=True) as fd:
+        if expected_directory is not None:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != expected_directory:
+                raise EpisodeError("Selected workspace was replaced")
+        # The Linux proc descriptor anchors all subsequent workspace-relative reads.
+        path = Path(f"/proc/self/fd/{fd}")
         identity = _read_identity(path)
         source, receipt = _read_finished_transcript(path, identity)
         try:
