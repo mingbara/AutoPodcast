@@ -218,23 +218,59 @@ def test_map_reduce_partial_resume_and_evidence(
         "reduce-import", task_id, str(response), *common, ok=False
     )
     assert not (root / "validated.json").exists()
+
+    draft = tmp_path / "repaired-reduce.json"
+    repair = ("reduce-repair", task_id, str(response), *common, "--output", str(draft))
+    assert "outside validated map evidence" in call(*repair, "--drop-unmatched", ok=False)
     response.write_text(json.dumps(final, ensure_ascii=False))
+    assert "No quote mismatches" in call(*repair, ok=False)
+    # One quote can be retargeted; the other exists in the transcript but was not sent.
+    candidate = final | {
+        "quotes": [
+            {"quote": "片段0", "segment_ids": ["s1"]},
+            {"quote": "uncited", "segment_ids": ["s0"]},
+            {"quote": "片段2", "segment_ids": ["s2"]},
+        ],
+    }
+    candidate_bytes = json.dumps(candidate, ensure_ascii=False).encode()
+    response.write_bytes(candidate_bytes)
+    evidence = reduced / "evidence.jsonl"
+    before_evidence = evidence.read_bytes()
+    tampered = b"[" + before_evidence[1:]
+    evidence.write_bytes(tampered)
+    assert "differs from validated maps" in call(*repair, "--drop-unmatched", ok=False)
+    assert evidence.read_bytes() == tampered
+    evidence.write_bytes(before_evidence)
+    assert "quotes[1]" in call(*repair, ok=False)
+    assert not draft.exists()
+    args = (*repair[:-1], str(root / "validated.json"), "--drop-unmatched")
+    assert "reserved" in call(*args, ok=False)
+    alias = root / "reduce" / ".." / "validated.json"
+    assert "traversal" in call(*repair[:-1], str(alias), "--drop-unmatched", ok=False)
+    receipt = json.loads(call(*repair, "--drop-unmatched"))
+    assert receipt["reassigned_quotes"] == receipt["dropped_quotes"] == 1
+    expected_repair = final | {"quotes": [final["quotes"][0], candidate["quotes"][2]]}
+    assert json.loads(draft.read_bytes()) == expected_repair
+    assert "already exists" in call(*repair, "--drop-unmatched", ok=False)
+    assert response.read_bytes() == candidate_bytes
+    assert not (root / "validated.json").exists()
+
     reads = 0
 
     def replace_after_read(path: Path, limit: int) -> bytes:
         nonlocal reads
         result = original_read(path, limit)
-        if path == response:
+        if path == draft:
             reads += 1
             altered = dict(final, tldr=[{"text": "changed", "segment_ids": ["unknown"]}])
-            response.write_text(json.dumps(altered))
+            draft.write_text(json.dumps(altered))
         return result
 
     monkeypatch.setattr("autopodcast.map_reduce._read", replace_after_read)
-    output = Path(json.loads(call("reduce-import", task_id, str(response), *common))["validated"])
+    output = Path(json.loads(call("reduce-import", task_id, str(draft), *common))["validated"])
     assert reads == 1
     saved = json.loads(output.read_bytes())
-    assert saved["summary"] == final and saved["locations"][0]["segment_id"] == "s0"
+    assert saved["summary"] == expected_repair and saved["locations"][0]["segment_id"] == "s0"
     assert source.read_bytes() == original
     output.write_bytes(b"private damaged summary sentinel")
     invalid = call(*resume, "--prepare-next", "--export-dir", str(tmp_path))

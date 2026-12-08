@@ -196,7 +196,7 @@ Without either optional flag, the command only reports the next step. It skips v
 Run `podcast-ai episode resume ./data/episode-01`. When `summary.next` is `review_map` or `review_reduce`, `summary.path` identifies a retained response and `summary.recovery` gives a suggested private `draft` path and `import_argv`. The argument lists are commands to run separately; `episode resume` never opens the response, creates a draft, or imports it. Keep the original unchanged.
 
 - **Map:** `repair_argv` runs `summary map-repair` with the workspace, chunk, retained response and draft path already filled in. It only fixes quote citations supported by a unique match. If it cannot repair the reply, edit a separate private copy yourself. Review the draft, then run the `map-import` command in `import_argv`.
-- **Reduce:** Edit a separate private copy at the suggested draft path, then run the `reduce-import` command in `import_argv`. Optionally add `--export-dir ./exports` to export the note after validation.
+- **Reduce:** `repair_argv` runs `summary reduce-repair`, which only retargets a quote if it has one match in the raw evidence included in the revalidated reduce package. Add `--drop-unmatched` to omit optional quotes with no unique match, or edit a separate private copy yourself if the issue is not a quote mismatch. Review the draft, then run `import_argv`. Optionally add `--export-dir ./exports` to export the note after validation. Neither command calls Codex.
 
 All three commands accept the workspace path in place of the task ID with `--workspace`; do not combine it with `--transcript` or `--data-dir`. Explicit task-ID mode still works. No recovery step resends a request or bypasses citation validation.
 
@@ -228,7 +228,7 @@ uv run --locked --offline podcast-ai summary codex-reduce "$TASK_ID" \
 
 Use the same `--data-dir` as `summary prepare` if it was customized. Map approval does not authorize reduce. Check that credits are zero and auto-reload is off before confirming the displayed scope in a terminal. The same writable Codex home and unrestricted host networking described above apply. The command does not retry or replace an existing validated summary.
 
-If validation fails, keep the private `codex-reduce-response-*.json` and use a corrected copy with offline `summary reduce-import --export-dir`. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
+If validation fails, keep the private `codex-reduce-response-*.json`. Use `summary reduce-repair TASK_ID REPLY --transcript TRANSCRIPT --output DRAFT` for quote repair (include the original `--data-dir` if customized), then use the corrected copy with offline `summary reduce-import --export-dir`. Both commands also accept a workspace path in place of `TASK_ID` with `--workspace` and no transcript or data-dir overrides. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
 
 ### Run the next supervised summary step
 

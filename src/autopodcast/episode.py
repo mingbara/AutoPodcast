@@ -228,13 +228,21 @@ def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
             draft,
         ]
         result["import_argv"] = [*prefix, "map-import", *target, draft, "--workspace"]
-        result["notice"] = (
-            "Review the repaired draft before importing it. If quote repair cannot fix the "
-            "response, save a corrected private copy at the draft path instead."
-        )
     else:
+        result["repair_argv"] = [
+            *prefix,
+            "reduce-repair",
+            str(workspace),
+            str(response),
+            "--workspace",
+            "--output",
+            draft,
+        ]
         result["import_argv"] = [*prefix, "reduce-import", str(workspace), draft, "--workspace"]
-        result["notice"] = "Save a corrected private copy at the draft path, then import it."
+    result["notice"] = (
+        "Review the repaired draft before importing it. Use --drop-unmatched only to omit "
+        "optional quotes without a unique match, or save a manually corrected private copy."
+    )
     return result
 
 

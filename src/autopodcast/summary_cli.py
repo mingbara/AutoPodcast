@@ -28,6 +28,7 @@ from autopodcast.map_reduce import (
     map_status,
     reduce_import,
     reduce_prepare,
+    reduce_repair,
     resume_plan,
 )
 from autopodcast.obsidian import check_export_root, export_note
@@ -307,6 +308,39 @@ def reduce_prepare_command(
         return
     typer.echo(
         json.dumps({"package": str(path), "notice": "Contains transcript text; not uploaded."})
+    )
+
+
+@app.command("reduce-repair")
+def reduce_repair_command(
+    task_id: TaskTarget,
+    response: Path,
+    output: Annotated[Path, typer.Option(help="New response copy in a trusted private directory.")],
+    drop_unmatched: Annotated[
+        bool, typer.Option(help="Omit optional quotes with no unique match in the reduce evidence.")
+    ] = False,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Repair reduce quote citations offline for review and separate import."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as (task, original, store):
+            reassigned, dropped = reduce_repair(
+                task, original, store, response, output, drop_unmatched=drop_unmatched
+            )
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps(
+            {
+                "response": str(output),
+                "reassigned_quotes": reassigned,
+                "dropped_quotes": dropped,
+                "notice": "Not imported. Review the copy before running reduce-import.",
+            }
+        )
     )
 
 

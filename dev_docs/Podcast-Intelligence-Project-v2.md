@@ -284,7 +284,7 @@ class CodexProvider:
 - 認證失效：WAITING_FOR_AUTH，通知管理者重新登入；不自動提取憑證。
 - 額度不足：WAITING_FOR_QUOTA，依官方提供的恢復資訊或人工確認再續跑；不得密集輪詢或購買額度。
 - 網路/暫時錯誤：有限次退避重試；未知錯誤先保留診斷並停止；不可將所有非零 exit code 視為額度不足。
-- 無效 JSON 或引用：INVALID_RESPONSE，最多一次受控修正後人工審核。Phase 1 單批模式將通過大小限制、但未通過本機 map 驗證的回應另存為私有未驗證檔。它不算完成；使用者可用 `summary map-repair` 在本機另存修復副本：只在同批有唯一的正規化原文匹配時改引文引用，缺漏或多重匹配預設拒絕，除非明確選擇移除該選填引文。檢視副本後仍須獨立匯入；程式不會重送。`episode resume` 若找到保留的 map 或 reduce 回應，會列出建議的私有副本路徑與離線指令參數；不會讀取回應內容或自行產生副本。`map-repair`、`map-import` 與 `reduce-import` 可用 `--workspace` 選取原任務。Reduce 回應須在私有副本中手動修正，仍須通過原有證據驗證。
+- 無效 JSON 或引用：INVALID_RESPONSE，最多一次受控修正後人工審核。Phase 1 單批模式將通過大小限制、但未通過本機 map 驗證的回應另存為私有未驗證檔。它不算完成；使用者可用 `summary map-repair` 在本機另存修復副本：只在同批有唯一的正規化原文匹配時改引文引用，缺漏或多重匹配預設拒絕，除非明確選擇移除該選填引文。檢視副本後仍須獨立匯入；程式不會重送。`episode resume` 若找到保留的 map 或 reduce 回應，會列出建議的私有副本路徑與離線指令參數；不會讀取回應內容或自行產生副本。`map-repair`、`map-import`、`reduce-repair` 與 `reduce-import` 可用 `--workspace` 選取原任務。`summary reduce-repair` 僅在重新驗證的既有 Reduce 包所附原文證據中尋找唯一匹配；找不到或有多重匹配的選填引文，須明確使用 `--drop-unmatched` 才能移除。它不修改其他摘要內容，不覆寫原始回應，也不自動匯入；副本仍須通過原有證據驗證後才能匯出。
 - 每次執行記錄 CLI 版本、可確認的模型、耗時、exit code、錯誤分類；未知 token usage 保留 null。`summary usage` 可離線分頁查看本機用量收據，不查帳戶也不補發請求。
 
 ## 7. 資料庫設計

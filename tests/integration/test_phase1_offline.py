@@ -354,17 +354,35 @@ def test_episode_workspace_resumes_local_audio_to_note(
         assert mixed["path"] == str(retained) and not saved_map.exists()
         parked_map.rename(saved_map)
         recovery = reviewed["recovery"]
-        assert "repair_argv" not in recovery and not list(notes.iterdir())
+        assert not list(notes.iterdir())
         draft = Path(recovery["draft"])
-        assert not draft.exists() and not (task_dir / "validated.json").exists()
-        draft.write_bytes(original)
+        final = task_dir / "validated.json"
+        assert not draft.exists() and not final.exists()
         import_argv = recovery["import_argv"][1:]
-        invalid = _call(*import_argv, *destination, code=1)
+        invalid = _call(
+            "summary",
+            "reduce-import",
+            str(workspace),
+            str(retained),
+            "--workspace",
+            *destination,
+            code=1,
+        )
         assert "Quote not found" in invalid and "private rejected reduce quote" not in invalid
-        assert not (task_dir / "validated.json").exists() and not list(notes.iterdir())
-        draft.write_bytes(response.read_bytes())
+        repair = recovery["repair_argv"][1:]
+        assert "Do not combine" in _call(*repair, *common[:2], code=1)
+        refused = _call(*repair, code=1)
+        assert "--drop-unmatched" in refused and "private rejected reduce quote" not in refused
+        assert not draft.exists() and not final.exists() and not list(notes.iterdir())
+        receipt = json.loads(_call(*repair, "--drop-unmatched"))
+        assert receipt["reassigned_quotes"] == 0 and receipt["dropped_quotes"] == 1
+        assert not final.exists() and not list(notes.iterdir())
+        assert draft.stat().st_mode & 0o777 == 0o600 and retained.read_bytes() == original
         exported = json.loads(_call(*import_argv, *destination))
         assert retained.read_bytes() == original
+        assert json.loads(final.read_bytes())["summary"] == rejected | {
+            "quotes": rejected["quotes"][1:]
+        }
     else:
 
         class FakeReduce:

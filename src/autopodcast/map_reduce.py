@@ -313,12 +313,22 @@ def map_repair(
     _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
     chunk_transcript = parts[chunk][0]
     summary = _parse(Summary, _read(response, _MAP_LIMIT))
-    if len(summary.quotes) * len(chunk_transcript.segments) > 1_000_000:
-        raise SummaryError("Quote repair exceeds the search limit")
     # Reject invalid identity, coverage and all non-quote citations before attempting repair.
     manifest = _map_manifest(manifest, chunk)
     resolve(manifest, summary.model_copy(update={"quotes": []}), chunk_transcript)
-    sources = {s.id: _normal(s.raw_text) for s in chunk_transcript.segments}
+    sources = {s.id: s.raw_text for s in chunk_transcript.segments}
+    repaired, reassigned, dropped = _repair_quotes(summary, sources, "this chunk", drop_unmatched)
+    resolve(manifest, repaired, chunk_transcript)
+    _write_repaired(output, repaired)
+    return reassigned, dropped
+
+
+def _repair_quotes(
+    summary: Summary, sources: dict[str, str], scope: str, drop_unmatched: bool
+) -> tuple[Summary, int, int]:
+    if len(summary.quotes) * len(sources) > 1_000_000:
+        raise SummaryError("Quote repair exceeds the search limit")
+    sources = {sid: _normal(raw) for sid, raw in sources.items()}
     repaired: list[Quote] = []
     unresolved: list[int] = []
     reassigned = 0
@@ -335,24 +345,27 @@ def map_repair(
             unresolved.append(index)
     if unresolved and not drop_unmatched:
         raise SummaryError(
-            f"quotes[{unresolved[0]}] has no unique match in this chunk; "
+            f"quotes[{unresolved[0]}] has no unique match in {scope}; "
             f"{len(unresolved)} unresolved. Review manually or use --drop-unmatched"
         )
     if not reassigned and not unresolved:
         raise SummaryError("No quote mismatches found; no copy written")
-    summary = summary.model_copy(update={"quotes": repaired})
-    resolve(manifest, summary, chunk_transcript)
+    return summary.model_copy(update={"quotes": repaired}), reassigned, len(unresolved)
+
+
+def _write_repaired(output: Path, summary: Summary, *, reserved: Path | None = None) -> None:
     payload = _json(summary.model_dump()).removesuffix(b"\n")
     if len(payload) > _MAP_LIMIT:
         raise SummaryError("Repaired response exceeds the response limit")
     output = output.absolute()
     if ".." in output.parts or any(p.is_symlink() for p in output.parents):
         raise SummaryError("Repair output path must not use symlinks or traversal")
+    if reserved is not None and output.parent.resolve() / output.name == reserved:
+        raise SummaryError("Repair output is reserved for a validated summary; use another path")
     try:
         publish_new_file(output, payload)
     except FileExistsError:
         raise SummaryError("Repair output already exists") from None
-    return reassigned, len(unresolved)
 
 
 def _reduce_files(task: Path, manifest: Manifest, transcript: Transcript) -> dict[str, bytes]:
@@ -428,11 +441,44 @@ def reduce_import(
     files = _reduce_files(task, manifest, transcript)
     if sent_files is not None and files != sent_files:
         raise SummaryError("Reduce inputs changed after the request was prepared")
+    allowed = _issued_reduce_evidence(task, files)
+    summary = _parse(Summary, _read(response, _MAP_LIMIT))
+    return _publish_validated(task, _resolve_reduce(manifest, summary, transcript, allowed))
+
+
+def _issued_reduce_evidence(task: Path, files: dict[str, bytes]) -> set[str]:
     if not os.path.lexists(task / "reduce") or not _equal_package(task / "reduce", files):
         raise SummaryError("Reduce package missing or differs from validated maps")
-    summary = _parse(Summary, _read(response, _MAP_LIMIT))
+    return {json.loads(line)["segment_id"] for line in files["evidence.jsonl"].splitlines()}
+
+
+def _resolve_reduce(
+    manifest: Manifest, summary: Summary, transcript: Transcript, allowed: set[str]
+) -> ValidatedSummary:
     checked = resolve(manifest, summary, transcript)
-    allowed = {json.loads(line)["segment_id"] for line in files["evidence.jsonl"].splitlines()}
     if any(loc.segment_id not in allowed for loc in checked.locations):
         raise SummaryError("Reduce result cites a segment outside validated map evidence")
-    return _publish_validated(task, checked)
+    return checked
+
+
+def reduce_repair(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    response: Path,
+    output: Path,
+    *,
+    drop_unmatched: bool = False,
+) -> tuple[int, int]:
+    """Write a new response copy checked against the issued reduce evidence only."""
+    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    allowed = _issued_reduce_evidence(task, _reduce_files(task, manifest, transcript))
+    summary = _parse(Summary, _read(response, _MAP_LIMIT))
+    _resolve_reduce(manifest, summary.model_copy(update={"quotes": []}), transcript, allowed)
+    sources = {s.id: s.raw_text for s in transcript.segments if s.id in allowed}
+    repaired, reassigned, dropped = _repair_quotes(
+        summary, sources, "validated map evidence", drop_unmatched
+    )
+    _resolve_reduce(manifest, repaired, transcript, allowed)
+    _write_repaired(output, repaired, reserved=task.resolve() / "validated.json")
+    return reassigned, dropped
