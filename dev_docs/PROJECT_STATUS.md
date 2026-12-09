@@ -26,6 +26,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Repository housekeeping — local agent tooling.** Git now ignores the repository-root `.agent/` and `.agents/` directories. `git check-ignore` confirmed both paths match and `skills-lock.json` is unaffected. `make check` passed (444 passed, one skipped and nine deselected). No CLI or UI implementation changed in this commit.
+
+### Previous read-only preview data
+
 **Phase 1 — read-only data for the localhost preview.** `episode preview-data WORKSPACE` verifies a completed workspace's transcript, original validated summary, and stored audio and emits an explicit v1 projection: labels, content-addressed audio identity and size, raw segment windows, and summary sections with citation IDs. It returns no host-path fields, does not mutate the workspace, and rejects missing or damaged prerequisites. A local consumer can read from the same verified audio descriptor under the shared workspace lock. This is point-in-time verification for trusted local workspaces, not protection against direct in-place writes. No HTTP server or browser UI is included; the next milestone is the local list, player, transcript and citation jumps.
 
 The locked Sherpa environment check, `make static` and 25 targeted offline tests passed. Independent review requested stable nested projections, a no-follow directory descriptor and stronger lock, read-only and audio-descriptor tests; these were addressed and re-review found no material issues. `make test` and `make check` each reported 444 passed, one skipped and nine deselected. A local read of an existing completed workspace resolved all 150 citation references to 22 saved segments with positive windows within the MP3's declared duration. No podcast was retranscribed or uploaded, and no browser playback or semantic/timestamp accuracy was verified.
