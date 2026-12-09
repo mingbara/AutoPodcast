@@ -3,42 +3,93 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17172a">
   <title>AutoPodcast · 聆聽筆記</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="masthead"><div class="brand"><span class="mark" aria-hidden="true">◉</span> AutoPodcast</div><span class="mode"><i></i> 本機唯讀</span></header>
-  <div class="layout">
-    <aside class="library" aria-labelledby="library-title">
-      <p class="eyebrow">LIBRARY</p>
-      <h2 id="library-title">單集</h2>
-      <nav id="episodes" aria-label="單集"></nav>
-      <p class="library-note">只顯示本次選取的單集。</p>
-    </aside>
-    <main>
-      <section class="hero" aria-labelledby="title">
-        <p class="eyebrow" id="show">LISTENING NOTES</p>
-        <h1 id="title">聆聽筆記</h1>
-        <p id="episode-meta"></p>
-        <audio id="player" controls preload="metadata" aria-label="單集播放器"></audio>
-        <p id="status" class="status" role="status"></p>
-      </section>
-      <div class="reading">
-        <section class="summary" aria-labelledby="summary-title">
-          <p class="eyebrow">01 / NOTES</p>
-          <h2 id="summary-title">整集摘要</h2>
-          <p class="hint">點時間標籤，跳到對應音訊與逐字稿。</p>
-          <div id="sections"></div>
-        </section>
-        <section class="transcript" aria-labelledby="transcript-title">
-          <p class="eyebrow">02 / SOURCE</p>
-          <h2 id="transcript-title">原始逐字稿</h2>
-          <p class="hint">時間為轉錄區間，不是逐字對齊。</p>
-          <div id="segments" class="segments" tabindex="0" role="region" aria-label="逐字段落"></div>
-        </section>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="34" height="34" rx="11"/>
+          <path d="M10 18h3l2.5-6 4 13 2.5-7h4"/>
+        </svg>
+        <span>AutoPodcast</span>
       </div>
-    </main>
-  </div>
+      <span class="mode"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>本機唯讀</span>
+    </div>
+  </header>
+  <main class="frame">
+    <nav class="library" aria-label="單集列表">
+      <span class="library-label">單集</span>
+      <div id="episodes" class="episode-list"></div>
+    </nav>
+    <section class="studio" aria-labelledby="title">
+      <div class="studio-copy">
+        <p class="show" id="show">聆聽筆記</p>
+        <h1 id="title">聆聽筆記</h1>
+        <p id="episode-meta" class="meta"></p>
+      </div>
+      <svg class="art" viewBox="0 0 360 203" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="ribbon" x1="34" y1="140" x2="327" y2="64" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#a89aff"/><stop offset=".57" stop-color="#e6b5ff"/><stop offset="1" stop-color="#ffc2a2"/>
+          </linearGradient>
+        </defs>
+        <circle class="art-orbit" cx="190" cy="103" r="89"/><circle class="art-orbit inner" cx="190" cy="103" r="67"/>
+        <circle class="art-orbit inner" cx="190" cy="103" r="45"/>
+        <path class="art-grid" d="M28 103h304M190 10v186"/>
+        <g stroke="url(#ribbon)" stroke-width="1.5" stroke-linecap="round">
+          <path opacity=".23" d="M27 125C61 111 79 164 115 147s46-98 76-91 47 86 74 69 30-71 67-74"/>
+          <path opacity=".41" d="M27 120C61 110 81 153 116 141s47-89 76-82 47 76 73 60 32-63 67-66"/>
+          <path opacity=".63" d="M27 114C62 109 81 144 116 133s48-78 76-71 48 65 74 51 31-55 66-58"/>
+          <path d="M27 108C63 106 81 134 116 124s49-65 76-57 50 53 75 39 31-47 65-48"/>
+          <path opacity=".64" d="M27 102C64 103 82 124 117 116s48-53 76-44 50 41 75 27 31-39 64-39"/>
+          <path opacity=".38" d="M27 96C64 101 83 115 118 110s49-41 76-33 50 29 74 16 32-32 64-31"/>
+          <path opacity=".2" d="M27 90C64 98 83 106 118 103s50-29 77-22 50 17 74 7 32-26 63-24"/>
+        </g>
+        <circle cx="116" cy="124" r="3" fill="#b9a8ff"/><circle cx="267" cy="106" r="3" fill="#ffc2a2"/>
+        <path class="art-grid" d="M30 170h12m-6-6v12m281-18h12m-6-6v12M45 54h12m-6-6v12"/>
+      </svg>
+      <div class="transport" aria-label="單集播放器" role="group">
+        <audio id="player" preload="metadata" hidden></audio>
+        <button id="play-toggle" type="button" class="play-toggle" aria-label="播放" disabled>
+          <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5 19 12 8 18.5z"/></svg>
+          <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>
+        </button>
+        <div class="transport-track">
+          <label class="sr-only" for="seek">播放位置</label>
+          <input id="seek" type="range" min="0" max="0" value="0" step="0.1" disabled>
+          <div class="timecode" aria-hidden="true"><span id="elapsed">00:00</span><span id="duration">--:--</span></div>
+        </div>
+        <div class="volume-controls">
+          <button id="mute-toggle" type="button" class="mute-toggle" aria-label="靜音" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9v6h4l4 3V6L8 9H4z"/><path class="volume-wave" d="M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/><path class="volume-slash" d="m16 10 4 4m0-4-4 4"/></svg>
+          </button>
+          <label class="sr-only" for="volume">音量</label>
+          <input id="volume" type="range" min="0" max="100" value="100" step="5" disabled>
+        </div>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+    <div class="reading">
+      <section class="summary" aria-labelledby="summary-title">
+        <header class="reading-header">
+          <h2 id="summary-title">整集摘要</h2>
+          <p class="hint">點一下時間，就能回到原文和音訊。</p>
+        </header>
+        <div id="sections" class="section-list"></div>
+      </section>
+      <section class="transcript" aria-labelledby="transcript-title">
+        <header class="reading-header">
+          <h2 id="transcript-title">原始逐字稿</h2>
+          <p class="hint">時間標示轉錄區間，不是逐字時間。</p>
+        </header>
+        <div id="segments" class="segments" tabindex="0" role="region" aria-label="逐字段落"></div>
+      </section>
+    </div>
+  </main>
 </body>
 </html>

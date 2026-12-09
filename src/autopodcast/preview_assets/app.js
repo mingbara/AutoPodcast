@@ -2,6 +2,10 @@
 
 const $ = (id) => document.getElementById(id);
 const player = $("player");
+const play = $("play-toggle");
+const mute = $("mute-toggle");
+const seek = $("seek");
+const volume = $("volume");
 const names = new Map(Object.entries({
   tldr: "速讀", executive_summary: "摘要", detailed_summary: "詳細整理",
   key_points: "重點", references: "參考", critical_analysis: "分析",
@@ -27,21 +31,84 @@ function clock(ms) {
   return (hours ? `${hours}:` : "") + `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
 }
 
-function applySeek() {
-  if (player.readyState < 1 || pendingSeek === null) return;
-  player.currentTime = pendingSeek;
-  pendingSeek = null;
-  $("status").textContent = "";
+function syncTransport() {
+  const duration = Number.isFinite(player.duration) && player.readyState >= 1 ? player.duration : 0;
+  const time = duration ? Math.min(player.currentTime, duration) : 0;
+  const playing = !player.paused && !player.ended;
+  play.disabled = !player.hasAttribute("src") || Boolean(player.error);
+  seek.disabled = play.disabled || !duration;
+  mute.disabled = play.disabled;
+  volume.disabled = play.disabled;
+  volume.value = String(Math.round(player.volume * 100));
+  play.classList.toggle("is-playing", playing);
+  play.setAttribute("aria-label", playing ? "暫停" : "播放");
+  mute.setAttribute("aria-pressed", String(player.muted));
+  seek.max = String(duration);
+  seek.value = String(time);
+  const elapsed = clock(time * 1000);
+  const end = duration ? clock(duration * 1000) : "--:--";
+  $("elapsed").textContent = elapsed;
+  $("duration").textContent = end;
+  seek.setAttribute("aria-valuetext", `${elapsed}，總長 ${end}`);
 }
-player.addEventListener("loadedmetadata", applySeek);
+
+function applySeek() {
+  if (player.readyState < 1 || !Number.isFinite(player.duration) || pendingSeek === null) return;
+  player.currentTime = Math.min(pendingSeek, player.duration);
+  pendingSeek = null;
+  syncTransport();
+}
+
+for (const event of ["durationchange", "timeupdate", "play", "pause", "ended", "volumechange", "emptied"]) {
+  player.addEventListener(event, syncTransport);
+}
+player.addEventListener("loadedmetadata", () => {
+  applySeek();
+  syncTransport();
+});
 player.addEventListener("error", () => {
-  if (player.hasAttribute("src")) $("status").textContent = "無法播放此音訊。請確認瀏覽器支援此格式。";
+  syncTransport();
+  if (player.hasAttribute("src")) $("status").textContent = "無法載入音訊。請重選單集，或重新開啟預覽。";
+});
+play.addEventListener("click", async () => {
+  if (!player.paused && !player.ended) {
+    player.pause();
+    return;
+  }
+  const current = generation;
+  try {
+    await player.play();
+    if (current === generation) $("status").textContent = "";
+  } catch (error) {
+    if (current === generation && error.name !== "AbortError") {
+      $("status").textContent = "無法開始播放。請重選單集後再試。";
+    }
+  }
+});
+mute.addEventListener("click", () => { player.muted = !player.muted; });
+volume.addEventListener("input", () => {
+  player.volume = Number(volume.value) / 100;
+  if (player.volume > 0) player.muted = false;
+});
+seek.addEventListener("input", () => {
+  if (!seek.disabled) player.currentTime = Number(seek.value);
+});
+seek.addEventListener("keydown", (event) => {
+  const change = {ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30};
+  if (seek.disabled || !Object.hasOwn(change, event.key)) return;
+  event.preventDefault();
+  player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + change[event.key]));
+  syncTransport();
 });
 
 function jump(segment, highlight) {
-  if (selected) selected.classList.remove("active");
+  if (selected) {
+    selected.classList.remove("active");
+    selected.querySelector("button").removeAttribute("aria-current");
+  }
   selected = highlight;
   selected.classList.add("active");
+  selected.querySelector("button").setAttribute("aria-current", "location");
   selected.scrollIntoView({block: "nearest"});
   pendingSeek = segment.start_ms / 1000;
   applySeek();
@@ -69,10 +136,11 @@ async function openEpisode(episode, button, title) {
   player.pause();
   player.removeAttribute("src");
   player.load();
+  syncTransport();
   for (const tab of $("episodes").children) tab.removeAttribute("aria-current");
   button.setAttribute("aria-current", "true");
   $("title").textContent = title;
-  $("show").textContent = episode.show || "LISTENING NOTES";
+  $("show").textContent = episode.show || "聆聽筆記";
   $("status").textContent = "正在讀取本機資料…";
   $("episode-meta").textContent = "";
   $("segments").replaceChildren();
@@ -104,18 +172,21 @@ async function openEpisode(episode, button, title) {
         }
         article.append(node("p", entry.text));
         if (entry.ai_context) article.append(node("p", `AI 補充：${entry.ai_context}`, "annotation"));
+        const citations = node("div", "", "citations");
         for (const id of entry.segment_ids) {
           const {segment, row} = references.get(id);
-          article.append(timestamp(segment, () => jump(segment, row)));
+          citations.append(timestamp(segment, () => jump(segment, row)));
         }
+        article.append(citations);
         section.append(article);
       }
       notes.append(section);
     }
     $("segments").replaceChildren(transcript);
     $("sections").replaceChildren(notes);
-    $("episode-meta").textContent = `${data.segments.length} 段逐字稿 · 引用連回原文`;
+    $("episode-meta").textContent = `${data.segments.length} 段逐字稿`;
     player.src = path + "audio";
+    syncTransport();
     $("status").textContent = "";
   } catch {
     if (fresh === generation) $("status").textContent = "無法讀取這集。請確認工作區已完成且未被其他指令鎖住。";
@@ -127,9 +198,11 @@ async function start() {
     const episodes = await json("episodes.json");
     for (const episode of episodes) {
       const title = episode.title || `單集 ${episode.id + 1}`;
-      const button = node("button", title, "episode-button");
+      const button = node("button", "", "episode-button");
       button.type = "button";
-      if (episode.show) button.append(node("small", episode.show));
+      const number = node("span", String(episode.id + 1).padStart(2, "0"), "episode-no");
+      number.setAttribute("aria-hidden", "true");
+      button.append(number, node("span", title, "episode-name"));
       button.addEventListener("click", () => openEpisode(episode, button, title));
       $("episodes").append(button);
     }
