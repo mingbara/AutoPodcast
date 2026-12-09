@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from autopodcast.artifacts import rename_new_directory
 from autopodcast.cli import app
-from autopodcast.map_reduce import _reduce_files
-from autopodcast.summary_tasks import _load_task
-from autopodcast.summary_tasks import _read as original_read
+from autopodcast.storage.artifacts import rename_new_directory
+from autopodcast.summaries.map_reduce import _reduce_files
+from autopodcast.summaries.summary_tasks import _load_task
+from autopodcast.summaries.summary_tasks import _read as original_read
 
 
 def call(*args: str, ok: bool = True) -> str:

@@ -11,16 +11,16 @@ from typing import Any, cast
 
 import pytest
 
-import autopodcast.asr as asr
-from autopodcast.asr import (
+import autopodcast.speech.asr as asr
+from autopodcast.media.audio import decode_pcm
+from autopodcast.speech.asr import (
     ASRBackendError,
     ASRInputError,
     ASRResultError,
     ASRSegment,
     transcribe_pcm,
 )
-from autopodcast.audio import decode_pcm
-from autopodcast.transcript import Transcript
+from autopodcast.speech.transcript import Transcript
 
 
 @dataclass

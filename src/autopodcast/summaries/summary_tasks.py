@@ -13,10 +13,15 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
-from autopodcast.artifacts import publish_new_directory, publish_new_file
-from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
-from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
-from autopodcast.transcript import Transcript
+from autopodcast.speech.transcript import Transcript
+from autopodcast.storage.artifacts import publish_new_directory, publish_new_file
+from autopodcast.storage.json_input import (
+    TRANSCRIPT_JSON_LIMIT,
+    JSONInputError,
+    parse_json,
+    read_bounded,
+)
+from autopodcast.summaries.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 
 _RESPONSE_LIMIT = 512 * 1024
 _VALIDATED_LIMIT = 12 * 1024 * 1024

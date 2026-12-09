@@ -14,8 +14,8 @@ from typing import Any, cast
 
 import pytest
 
-import autopodcast.audio as audio_module
-from autopodcast.audio import AudioError, decode_pcm
+import autopodcast.media.audio as audio_module
+from autopodcast.media.audio import AudioError, decode_pcm
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux audio decoder")
 

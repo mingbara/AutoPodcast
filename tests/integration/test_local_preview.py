@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from autopodcast.asr import ASRSegment
-from autopodcast.episode import advance_episode, create_workspace
-from autopodcast.map_reduce import map_import, reduce_import, reduce_prepare
+from autopodcast.episodes.episode import advance_episode, create_workspace
 from autopodcast.preview_server import PreviewServer, _media_type, _range
+from autopodcast.speech.asr import ASRSegment
+from autopodcast.summaries.map_reduce import map_import, reduce_import, reduce_prepare
 
 
 class DemoASR:

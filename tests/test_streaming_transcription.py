@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-import autopodcast.audio as audio
-import autopodcast.transcription as transcription
-from autopodcast.asr import ASRBackendError, ASRResultError, ASRSegment
-from autopodcast.audio import AudioError, decode_pcm, decode_pcm_chunks
-from autopodcast.transcript import Transcript
-from autopodcast.transcription import transcribe_file
+import autopodcast.media.audio as audio
+import autopodcast.speech.transcription as transcription
+from autopodcast.media.audio import AudioError, decode_pcm, decode_pcm_chunks
+from autopodcast.speech.asr import ASRBackendError, ASRResultError, ASRSegment
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.transcription import transcribe_file
 
 
 def sparse_wav(path: Path, pcm_bytes: int) -> None:

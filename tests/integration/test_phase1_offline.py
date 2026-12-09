@@ -16,14 +16,14 @@ import pytest
 from typer.testing import CliRunner
 
 import autopodcast.cli as cli
-import autopodcast.codex_provider as codex_provider
-import autopodcast.episode as episode
-import autopodcast.summary_cli as summary_cli
-from autopodcast.asr import ASRBackendError, ASRSegment
-from autopodcast.codex_provider import Settings
-from autopodcast.codex_usage import Execution, TokenCounts
-from autopodcast.episode_labels import FILENAME as DISPLAY_FILE
-from autopodcast.episode_preview import open_episode_preview
+import autopodcast.codex.codex_provider as codex_provider
+import autopodcast.commands.summary_cli as summary_cli
+import autopodcast.episodes.episode as episode
+from autopodcast.codex.codex_provider import Settings
+from autopodcast.codex.codex_usage import Execution, TokenCounts
+from autopodcast.episodes.episode_labels import FILENAME as DISPLAY_FILE
+from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.speech.asr import ASRBackendError, ASRSegment
 
 # Each window's text fits the byte budget alone; together they require two chunks.
 EXCERPTS = ("合成內容：本機音訊。", "Synthetic evidence: local export.")

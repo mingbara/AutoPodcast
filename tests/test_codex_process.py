@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from autopodcast.codex_process import ProcessError, ProcessFailure, run_bounded
+from autopodcast.codex.codex_process import ProcessError, ProcessFailure, run_bounded
 
 
 @pytest.fixture

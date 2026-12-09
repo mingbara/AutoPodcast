@@ -11,9 +11,9 @@ from typing import IO, BinaryIO
 import pytest
 from typer.testing import CliRunner
 
-import autopodcast.ingestion as ingestion
+import autopodcast.media.ingestion as ingestion
 from autopodcast.cli import app
-from autopodcast.ingestion import IngestionError, ingest_file
+from autopodcast.media.ingestion import IngestionError, ingest_file
 
 
 def test_repeat_import_succeeds_without_temporary_space(

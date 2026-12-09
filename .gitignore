@@ -11,6 +11,10 @@ build/
 dist/
 *.egg-info/
 
+# Local agent tooling
+/.agent/
+/.agents/
+
 # Local configuration and generated or sensitive data
 .env
 .env.*

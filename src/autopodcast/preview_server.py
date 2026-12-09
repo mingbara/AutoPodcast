@@ -13,11 +13,11 @@ from pathlib import Path
 from threading import BoundedSemaphore
 from typing import BinaryIO
 
-from autopodcast.episode import EpisodeError
-from autopodcast.episode_preview import open_episode_preview
-from autopodcast.ingestion import IngestionError
-from autopodcast.json_input import JSONInputError
-from autopodcast.summary import SummaryError
+from autopodcast.episodes.episode import EpisodeError
+from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.media.ingestion import IngestionError
+from autopodcast.storage.json_input import JSONInputError
+from autopodcast.summaries.summary import SummaryError
 
 _ERRORS = (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError)
 _ASSETS = {

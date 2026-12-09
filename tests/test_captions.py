@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from autopodcast.captions import render_srt, render_vtt
-from autopodcast.transcript import Transcript
+from autopodcast.speech.captions import render_srt, render_vtt
+from autopodcast.speech.transcript import Transcript
 
 
 @pytest.fixture

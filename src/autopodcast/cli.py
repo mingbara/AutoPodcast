@@ -7,10 +7,10 @@ from typing import Annotated
 
 import typer
 
-from autopodcast.asr import ASRBackend, ASRError, transcribe_pcm
-from autopodcast.audio import AudioError
-from autopodcast.checkpoint import CheckpointError, checkpoint_status
-from autopodcast.episode import (
+from autopodcast.commands.summary_cli import app as summary_app
+from autopodcast.commands.summary_cli import summarize_next_command
+from autopodcast.commands.test_data_cli import test_data
+from autopodcast.episodes.episode import (
     EpisodeError,
     advance_episode,
     create_workspace,
@@ -18,25 +18,25 @@ from autopodcast.episode import (
     list_episodes,
     rename_episode,
 )
-from autopodcast.episode import Model as EpisodeModel
-from autopodcast.episode_preview import open_episode_preview
-from autopodcast.ingestion import IngestionError, ingest_file
-from autopodcast.json_input import JSONInputError
-from autopodcast.obsidian import export_note
+from autopodcast.episodes.episode import Model as EpisodeModel
+from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.exports.obsidian import export_note
+from autopodcast.media.audio import AudioError
+from autopodcast.media.ingestion import IngestionError, ingest_file
 from autopodcast.preview_server import serve_preview
-from autopodcast.sherpa_backend import RUNTIME_VERSION
-from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
-from autopodcast.summary import SummaryError
-from autopodcast.summary_cli import app as summary_app
-from autopodcast.summary_cli import summarize_next_command
-from autopodcast.test_data_cli import test_data
-from autopodcast.transcription import (
+from autopodcast.speech.asr import ASRBackend, ASRError, transcribe_pcm
+from autopodcast.speech.checkpoint import CheckpointError, checkpoint_status
+from autopodcast.speech.sherpa_backend import RUNTIME_VERSION
+from autopodcast.speech.subtitle_files import SubtitleFileError, write_subtitles
+from autopodcast.speech.transcription import (
     TranscriptionOutputError,
     check_output_path,
     transcribe_file_with_info,
 )
-from autopodcast.whisper_asr import WhisperSmallBackend
-from autopodcast.xasr import XASRBackend
+from autopodcast.speech.whisper_asr import WhisperSmallBackend
+from autopodcast.speech.xasr import XASRBackend
+from autopodcast.storage.json_input import JSONInputError
+from autopodcast.summaries.summary import SummaryError
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)

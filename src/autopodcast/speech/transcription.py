@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from autopodcast.artifacts import publish_new_file
-from autopodcast.asr import (
+from autopodcast.media.audio import AudioError, decode_pcm_chunks
+from autopodcast.media.ingestion import IngestedFile, ingest_file
+from autopodcast.speech.asr import (
     MAX_SEGMENTS,
     MAX_TRANSCRIPT_CHARS,
     ASRBackend,
@@ -18,10 +19,9 @@ from autopodcast.asr import (
     ASRSegment,
     transcribe_pcm,
 )
-from autopodcast.audio import AudioError, decode_pcm_chunks
-from autopodcast.checkpoint import Checkpoint, CheckpointError
-from autopodcast.ingestion import IngestedFile, ingest_file
-from autopodcast.transcript import Transcript, TranscriptSegment
+from autopodcast.speech.checkpoint import Checkpoint, CheckpointError
+from autopodcast.speech.transcript import Transcript, TranscriptSegment
+from autopodcast.storage.artifacts import publish_new_file
 
 _LOG = logging.getLogger(__name__)
 

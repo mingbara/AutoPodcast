@@ -6,8 +6,8 @@ import pytest
 from typer.testing import CliRunner
 
 from autopodcast.cli import app
-from autopodcast.codex_usage import TokenCounts, UsageAttempt, completed_usage, estimate
-from autopodcast.summary_tasks import prepare
+from autopodcast.codex.codex_usage import TokenCounts, UsageAttempt, completed_usage, estimate
+from autopodcast.summaries.summary_tasks import prepare
 
 
 def event(**updates: object) -> bytes:

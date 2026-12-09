@@ -13,13 +13,13 @@ from typing import Any, cast
 import pytest
 from pydantic import ValidationError
 
-from autopodcast.audio import decode_pcm
-from autopodcast.dataset_evaluation import score
-from autopodcast.dataset_http import DatasetError
-from autopodcast.dataset_sync import read_lock, require_approved
-from autopodcast.ingestion import ingest_file
-from autopodcast.test_data import PROJECT, Entry, Lock, Manifest, Store, load_config
-from autopodcast.transcript import Transcript, TranscriptSegment
+from autopodcast.datasets.dataset_evaluation import score
+from autopodcast.datasets.dataset_http import DatasetError
+from autopodcast.datasets.dataset_sync import read_lock, require_approved
+from autopodcast.datasets.test_data import PROJECT, Entry, Lock, Manifest, Store, load_config
+from autopodcast.media.audio import decode_pcm
+from autopodcast.media.ingestion import ingest_file
+from autopodcast.speech.transcript import Transcript, TranscriptSegment
 
 pytestmark = pytest.mark.dataset
 

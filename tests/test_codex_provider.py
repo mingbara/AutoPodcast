@@ -9,14 +9,20 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-import autopodcast.codex_provider as codex_provider
-import autopodcast.summary_cli as summary_cli
+import autopodcast.codex.codex_provider as codex_provider
+import autopodcast.commands.summary_cli as summary_cli
 from autopodcast.cli import app
-from autopodcast.codex_process import ProcessError, ProcessFailure
-from autopodcast.codex_process import run_bounded as real_run_bounded
-from autopodcast.codex_provider import CodexCancelled, CodexError, LocalCodex, Settings, run_map
-from autopodcast.codex_usage import UsageAttempt
-from autopodcast.summary_tasks import prepare
+from autopodcast.codex.codex_process import ProcessError, ProcessFailure
+from autopodcast.codex.codex_process import run_bounded as real_run_bounded
+from autopodcast.codex.codex_provider import (
+    CodexCancelled,
+    CodexError,
+    LocalCodex,
+    Settings,
+    run_map,
+)
+from autopodcast.codex.codex_usage import UsageAttempt
+from autopodcast.summaries.summary_tasks import prepare
 
 
 @pytest.fixture

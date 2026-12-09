@@ -13,8 +13,8 @@ from markdown_it import MarkdownIt
 from typer.testing import CliRunner
 
 import autopodcast.cli as cli
-from autopodcast.asr import ASRSegment
-from autopodcast.episode_labels import FILENAME as DISPLAY_FILE
+from autopodcast.episodes.episode_labels import FILENAME as DISPLAY_FILE
+from autopodcast.speech.asr import ASRSegment
 
 
 @dataclass(frozen=True)

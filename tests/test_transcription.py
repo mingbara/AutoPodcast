@@ -11,11 +11,11 @@ import pytest
 from typer.testing import CliRunner
 
 import autopodcast.cli as cli
-import autopodcast.transcription as transcription
-from autopodcast.asr import ASRBackendError, ASRResultError, ASRSegment
-from autopodcast.audio import AudioError
-from autopodcast.transcript import Transcript
-from autopodcast.transcription import TranscriptionOutputError, transcribe_file
+import autopodcast.speech.transcription as transcription
+from autopodcast.media.audio import AudioError
+from autopodcast.speech.asr import ASRBackendError, ASRResultError, ASRSegment
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.transcription import TranscriptionOutputError, transcribe_file
 
 
 class FakeBackend:

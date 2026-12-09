@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from autopodcast.sherpa_backend import WindowedSherpaBackend
+from autopodcast.speech.sherpa_backend import WindowedSherpaBackend
 
 MODEL_ID = "sherpa-onnx/x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03"
 MODEL_FILES = {

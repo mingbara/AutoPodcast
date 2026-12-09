@@ -7,8 +7,8 @@ import pytest
 from typer.testing import CliRunner
 
 from autopodcast.cli import app
-from autopodcast.map_reduce import map_import, map_prepare
-from autopodcast.summary_tasks import prepare
+from autopodcast.summaries.map_reduce import map_import, map_prepare
+from autopodcast.summaries.summary_tasks import prepare
 
 
 def test_tree_reuses_completed_nodes_and_cannot_expand_child_evidence(

@@ -8,7 +8,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from autopodcast.asr import ASRBackendError, ASRSegment
+from autopodcast.speech.asr import ASRBackendError, ASRSegment
 
 RUNTIME_VERSION = "1.13.8"
 _SAMPLE_RATE = 16_000

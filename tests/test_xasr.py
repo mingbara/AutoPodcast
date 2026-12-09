@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-import autopodcast.sherpa_backend as sherpa_backend
-import autopodcast.whisper_asr as whisper
-import autopodcast.xasr as xasr
-from autopodcast.asr import ASRBackendError, transcribe_pcm
+import autopodcast.speech.sherpa_backend as sherpa_backend
+import autopodcast.speech.whisper_asr as whisper
+import autopodcast.speech.xasr as xasr
 from autopodcast.cli import app
+from autopodcast.speech.asr import ASRBackendError, transcribe_pcm
 
 
 def fake_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adapter: str = "xasr") -> None:

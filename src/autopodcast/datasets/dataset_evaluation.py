@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TypedDict
 
-from autopodcast.test_data import scripts_in
+from autopodcast.datasets.test_data import scripts_in
 
 _HAN = r"\u3400-\u9fff\U00020000-\U000323af"
 _WORD = re.compile(rf"[{_HAN}]+|[a-z]+(?:'[a-z]+)*|[0-9]+(?:\.[0-9]+)?")
