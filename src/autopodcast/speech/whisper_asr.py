@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from autopodcast.sherpa_backend import WindowedSherpaBackend
+from autopodcast.speech.sherpa_backend import WindowedSherpaBackend
 
 MODEL_ID = "sherpa-onnx/whisper-small-int8-8f3c18b358db"
 MODEL_FILES = {

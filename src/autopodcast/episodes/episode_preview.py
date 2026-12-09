@@ -5,17 +5,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Literal
 
-from autopodcast.episode import (
+from autopodcast.episodes.episode import (
     EpisodeError,
     _path,
     _read_finished_transcript,
     _read_identity,
     _workspace_lock,
 )
-from autopodcast.episode_labels import load_episode_labels
-from autopodcast.ingestion import open_stored_audio
-from autopodcast.summary import Contract, Hash, Summary
-from autopodcast.summary_tasks import _load_task, _read_validated
+from autopodcast.episodes.episode_labels import load_episode_labels
+from autopodcast.media.ingestion import open_stored_audio
+from autopodcast.summaries.summary import Contract, Hash, Summary
+from autopodcast.summaries.summary_tasks import _load_task, _read_validated
 
 
 class PreviewAudio(Contract):

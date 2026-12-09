@@ -55,6 +55,24 @@ Use typed settings validated once at startup. Precedence: CLI overrides environm
 
 Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated transcripts, exports, task workspaces and credentials in Git. Commit only small reviewed fixtures. Record approved model identifiers/revisions and provisioning steps; ASR must run without external network once weights are provisioned.
 
+## Python package layout
+
+`src/autopodcast/cli.py` remains the `podcast-ai` entry point. The subpackages are organized by responsibility:
+
+| Package | Owns |
+|---|---|
+| `commands` | Typer groups for summary and test-data commands |
+| `episodes` | Local workspace lifecycle, labels, and read-only preview data |
+| `media` | Local file ingestion and FFmpeg decoding |
+| `speech` | Transcript contract, ASR, checkpoints, and subtitle rendering |
+| `summaries` | Summary contracts, evidence validation, task exchange, and map/reduce |
+| `codex` | Supervised provider adapter, subprocess limits, and local usage receipts |
+| `exports` | Obsidian note export and export receipts |
+| `datasets` | Speech fixture management, synchronization, and evaluation |
+| `storage` | Shared atomic file publication and bounded JSON reading |
+
+Use the new subpackage paths for imports. The previously documented Python imports (`audio`, `asr`, `captions`, `transcript`) and existing string-based test patch targets resolve to the same module objects via thin aliases. Other old flat imports must move to their owning subpackage. CLI commands and on-disk formats are unchanged.
+
 ## Code and data contracts
 
 - **One Python codebase.** Keep CLI, future HTTP routes and worker entry points thin. Put ingestion, audio, ASR, summary and export logic under service boundaries (spec §13). Inject providers, storage and subprocess runners so tests can substitute fakes. Keep cloud calls out of imports and constructors.

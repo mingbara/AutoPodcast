@@ -18,9 +18,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from autopodcast.dataset_http import DatasetError
+from autopodcast.datasets.dataset_http import DatasetError
 
-PROJECT = Path(__file__).resolve().parents[2]
+PROJECT = Path(__file__).resolve().parents[3]
 Language = Literal["mixed", "zh", "en"]
 Split = Literal["test", "validation", "train"]
 Review = Literal["pending_review", "approved", "rejected"]

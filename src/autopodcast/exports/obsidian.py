@@ -11,11 +11,11 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from autopodcast.episode_labels import EpisodeLabels, load_episode_labels
-from autopodcast.export_history import record_export
-from autopodcast.summary import Point, SummaryError, ValidatedSummary
-from autopodcast.summary_tasks import load_export_source
-from autopodcast.transcript import Transcript
+from autopodcast.episodes.episode_labels import EpisodeLabels, load_episode_labels
+from autopodcast.exports.export_history import record_export
+from autopodcast.speech.transcript import Transcript
+from autopodcast.summaries.summary import Point, SummaryError, ValidatedSummary
+from autopodcast.summaries.summary_tasks import load_export_source
 
 _LOG = logging.getLogger(__name__)
 _ENTITIES = str.maketrans({c: f"&#{ord(c)};" for c in string.punctuation})

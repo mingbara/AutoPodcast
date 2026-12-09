@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from autopodcast.codex_process import run_bounded
-from autopodcast.codex_provider import _sandbox_base
+from autopodcast.codex.codex_process import run_bounded
+from autopodcast.codex.codex_provider import _sandbox_base
 
 
 @pytest.mark.skipif(

@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from autopodcast.cli import app
-from autopodcast.summary import Summary
+from autopodcast.summaries.summary import Summary
 
 
 def call(*args: str, ok: bool = True) -> str:

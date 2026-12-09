@@ -12,10 +12,10 @@ import pytest
 from typer.testing import CliRunner
 
 import autopodcast.cli as cli
-from autopodcast.asr import ASRSegment
-from autopodcast.checkpoint import Checkpoint, CheckpointError
-from autopodcast.transcript import Transcript
-from autopodcast.transcription import TranscriptionOutputError, transcribe_file_with_info
+from autopodcast.speech.asr import ASRSegment
+from autopodcast.speech.checkpoint import Checkpoint, CheckpointError
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.transcription import TranscriptionOutputError, transcribe_file_with_info
 
 
 class Backend:

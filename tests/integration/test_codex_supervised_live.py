@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-import autopodcast.summary_cli as summary_cli
+import autopodcast.commands.summary_cli as summary_cli
 from autopodcast.cli import app
-from autopodcast.map_reduce import map_import, map_prepare
-from autopodcast.summary_tasks import prepare
+from autopodcast.summaries.map_reduce import map_import, map_prepare
+from autopodcast.summaries.summary_tasks import prepare
 
 
 @pytest.mark.live

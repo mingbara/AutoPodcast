@@ -10,8 +10,8 @@ from typing import Any
 
 from pydantic import Field, ValidationError
 
-from autopodcast.dataset_http import DatasetError, Download, RangeFile
-from autopodcast.test_data import (
+from autopodcast.datasets.dataset_http import DatasetError, Download, RangeFile
+from autopodcast.datasets.test_data import (
     Audio,
     Identifier,
     Language,

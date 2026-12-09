@@ -397,6 +397,8 @@ podcast-intelligence/
   README.md
 ```
 
+上圖為後續服務部署的目標結構。Phase 1 仍使用單一 `src/autopodcast/` Python 套件；按職責劃分的子套件見[開發策略](DEVELOPMENT.md#python-package-layout)。`podcast-ai` 命令與既有工作區格式不因原始碼整理而改變。
+
 依 SOLID / DRY / KISS / YAGNI，以 provider interface 隔離外部依賴；MVP 不必建立全部空目錄。
 
 ## 14. NixOS / Deployment

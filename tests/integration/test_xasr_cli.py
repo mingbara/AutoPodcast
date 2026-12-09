@@ -10,8 +10,8 @@ import pytest
 from typer.testing import CliRunner
 
 from autopodcast.cli import app
-from autopodcast.transcript import Transcript
-from autopodcast.xasr import MODEL_ID
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.xasr import MODEL_ID
 
 
 @pytest.mark.benchmark

@@ -15,8 +15,8 @@ from typing import Annotated, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from autopodcast.json_input import JSONInputError, parse_json
-from autopodcast.transcript import Transcript
+from autopodcast.speech.transcript import Transcript
+from autopodcast.storage.json_input import JSONInputError, parse_json
 
 
 class CheckpointError(ValueError):

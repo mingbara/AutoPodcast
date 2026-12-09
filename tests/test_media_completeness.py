@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-import autopodcast.audio as audio
 import autopodcast.cli as cli
-from autopodcast.asr import ASRSegment
-from autopodcast.audio import AudioError, decode_pcm, decode_pcm_chunks
-from autopodcast.transcript import Transcript
-from autopodcast.transcription import transcribe_file
+import autopodcast.media.audio as audio
+from autopodcast.media.audio import AudioError, decode_pcm, decode_pcm_chunks
+from autopodcast.speech.asr import ASRSegment
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.transcription import transcribe_file
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux audio decoder")
 

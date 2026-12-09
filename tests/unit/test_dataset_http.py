@@ -9,7 +9,7 @@ from urllib.request import Request
 
 import pytest
 
-from autopodcast.dataset_http import DatasetError, Download, RangeFile
+from autopodcast.datasets.dataset_http import DatasetError, Download, RangeFile
 
 URL = "https://huggingface.co/example"
 

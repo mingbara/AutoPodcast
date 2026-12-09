@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
-from autopodcast.transcript import Transcript
+from autopodcast.speech.transcript import Transcript
 
 
 @pytest.fixture

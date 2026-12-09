@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import StringConstraints, field_validator
 
-from autopodcast.json_input import JSONInputError, parse_json, read_bounded
-from autopodcast.summary import Contract, Hash, SummaryError, TaskID
+from autopodcast.storage.json_input import JSONInputError, parse_json, read_bounded
+from autopodcast.summaries.summary import Contract, Hash, SummaryError, TaskID
 
 FILENAME = "episode-display.json"
 Label = Annotated[str, StringConstraints(min_length=1, max_length=120)]

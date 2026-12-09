@@ -5,10 +5,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from autopodcast.artifacts import publish_new_file
-from autopodcast.captions import render_srt, render_vtt
-from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, parse_json, read_bounded
-from autopodcast.transcript import Transcript
+from autopodcast.speech.captions import render_srt, render_vtt
+from autopodcast.speech.transcript import Transcript
+from autopodcast.storage.artifacts import publish_new_file
+from autopodcast.storage.json_input import TRANSCRIPT_JSON_LIMIT, parse_json, read_bounded
 
 
 class SubtitleFileError(ValueError):

@@ -12,12 +12,12 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from autopodcast.ascend import Ascend, Clip, Row, _clip, _row
 from autopodcast.cli import app
-from autopodcast.dataset_evaluation import score
-from autopodcast.dataset_http import DatasetError, Download
-from autopodcast.dataset_sync import read_lock, require_approved, sync
-from autopodcast.test_data import (
+from autopodcast.datasets.ascend import Ascend, Clip, Row, _clip, _row
+from autopodcast.datasets.dataset_evaluation import score
+from autopodcast.datasets.dataset_http import DatasetError, Download
+from autopodcast.datasets.dataset_sync import read_lock, require_approved, sync
+from autopodcast.datasets.test_data import (
     PROJECT,
     DownloadSettings,
     Location,

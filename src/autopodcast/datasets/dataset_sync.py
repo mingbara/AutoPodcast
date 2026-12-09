@@ -5,9 +5,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from autopodcast.ascend import Ascend, Clip
-from autopodcast.dataset_http import MIB, DatasetError, Download
-from autopodcast.test_data import (
+from autopodcast.datasets.ascend import Ascend, Clip
+from autopodcast.datasets.dataset_http import MIB, DatasetError, Download
+from autopodcast.datasets.test_data import (
     DownloadSettings,
     Entry,
     Lock,

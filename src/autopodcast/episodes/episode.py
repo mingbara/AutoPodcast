@@ -13,25 +13,30 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError
 
-from autopodcast.artifacts import publish_new_file, rename_new_directory, replace_local_file
-from autopodcast.asr import ASRBackend
-from autopodcast.checkpoint import check_absent_checkpoint, checkpoint_status
-from autopodcast.episode_labels import (
+from autopodcast.episodes.episode_labels import (
     FILENAME,
     EpisodeLabels,
     WorkspaceDisplay,
     load_episode_labels,
 )
-from autopodcast.export_history import export_status
-from autopodcast.ingestion import ingest_file, load_stored_audio
-from autopodcast.json_input import TRANSCRIPT_JSON_LIMIT, JSONInputError, parse_json, read_bounded
-from autopodcast.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
-from autopodcast.obsidian import export_note
-from autopodcast.subtitle_files import SubtitleFileError, write_subtitles
-from autopodcast.summary import Contract, Hash, Language, SummaryError, TaskID
-from autopodcast.summary_tasks import _load_task, _prepare_task
-from autopodcast.transcript import Transcript
-from autopodcast.transcription import transcribe_stored_audio
+from autopodcast.exports.export_history import export_status
+from autopodcast.exports.obsidian import export_note
+from autopodcast.media.ingestion import ingest_file, load_stored_audio
+from autopodcast.speech.asr import ASRBackend
+from autopodcast.speech.checkpoint import check_absent_checkpoint, checkpoint_status
+from autopodcast.speech.subtitle_files import SubtitleFileError, write_subtitles
+from autopodcast.speech.transcript import Transcript
+from autopodcast.speech.transcription import transcribe_stored_audio
+from autopodcast.storage.artifacts import publish_new_file, rename_new_directory, replace_local_file
+from autopodcast.storage.json_input import (
+    TRANSCRIPT_JSON_LIMIT,
+    JSONInputError,
+    parse_json,
+    read_bounded,
+)
+from autopodcast.summaries.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
+from autopodcast.summaries.summary import Contract, Hash, Language, SummaryError, TaskID
+from autopodcast.summaries.summary_tasks import _load_task, _prepare_task
 
 MAX_AUDIO_BYTES = 1024 * 1024 * 1024
 type Model = Literal["x-asr", "whisper-small"]

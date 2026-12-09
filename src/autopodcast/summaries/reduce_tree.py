@@ -4,10 +4,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from autopodcast.artifacts import publish_new_directory, publish_new_file
-from autopodcast.map_reduce import _chunk_parts, _equal_package, _map_result, _safe_dir
-from autopodcast.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
-from autopodcast.summary_tasks import (
+from autopodcast.speech.transcript import Transcript
+from autopodcast.storage.artifacts import publish_new_directory, publish_new_file
+from autopodcast.summaries.map_reduce import _chunk_parts, _equal_package, _map_result, _safe_dir
+from autopodcast.summaries.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
+from autopodcast.summaries.summary_tasks import (
     _json,
     _load_task,
     _parse,
@@ -15,7 +16,6 @@ from autopodcast.summary_tasks import (
     _read,
     _read_validated,
 )
-from autopodcast.transcript import Transcript
 
 _FANOUT = 4
 _LIMIT = 16 * 1024 * 1024
