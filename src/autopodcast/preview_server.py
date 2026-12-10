@@ -15,8 +15,9 @@ from threading import BoundedSemaphore, Condition
 from time import monotonic
 from typing import BinaryIO, Literal, cast
 
+from autopodcast.codex.codex_provider import CodexError, Runner
 from autopodcast.episodes.episode import BackendFactory, EpisodeError
-from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.episodes.episode_preview import _open_locked_preview, open_episode_preview
 from autopodcast.media.ingestion import IngestionError
 from autopodcast.preview_import import (
     IMPORT_NAME,
@@ -27,7 +28,8 @@ from autopodcast.preview_import import (
     decode_title,
 )
 from autopodcast.preview_jobs import PreviewJobs
-from autopodcast.storage.json_input import JSONInputError
+from autopodcast.preview_summary import PreviewSummaries, SummaryConsent, SummaryOptions
+from autopodcast.storage.json_input import JSONInputError, parse_json
 from autopodcast.summaries.summary import SummaryError
 
 _ERRORS = (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError)
@@ -41,6 +43,7 @@ _ASSETS = {
             "jobs.js",
             "player.js",
             "summary.js",
+            "summary_actions.js",
             "transcript.js",
             "upload.js",
             "view.js",
@@ -97,11 +100,15 @@ class PreviewServer(ThreadingHTTPServer):
         *,
         import_dir: Path | None = None,
         backend: BackendFactory | None = None,
+        summary_runner: Runner | None = None,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
+        self.summaries = (
+            None if self.inbox is None else PreviewSummaries(self.inbox, summary_runner)
+        )
         self.workspaces = tuple(path.absolute() for path in workspaces)
         self.prefix = f"/{secrets.token_urlsafe(24)}/"
         self.slots = BoundedSemaphore(12)
@@ -176,6 +183,8 @@ class PreviewServer(ThreadingHTTPServer):
             self._uploads.wait_for(lambda: self._active_import is None)
         if self.jobs is not None:
             self.jobs.close()
+        if self.summaries is not None:
+            self.summaries.close()
 
     def handle_error(self, request: object, client_address: object) -> None:
         # Broken media connections and private request paths are not console logs.
@@ -297,6 +306,10 @@ class _Handler(BaseHTTPRequestHandler):
                 mime = "application/json" if kind == "json" else "text/plain; charset=utf-8"
                 self._body(data, mime, filename=f"transcript.{kind}")
             return
+        inbox_episode = re.fullmatch(rf"imports/({IMPORT_NAME})/(summary|note|data|audio)", route)
+        if inbox_episode and self.server.summaries is not None:
+            self._import_result(inbox_episode[1], inbox_episode[2])
+            return
         match = re.fullmatch(r"episode/([0-9]{1,2})/(data|audio)", route)
         if match is None or int(match[1]) >= len(self.server.workspaces):
             self._error(HTTPStatus.NOT_FOUND)
@@ -314,6 +327,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif route == "import":
             self._import()
         else:
+            summary = re.fullmatch(
+                rf"imports/({IMPORT_NAME})/(prepare-summary|send-summary)", route
+            )
+            if summary is not None:
+                self._summary_action(summary[1], summary[2])
+                return
             action = re.fullmatch(rf"imports/({IMPORT_NAME})/(start|pause)", route)
             if action is None:
                 self._error(HTTPStatus.NOT_IMPLEMENTED)
@@ -326,6 +345,89 @@ class _Handler(BaseHTTPRequestHandler):
         return self.headers.get_all("Origin") == [
             f"http://{self.server.authority}"
         ] and self.headers.get_all("X-AutoPodcast-Import") == ["1"]
+
+    def _summary_action(self, name: str, action: str) -> None:
+        service = self.server.summaries
+        if service is None:
+            self._error(HTTPStatus.NOT_FOUND)
+            return
+        if not self._write_allowed():
+            self._error(HTTPStatus.FORBIDDEN)
+            return
+        if (
+            self.headers.get_all("Content-Type") != ["application/json"]
+            or self.headers.get_all("Transfer-Encoding") is not None
+        ):
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) != 1 or not re.fullmatch(r"[1-9][0-9]{0,2}", lengths[0]):
+            self._error(HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            body = self._read_action(int(lengths[0]))
+            if action == "prepare-summary":
+                options = parse_json(SummaryOptions, body)
+                receipt = service.prepare(name, options.model, options.effort)
+                code = HTTPStatus.OK
+            else:
+                consent = parse_json(SummaryConsent, body)
+                service.send(name, consent.approval, included_only=consent.included_only)
+                receipt, code = {}, HTTPStatus.ACCEPTED
+        except JSONInputError:
+            self._error(HTTPStatus.BAD_REQUEST)
+        except TimeoutError:
+            self._error(HTTPStatus.REQUEST_TIMEOUT)
+        except FileNotFoundError:
+            self._error(HTTPStatus.NOT_FOUND)
+        except ImportFailure as exc:
+            self._error(exc.status)
+        except (*_ERRORS, CodexError):
+            self._error(HTTPStatus.CONFLICT)
+        else:
+            self._body(json.dumps(receipt).encode(), "application/json", code)
+
+    def _read_action(self, length: int) -> bytes:
+        deadline = monotonic() + 5
+        buffer = bytearray()
+        while len(buffer) < length:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            self.connection.settimeout(remaining)
+            chunk = cast(BufferedReader, self.rfile).read1(length - len(buffer))
+            if not chunk:
+                raise JSONInputError("Incomplete browser action")
+            buffer.extend(chunk)
+        return bytes(buffer)
+
+    def _import_result(self, name: str, kind: str) -> None:
+        service = self.server.summaries
+        assert service is not None and self.server.inbox is not None
+        with ExitStack() as stack:
+            try:
+                if kind == "summary":
+                    data = json.dumps(service.status(name)).encode()
+                elif kind == "note":
+                    data = service.note(name)
+                else:
+                    path, identity = stack.enter_context(
+                        self.server.inbox.open_episode(name, shared=True)
+                    )
+                    preview, audio = stack.enter_context(_open_locked_preview(path, identity))
+                    data = preview.model_dump_json().encode() if kind == "data" else b""
+            except FileNotFoundError:
+                self._error(HTTPStatus.NOT_FOUND)
+                return
+            except (*_ERRORS, ImportFailure):
+                self._error(HTTPStatus.CONFLICT)
+                return
+            if kind == "audio":
+                self._audio(audio, preview.audio.size_bytes)
+            elif kind == "note":
+                self._body(data, "text/plain; charset=utf-8", filename="Podcast.md")
+            else:
+                self._body(data, "application/json")
 
     def _job_action(self, name: str, action: str) -> None:
         jobs = self.server.jobs
@@ -435,7 +537,10 @@ def serve_preview(
     *,
     import_dir: Path | None = None,
     backend: BackendFactory | None = None,
+    summary_runner: Runner | None = None,
 ) -> None:
-    with PreviewServer(workspaces, port, import_dir=import_dir, backend=backend) as server:
+    with PreviewServer(
+        workspaces, port, import_dir=import_dir, backend=backend, summary_runner=summary_runner
+    ) as server:
         ready(server.url)
         server.serve_forever()

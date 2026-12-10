@@ -1,0 +1,288 @@
+"""Offline browser confirmation boundary using synthetic workspaces and an injected runner."""
+
+import hashlib
+import json
+import threading
+import wave
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from pathlib import Path
+from time import monotonic, sleep
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+import autopodcast.codex.codex_provider as provider
+import autopodcast.preview_summary as browser_summary
+from autopodcast.cli import app
+from autopodcast.codex.codex_provider import CodexError, Runner, Settings
+from autopodcast.episodes.episode import advance_episode, create_workspace
+from autopodcast.preview_server import PreviewServer
+from autopodcast.speech.asr import ASRSegment
+
+
+def synthetic(root: Path, *, multi: bool = False) -> Path:
+    """Generate a complete transcript but no summaries, without a model or provider."""
+
+    class ASR:
+        model_id = "synthetic-preview-summary"
+        checkpoint_key = "synthetic-preview-summary-v1"
+
+        def transcribe(self, pcm: bytes) -> list[ASRSegment]:
+            text = "Synthetic evidence <script>." + (" x" * 2200 if multi else "")
+            return [ASRSegment(0, len(pcm) // 32, text)]
+
+    source = root.parent / "synthetic.wav"
+    with wave.open(str(source), "wb") as wav:
+        wav.setparams((1, 1, 16_000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x81" * 16_000 * (21 if multi else 1))
+    name = "import-" + hashlib.sha256(source.read_bytes()).hexdigest()
+    workspace = create_workspace(source, root / name, "x-asr", "en", title="Synthetic preview")
+    advance_episode(workspace, lambda _: ASR())
+    return workspace
+
+
+class Fake:
+    def __init__(self, workspace: Path) -> None:
+        self.task = next((workspace / "summary-tasks").iterdir())
+        self.calls: list[str] = []
+
+    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+        assert settings == Settings("gpt-6-luna", "medium")
+        assert b"Synthetic evidence" in request and b"schema_version" in schema
+        assert str(self.task).encode() not in request
+        if b"MAP SUMMARIES JSONL" in request:
+            package, stage, segment = self.task / "reduce", "reduce", "segment-1"
+        elif b"not an intermediate map" in request:
+            package, stage, segment = self.task / "direct", "direct", "segment-1"
+        else:
+            chunk = "c001" if not self.calls else "c002"
+            package, stage = self.task / "maps" / chunk, f"map:{chunk}"
+            segment = "segment-1" if chunk == "c001" else "segment-2"
+        self.calls.append(stage)
+        manifest = json.loads((package / "manifest.json").read_bytes())
+        return json.dumps(
+            {
+                **{
+                    key: manifest[key]
+                    for key in (
+                        "schema_version",
+                        "task_id",
+                        "episode_id",
+                        "transcript_hash",
+                        "language",
+                    )
+                },
+                **dict.fromkeys(
+                    ("tldr", "executive_summary", "detailed_summary", "key_points"),
+                    [
+                        {"text": "Validated synthetic note.", "segment_ids": [segment]},
+                    ],
+                ),
+                **dict.fromkeys(
+                    (
+                        "chapters",
+                        "concepts",
+                        "claims",
+                        "quotes",
+                        "references",
+                        "critical_analysis",
+                        "actionable_insights",
+                        "open_questions",
+                    ),
+                    [],
+                ),
+                "coverage": {"status": "complete", "chunk_ids": manifest["chunk_ids"]},
+            }
+        ).encode()
+
+
+@contextmanager
+def _server(root: Path, runner: Runner | None) -> Iterator[PreviewServer]:
+    with PreviewServer([], 0, import_dir=root, summary_runner=runner) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
+            assert not thread.is_alive()
+
+
+def _request(
+    server: PreviewServer,
+    path: str,
+    body: dict[str, object] | None = None,
+    *,
+    origin: str | None = None,
+    range_header: str | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
+    try:
+        conn.request(
+            "GET" if body is None else "POST",
+            server.prefix + path,
+            body=None if body is None else json.dumps(body),
+            headers={
+                "Origin": origin or f"http://{server.authority}",
+                "X-AutoPodcast-Import": "1",
+                "Content-Type": "application/json",
+                **({"Range": range_header} if range_header else {}),
+            },
+        )
+        res = conn.getresponse()
+        return res.status, dict(res.getheaders()), res.read()
+    finally:
+        conn.close()
+
+
+def _wait(server: PreviewServer, route: str, expected: str) -> dict[str, Any]:
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        code, _, payload = _request(server, route + "summary")
+        if code == 200:
+            result: dict[str, Any] = json.loads(payload)
+            if result["next"] == expected:
+                return result
+        sleep(0.03)
+    pytest.fail("Browser summary did not reach expected state")
+
+
+_OPTIONS: dict[str, object] = {"model": "gpt-6-luna", "effort": "medium"}
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("multi", [False, True])
+def test_summary_flow_requires_fresh_scope_and_exports(tmp_path: Path, multi: bool) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=multi)
+    fake = Fake(workspace)
+    route = f"imports/{workspace.name}/"
+    stages = ["map:c001", "map:c002", "reduce"] if multi else ["direct"]
+    with _server(root, fake) as server:
+        for index, stage in enumerate(stages):
+            _wait(server, route, stage.split(":")[0])
+            assert (
+                _request(server, route + "prepare-summary", _OPTIONS, origin="http://else.test")[0]
+                == 403
+            )
+            code, _, body = _request(server, route + "prepare-summary", _OPTIONS)
+            assert code == 200 and len(fake.calls) == index
+            assert b"Synthetic evidence" not in body and str(workspace).encode() not in body
+            receipt = json.loads(body)
+            assert receipt["stage"] == stage.split(":")[0] and receipt["model"] == "gpt-6-luna"
+            consent = {"approval": receipt["approval"], "included_only": True}
+            assert (
+                _request(server, route + "send-summary", consent | {"included_only": False})[0]
+                == 409
+            )
+            assert (
+                _request(server, route + "send-summary", consent | {"included_only": 1})[0] == 400
+            )
+            assert len(fake.calls) == index
+            assert _request(server, route + "send-summary", consent)[0] == 202
+            # Replay is rejected even if the first send has already completed.
+            assert _request(server, route + "send-summary", consent)[0] == 409
+        _wait(server, route, "export")
+        assert fake.calls == stages
+        code, _, data = _request(server, route + "data")
+        assert code == 200 and json.loads(data)["sections"][0]["entries"][0]["segment_ids"]
+        code, headers, note = _request(server, route + "note")
+        assert code == 200 and headers["Content-Disposition"] == 'attachment; filename="Podcast.md"'
+        assert b"[[#^seg-1|" in note and b"Synthetic preview" in note
+    with _server(root, None) as server:
+        report = _wait(server, route, "export")
+        assert report["enabled"] is False
+        assert _request(server, route + "data")[0] == 200
+        code, headers, audio = _request(server, route + "audio", range_header="bytes=0-11")
+        assert code == 206 and audio.startswith(b"RIFF") and "Content-Range" in headers
+        assert _request(server, route + "note")[2] == note
+        identity = workspace / "episode.json"
+        identity.write_text(json.dumps(json.loads(identity.read_bytes()) | {"language": "fr"}))
+        assert _request(server, route + "data")[0] == _request(server, route + "note")[0] == 409
+    assert all(p.name == "prompt.md" for p in root.rglob("*.md"))
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("filename", ["prompt.md", "summary.schema.json"])
+def test_changed_request_bytes_cannot_use_prior_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=True)
+    fake = Fake(workspace)
+    route = f"imports/{workspace.name}/"
+    with _server(root, fake) as server:
+        code, _, body = _request(server, route + "prepare-summary", _OPTIONS)
+        assert code == 200
+        token = json.loads(body)["approval"]
+        original = provider._read
+
+        def changed(path: Path, limit: int) -> bytes:
+            data = original(path, limit)
+            return b"!" + data[1:] if path.name == filename else data
+
+        monkeypatch.setattr(provider, "_read", changed)
+        assert (
+            _request(server, route + "send-summary", {"approval": token, "included_only": True})[0]
+            == 202
+        )
+        deadline = monotonic() + 5
+        while monotonic() < deadline and _wait(server, route, "map")["attempt"] != "stopped":
+            sleep(0.03)
+        assert _wait(server, route, "map")["attempt"] == "stopped"
+        assert fake.calls == [] and not (fake.task / "codex-usage").exists()
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_expired_approval_cannot_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root)
+    fake = Fake(workspace)
+    route = f"imports/{workspace.name}/"
+    monkeypatch.setattr(browser_summary, "_CONSENT_SECONDS", 0)
+    with _server(root, fake) as server:
+        code, _, body = _request(server, route + "prepare-summary", _OPTIONS)
+        assert code == 200
+        consent = {"approval": json.loads(body)["approval"], "included_only": True}
+        assert _request(server, route + "send-summary", consent)[0] == 409
+        assert not fake.calls and not (fake.task / "codex-usage").exists()
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_ambiguous_provider_failure_stops_new_browser_requests(tmp_path: Path) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root)
+    route = f"imports/{workspace.name}/"
+
+    class Failed:
+        calls = 0
+
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+            self.calls += 1
+            raise CodexError("Synthetic failure; delivery unknown")
+
+    fake = Failed()
+    with _server(root, fake) as server:
+        code, _, body = _request(server, route + "prepare-summary", _OPTIONS)
+        assert code == 200
+        consent = {"approval": json.loads(body)["approval"], "included_only": True}
+        assert _request(server, route + "send-summary", consent)[0] == 202
+        _wait(server, route, "review_attempt")
+        assert _request(server, route + "prepare-summary", _OPTIONS)[0] == 409
+        assert _request(server, route + "send-summary", consent)[0] == 409
+        assert fake.calls == 1
+
+
+def test_real_browser_provider_is_release_gated(tmp_path: Path) -> None:
+    result = CliRunner().invoke(
+        app, ["episode", "preview", "--import-dir", str(tmp_path), "--codex"]
+    )
+    assert result.exit_code == 1 and "pending separate live qualification" in result.stderr

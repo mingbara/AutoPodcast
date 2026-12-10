@@ -66,6 +66,36 @@
         <pre id="jobs-text" tabindex="0" aria-label="逐字稿原文"></pre>
       </div>
     </section>
+    <section id="summary-actions" class="upload-panel" aria-labelledby="summary-actions-heading" hidden>
+      <div class="jobs-header">
+        <h2 id="summary-actions-heading" tabindex="-1">摘要與筆記</h2>
+        <button id="summary-refresh" type="button" class="job-button">更新摘要狀態</button>
+      </div>
+      <p id="summary-actions-status" class="status" role="status"></p>
+      <p id="summary-send-notice" class="status" role="status"></p>
+      <form id="summary-request-options" hidden>
+        <div class="upload-field"><label for="summary-model">Codex 模型</label>
+          <input id="summary-model" name="model" placeholder="例如 gpt-6-luna" maxlength="100" required>
+        </div>
+        <div class="upload-field"><label for="summary-effort">推理強度</label>
+          <select id="summary-effort" name="effort" required>
+            <option value="">請選取</option><option value="low">low</option><option value="medium">medium</option>
+            <option value="high">high</option><option value="xhigh">xhigh</option>
+          </select>
+        </div>
+        <button type="submit" class="job-button">預覽要送出的內容</button>
+      </form>
+      <div id="summary-consent" class="upload-receipt" hidden>
+        <p id="summary-scope"></p>
+        <p class="hint">Codex 可存取整個可寫入的 Codex home，網路未限制目的地，也可能自行重新連線。應用程式無法確認帳戶費用。</p>
+        <label class="billing-check"><input id="summary-billing" type="checkbox">我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。</label>
+        <button id="summary-send" type="button" class="job-button" disabled>確認並送出這一次</button>
+      </div>
+      <div id="summary-complete" class="job-controls" hidden>
+        <button id="summary-open" type="button" class="job-button">查看帶引用的摘要</button>
+        <a id="summary-note" class="job-button" download="Podcast.md">下載 Obsidian 筆記</a>
+      </div>
+    </section>
     <section class="studio" aria-labelledby="title">
       <div class="studio-copy">
         <p class="show" id="show">聆聽筆記</p>

@@ -8,6 +8,7 @@ from typing import BinaryIO, Literal
 
 from autopodcast.episodes.episode import (
     EpisodeError,
+    EpisodeIdentity,
     _path,
     _read_finished_transcript,
     _read_identity,
@@ -111,32 +112,37 @@ def open_episode_preview(
                 raise EpisodeError("Selected workspace was replaced")
         # The Linux proc descriptor anchors all subsequent workspace-relative reads.
         path = Path(f"/proc/self/fd/{fd}")
-        identity = _read_identity(path)
-        source, receipt = _read_finished_transcript(path, identity)
-        try:
-            task, manifest, transcript = _load_task(identity.task_id, source, path)
-            if manifest.language != identity.language or manifest.transcript_hash != receipt.sha256:
-                raise EpisodeError("Saved summary task does not match the episode")
-            validated = _read_validated(task / "validated.json", manifest, transcript)
-        except FileNotFoundError:
-            raise EpisodeError("Preview needs a validated episode summary") from None
-        labels = load_episode_labels(path, identity.task_id, transcript.episode_id)
-        with open_stored_audio(path, identity.audio_sha256, identity.audio_bytes) as audio:
-            yield (
-                EpisodePreview(
-                    version=1,
-                    episode_id=transcript.episode_id,
-                    audio=PreviewAudio(
-                        sha256=identity.audio_sha256, size_bytes=identity.audio_bytes
-                    ),
-                    labels=PreviewLabels(title=labels.title, show=labels.show),
-                    segments=[
-                        PreviewSegment(
-                            id=s.id, start_ms=s.start_ms, end_ms=s.end_ms, raw_text=s.raw_text
-                        )
-                        for s in transcript.segments
-                    ],
-                    sections=_sections(validated.summary),
-                ),
-                audio,
-            )
+        with _open_locked_preview(path, _read_identity(path)) as result:
+            yield result
+
+
+@contextmanager
+def _open_locked_preview(
+    path: Path, identity: EpisodeIdentity
+) -> Iterator[tuple[EpisodePreview, BinaryIO]]:
+    source, receipt = _read_finished_transcript(path, identity)
+    try:
+        task, manifest, transcript = _load_task(identity.task_id, source, path)
+        if manifest.language != identity.language or manifest.transcript_hash != receipt.sha256:
+            raise EpisodeError("Saved summary task does not match the episode")
+        validated = _read_validated(task / "validated.json", manifest, transcript)
+    except FileNotFoundError:
+        raise EpisodeError("Preview needs a validated episode summary") from None
+    labels = load_episode_labels(path, identity.task_id, transcript.episode_id)
+    with open_stored_audio(path, identity.audio_sha256, identity.audio_bytes) as audio:
+        yield (
+            EpisodePreview(
+                version=1,
+                episode_id=transcript.episode_id,
+                audio=PreviewAudio(sha256=identity.audio_sha256, size_bytes=identity.audio_bytes),
+                labels=PreviewLabels(title=labels.title, show=labels.show),
+                segments=[
+                    PreviewSegment(
+                        id=s.id, start_ms=s.start_ms, end_ms=s.end_ms, raw_text=s.raw_text
+                    )
+                    for s in transcript.segments
+                ],
+                sections=_sections(validated.summary),
+            ),
+            audio,
+        )

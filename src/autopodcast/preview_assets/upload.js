@@ -9,7 +9,7 @@ const messages = {
   415: "無法辨識為 MP3 或 WAV 音檔。",
 };
 
-export async function initializeUpload() {
+export async function initializeUpload(openSummary) {
   let config;
   try {
     const response = await fetch("import.json", {cache: "no-store"});
@@ -31,7 +31,7 @@ export async function initializeUpload() {
   element("upload-hint").textContent = `MP3 或 WAV，最多 ${maxMiB} MiB。只存到這台電腦，不會自動轉錄或上傳到雲端。`;
   element("mode-label").textContent = "本機匯入";
   element("upload-panel").hidden = false;
-  const refreshJobs = initializeJobs();
+  const refreshJobs = initializeJobs(openSummary);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

@@ -456,6 +456,7 @@ def run_map(
     *,
     confirm: Callable[[int], bool],
     included_only: bool,
+    inspect_request: Callable[[bytes, bytes], None] | None = None,
     report_usage: Callable[[UsageAttempt, bool], None] | None = None,
 ) -> Path:
     """Ask for consent on the in-memory request before launching the provider once."""
@@ -482,6 +483,8 @@ def run_map(
         + raw
         + b"\nEND DATA.\n"
     )
+    if inspect_request is not None:
+        inspect_request(request, schema)
     if not confirm(len(request) + len(schema)):
         raise CodexCancelled("Cancelled; no Codex process was started.")
     if os.path.lexists(output):
@@ -520,6 +523,7 @@ def run_direct(
     *,
     confirm: Callable[[DirectScope], bool],
     included_only: bool,
+    inspect_request: Callable[[bytes, bytes], None] | None = None,
     report_usage: Callable[[UsageAttempt, bool], None] | None = None,
 ) -> Path:
     """Send one confirmed final-summary snapshot and retain the bounded reply before import."""
@@ -557,6 +561,8 @@ def run_direct(
             raise CodexError("Direct response already retained; use offline direct-import")
         if os.path.lexists(task / "validated.json"):
             raise CodexError("A validated result already exists for this task")
+        if inspect_request is not None:
+            inspect_request(request, schema)
         if not confirm(scope):
             raise CodexCancelled("Cancelled; no Codex process was started.")
         if os.path.lexists(saved):
@@ -602,6 +608,7 @@ def run_reduce(
     *,
     confirm: Callable[[ReduceScope], bool],
     included_only: bool,
+    inspect_request: Callable[[bytes, bytes], None] | None = None,
     report_usage: Callable[[UsageAttempt, bool], None] | None = None,
 ) -> Path:
     """Send only the confirmed reduce snapshot; preserve the response before import."""
@@ -632,6 +639,8 @@ def run_reduce(
         files["maps.jsonl"].count(b"\n"),
         files["evidence.jsonl"].count(b"\n"),
     )
+    if inspect_request is not None:
+        inspect_request(request, schema)
     if not confirm(scope):
         raise CodexCancelled("Cancelled; no Codex process was started.")
     if os.path.lexists(output):

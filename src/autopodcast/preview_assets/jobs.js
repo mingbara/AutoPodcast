@@ -1,3 +1,4 @@
+import {initializeSummaries} from "./summary_actions.js";
 import {node} from "./view.js";
 
 const labels = {
@@ -7,7 +8,8 @@ const labels = {
   damaged: "逐字稿完整性檢查失敗。請先保留原檔並從備份復原，不會覆蓋現有檔案。"
 };
 
-export function initializeJobs() {
+export function initializeJobs(openSummary) {
+  const chooseSummary = initializeSummaries(openSummary);
   const get = (id) => document.getElementById(id);
   const status = get("jobs-status");
   const list = get("jobs-list");
@@ -91,6 +93,7 @@ export function initializeJobs() {
       }
       if (item.downloads.includes("json")) {
         controls.append(button("查看逐字稿", () => view(route)), download(route, "json"));
+        controls.append(button("摘要與筆記", () => chooseSummary(item.workspace, item.title || "Podcast")));
       }
       row.append(controls);
       rows.append(row);

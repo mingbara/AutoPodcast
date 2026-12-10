@@ -18,11 +18,11 @@ async function json(route) {
   return response.json();
 }
 
-async function openEpisode(episode, button, title) {
+async function openEpisode(episode, button, title, path = `episode/${episode.id}/`) {
   const fresh = ++generation;
   player.setSource(null);
   for (const tab of $("episodes").children) tab.removeAttribute("aria-current");
-  button.setAttribute("aria-current", "true");
+  button?.setAttribute("aria-current", "true");
   $("title").textContent = title;
   $("show").textContent = episode.show || "聆聽筆記";
   setStatus("正在讀取本機資料…");
@@ -30,10 +30,12 @@ async function openEpisode(episode, button, title) {
   $("segments").replaceChildren();
   $("sections").replaceChildren();
   try {
-    const path = `episode/${episode.id}/`;
     const data = await json(path + "data");
     if (fresh !== generation) return;
     if (data.version !== 1) throw new Error("unknown version");
+    $("title").textContent = data.labels.title || title;
+    $("show").textContent = data.labels.show || "聆聽筆記";
+    if (button === null) $("title").scrollIntoView({block: "start"});
     const segmentsById = new Map(data.segments.map((segment) => [segment.id, segment]));
     const transcript = renderTranscript(data.segments, player.seekTo);
     const notes = renderSummary(data.sections, segmentsById, transcript.jumpTo);
@@ -68,4 +70,4 @@ async function start() {
 }
 
 start();
-initializeUpload();
+initializeUpload((workspace, title) => openEpisode({}, null, title, `imports/${workspace}/`));

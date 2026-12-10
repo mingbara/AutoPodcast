@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from autopodcast.codex.codex_provider import LocalCodex
 from autopodcast.commands.summary_cli import app as summary_app
 from autopodcast.commands.summary_cli import summarize_next_command
 from autopodcast.commands.test_data_cli import test_data
@@ -220,6 +221,10 @@ def episode_status_command(workspace: Workspace) -> None:
     typer.echo(json.dumps(report))
 
 
+# This new confirmation surface requires its own explicitly authorized live gate.
+_BROWSER_CODEX_ENABLED = False
+
+
 @episode_app.command("preview")
 def episode_preview_command(
     workspaces: Annotated[
@@ -234,9 +239,16 @@ def episode_preview_command(
     model_dir: Annotated[
         Path | None, typer.Option(help="Provisioned X-ASR directory; enables local transcription.")
     ] = None,
+    codex: Annotated[
+        bool, typer.Option(help="Opt in to supervised browser Codex summaries.")
+    ] = False,
 ) -> None:
     """Show selected episodes and optionally import and transcribe local audio."""
     try:
+        if codex and not _BROWSER_CODEX_ENABLED:
+            raise EpisodeError("Browser Codex is staged pending separate live qualification")
+        if codex and import_dir is None:
+            raise EpisodeError("Browser Codex requires --import-dir")
         if model_dir is not None and (import_dir is None or not model_dir.is_dir()):
             raise EpisodeError("Use --model-dir with --import-dir and an existing X-ASR directory")
 
@@ -250,6 +262,7 @@ def episode_preview_command(
             lambda url: typer.echo(f"Open {url} (Ctrl+C to stop)"),
             import_dir=import_dir,
             backend=local_backend if model_dir is not None else None,
+            summary_runner=LocalCodex() if codex else None,
         )
     except KeyboardInterrupt:
         return
