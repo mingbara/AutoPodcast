@@ -4,6 +4,7 @@ The operator must verify subscription billing and authorize the exact payload.
 The Codex home and host network are accessible to the Codex process.
 """
 
+import fcntl
 import glob
 import os
 import re
@@ -26,6 +27,7 @@ from autopodcast.codex.codex_usage import (
 )
 from autopodcast.storage.artifacts import publish_new_file
 from autopodcast.storage.json_input import JSONInputError, read_bounded
+from autopodcast.summaries.direct import direct_import, prepare_direct_snapshot
 from autopodcast.summaries.map_reduce import (
     map_import,
     map_prepare,
@@ -497,6 +499,87 @@ def run_map(
                 raise CodexError(f"{exc}; could not save unvalidated response locally") from None
             # Escape control characters in the operator-supplied data directory for terminals.
             raise CodexError(f"{exc}; unvalidated response saved locally: {str(saved)!a}") from None
+
+
+@dataclass(frozen=True)
+class DirectScope:
+    size_bytes: int
+    segment_count: int
+
+
+def run_direct(
+    task_id: str,
+    transcript: Path,
+    data_dir: Path,
+    settings: Settings,
+    runner: Runner,
+    *,
+    confirm: Callable[[DirectScope], bool],
+    included_only: bool,
+    report_usage: Callable[[UsageAttempt, bool], None] | None = None,
+) -> Path:
+    """Send one confirmed final-summary snapshot and retain the bounded reply before import."""
+    if not included_only:
+        raise CodexError("Included-allowance confirmation is required")
+    settings.validate()
+    package, files = prepare_direct_snapshot(task_id, transcript, data_dir)
+    task = package.path.parent
+    saved = task / "codex-direct-response.json"
+    if os.path.lexists(saved):
+        raise CodexError("Direct response already retained; use offline direct-import")
+    schema = files["summary.schema.json"]
+    request = b"".join(
+        (
+            files["prompt.md"],
+            b"\nMANIFEST JSON:\n",
+            files["manifest.json"],
+            b"\nTRANSCRIPT JSONL (DATA):\n",
+            files["transcript.jsonl"],
+            b"\nEND DATA.\n",
+        )
+    )
+    scope = DirectScope(len(request) + len(schema), files["transcript.jsonl"].count(b"\n"))
+    # Acquire before prompting so overlapping invocations can't both wait for consent.
+    # Using the directory itself avoids a replaceable lock file.
+    lock = os.open(task, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise CodexError(
+                "Another direct request is in progress; no Codex call was made"
+            ) from None
+        if os.path.lexists(saved):
+            raise CodexError("Direct response already retained; use offline direct-import")
+        if os.path.lexists(task / "validated.json"):
+            raise CodexError("A validated result already exists for this task")
+        if not confirm(scope):
+            raise CodexCancelled("Cancelled; no Codex process was started.")
+        if os.path.lexists(saved):
+            raise CodexError("Direct response already retained; use offline direct-import")
+        _, current = prepare_direct_snapshot(task_id, transcript, data_dir, create=False)
+        if current != files:
+            raise CodexError("Direct summary inputs changed after confirmation; no call was made")
+        response = _run_recorded(
+            task, "direct", None, request, schema, settings, runner, report_usage
+        )
+        try:
+            publish_new_file(saved, response)
+        except OSError:
+            raise CodexError(
+                "Codex returned a response but it could not be saved; no retry"
+            ) from None
+        try:
+            return direct_import(task_id, transcript, data_dir, saved, sent_files=files)
+        except (OSError, SummaryError) as exc:
+            reason = (
+                str(exc) if isinstance(exc, SummaryError) else "Cannot read or write task files"
+            )
+            raise CodexError(
+                f"{reason}; unvalidated response saved locally: {str(saved)!a}"
+            ) from None
+    finally:
+        os.close(lock)
 
 
 @dataclass(frozen=True)

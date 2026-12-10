@@ -48,6 +48,14 @@ def _files(manifest: Manifest, transcript: Transcript) -> dict[str, bytes]:
 
 
 def direct_prepare(task_id: str, transcript_path: Path, data_dir: Path) -> Package:
+    package, _ = prepare_direct_snapshot(task_id, transcript_path, data_dir)
+    return package
+
+
+def prepare_direct_snapshot(
+    task_id: str, transcript_path: Path, data_dir: Path, *, create: bool = True
+) -> tuple[Package, dict[str, bytes]]:
+    """Regenerate the exact bytes, checking the issued package before use."""
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     if os.path.lexists(task / "validated.json"):
         raise SummaryError("A validated result already exists for this task")
@@ -56,14 +64,25 @@ def direct_prepare(task_id: str, transcript_path: Path, data_dir: Path) -> Packa
     if os.path.lexists(path):
         if not _equal_package(path, files):
             raise SummaryError("Existing direct summary package differs from task")
-    else:
+    elif create:
         publish_new_directory(path, files)
-    return Package(task_id, path, sum(map(len, files.values())))
+    else:
+        raise SummaryError("Direct summary package is missing")
+    return Package(task_id, path, sum(map(len, files.values()))), files
 
 
-def direct_import(task_id: str, transcript_path: Path, data_dir: Path, response: Path) -> Path:
+def direct_import(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    response: Path,
+    *,
+    sent_files: dict[str, bytes] | None = None,
+) -> Path:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     files = _files(manifest, transcript)
+    if sent_files is not None and files != sent_files:
+        raise SummaryError("Direct summary inputs changed after the request was prepared")
     path = task / "direct"
     if not os.path.lexists(path) or not _equal_package(path, files):
         raise SummaryError("Direct summary package is missing or differs from task")

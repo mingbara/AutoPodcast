@@ -12,9 +12,11 @@ import typer
 from autopodcast.codex.codex_provider import (
     CodexCancelled,
     CodexError,
+    DirectScope,
     LocalCodex,
     ReduceScope,
     Settings,
+    run_direct,
     run_map,
     run_reduce,
 )
@@ -59,6 +61,8 @@ IncludedOnly = Annotated[
 ]
 # Keep the existing wire invocation until the separately consented JSONL live gate passes.
 _CODEX_USAGE_EVENTS = False
+# The separate synthetic direct-summary live gate must pass before public enablement.
+_CODEX_DIRECT_ENABLED = False
 
 
 @contextmanager
@@ -595,6 +599,55 @@ def _send_map(
             }
         )
     )
+
+
+@app.command("codex-direct")
+def codex_direct_command(
+    task_id: TaskTarget,
+    model: Annotated[str, typer.Option(help="Explicitly selected Codex model.")],
+    effort: Annotated[str, typer.Option(help="Explicitly selected reasoning effort.")],
+    included_only: IncludedOnly = False,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Also export to an existing private directory.")
+    ] = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Staged: send one confirmed single-chunk final-summary request."""
+    try:
+        if not _CODEX_DIRECT_ENABLED:
+            raise CodexError("Codex direct is disabled pending separate live qualification")
+        settings = _cloud_settings("codex-direct", model, effort, included_only)
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            if export_dir is not None:
+                export_dir = check_export_root(export_dir)
+
+            def confirm(scope: DirectScope) -> bool:
+                return _confirm_transfer(
+                    target[0],
+                    "stage=direct",
+                    settings,
+                    scope.size_bytes,
+                    "Includes the whole one-chunk transcript "
+                    f"({scope.segment_count} raw segments), task metadata, final-summary prompt "
+                    "and schema. No audio or map results.",
+                    "single-chunk final-summary package",
+                )
+
+            saved = run_direct(
+                *target,
+                settings,
+                LocalCodex(),
+                confirm=confirm,
+                included_only=included_only,
+                report_usage=_report_usage,
+            )
+            _finish_summary_import(*target, saved, export_dir)
+    except CodexCancelled as exc:
+        typer.echo(str(exc))
+    except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
+        _codex_fail(exc)
 
 
 @app.command("codex-reduce")

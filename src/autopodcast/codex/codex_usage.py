@@ -27,7 +27,7 @@ RATES = {
     "gpt-6.1-terra": ("25", "1.25", "125"),
 }
 Speed = Literal["default", "standard"]
-Stage = Literal["map", "reduce"]
+Stage = Literal["map", "reduce", "direct"]
 
 
 class TokenCounts(BaseModel, strict=True, frozen=True):
