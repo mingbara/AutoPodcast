@@ -4,18 +4,27 @@ import json
 import re
 import secrets
 import socket
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from io import BufferedReader
 from pathlib import Path
-from threading import BoundedSemaphore
-from typing import BinaryIO
+from threading import BoundedSemaphore, Condition
+from time import monotonic
+from typing import BinaryIO, cast
 
 from autopodcast.episodes.episode import EpisodeError
 from autopodcast.episodes.episode_preview import open_episode_preview
 from autopodcast.media.ingestion import IngestionError
+from autopodcast.preview_import import (
+    IMPORT_READ_SECONDS,
+    MAX_IMPORT_BYTES,
+    ImportFailure,
+    ImportInbox,
+    decode_title,
+)
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.summary import SummaryError
 
@@ -25,7 +34,7 @@ _ASSETS = {
     "style.css": ("style.css", "text/css; charset=utf-8"),
     **{
         name: (name, "text/javascript; charset=utf-8")
-        for name in ("app.js", "player.js", "summary.js", "transcript.js", "view.js")
+        for name in ("app.js", "player.js", "summary.js", "transcript.js", "upload.js", "view.js")
     },
 }
 
@@ -71,12 +80,18 @@ def _range(value: str, size: int) -> tuple[int, int] | None:
 class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, workspaces: list[Path], port: int) -> None:
-        if not 1 <= len(workspaces) <= 12:
-            raise EpisodeError("Select between 1 and 12 completed workspaces")
+    def __init__(
+        self, workspaces: list[Path], port: int, *, import_dir: Path | None = None
+    ) -> None:
+        if len(workspaces) > 12 or (not workspaces and import_dir is None):
+            raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
+        self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.workspaces = tuple(path.absolute() for path in workspaces)
         self.prefix = f"/{secrets.token_urlsafe(24)}/"
         self.slots = BoundedSemaphore(12)
+        self._uploads = Condition()
+        self._closing_imports = False
+        self._active_import: socket.socket | None = None
         self.catalog = []
         self.identity: list[tuple[tuple[int, int], str]] = []
         for index, path in enumerate(self.workspaces):
@@ -117,6 +132,32 @@ class PreviewServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self.slots.release()
+
+    @contextmanager
+    def importing(self, connection: socket.socket) -> Iterator[None]:
+        with self._uploads:
+            if self._closing_imports:
+                raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE)
+            if self._active_import is not None:
+                raise ImportFailure(HTTPStatus.CONFLICT)
+            self._active_import = connection
+        try:
+            yield
+        finally:
+            with self._uploads:
+                self._active_import = None
+                self._uploads.notify_all()
+
+    def server_close(self) -> None:
+        # Read-only handlers remain daemon threads. Stop accepting imports, interrupt
+        # a blocked upload read, and wait for upload cleanup or atomic publication.
+        super().server_close()
+        with self._uploads:
+            self._closing_imports = True
+            if self._active_import is not None:
+                with suppress(OSError):
+                    self._active_import.shutdown(socket.SHUT_RD)
+            self._uploads.wait_for(lambda: self._active_import is None)
 
     def handle_error(self, request: object, client_address: object) -> None:
         # Broken media connections and private request paths are not console logs.
@@ -183,19 +224,29 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             left -= len(data)
 
-    def do_GET(self) -> None:
+    def _route(self) -> str | None:
         if self.headers.get_all("Host") != [self.server.authority] or not self.path.startswith(
             self.server.prefix
         ):
+            return None
+        return self.path[len(self.server.prefix) :]
+
+    def do_GET(self) -> None:
+        route = self._route()
+        if route is None:
             self._error(HTTPStatus.NOT_FOUND)
             return
-        route = self.path[len(self.server.prefix) :]
         if route in _ASSETS:
             name, kind = _ASSETS[route]
             self._body(files("autopodcast").joinpath("preview_assets", name).read_bytes(), kind)
             return
         if route == "episodes.json":
             self._body(json.dumps(self.server.catalog).encode(), "application/json")
+            return
+        if route == "import.json":
+            enabled = self.server.inbox is not None
+            config = {"enabled": enabled, "max_bytes": MAX_IMPORT_BYTES if enabled else None}
+            self._body(json.dumps(config).encode(), "application/json")
             return
         match = re.fullmatch(r"episode/([0-9]{1,2})/(data|audio)", route)
         if match is None or int(match[1]) >= len(self.server.workspaces):
@@ -205,6 +256,73 @@ class _Handler(BaseHTTPRequestHandler):
         self._open(int(match[1]), match[2])
 
     do_HEAD = do_GET
+
+    def do_POST(self) -> None:
+        self.close_connection = True
+        route = self._route()
+        if route is None or (route == "import" and self.server.inbox is None):
+            self._error(HTTPStatus.NOT_FOUND)
+        elif route != "import":
+            self._error(HTTPStatus.NOT_IMPLEMENTED)
+        else:
+            self._import()
+
+    def _import(self) -> None:
+        inbox = self.server.inbox
+        assert inbox is not None
+        if self.headers.get_all("Origin") != [f"http://{self.server.authority}"] or (
+            self.headers.get_all("X-AutoPodcast-Import") != ["1"]
+        ):
+            self._error(HTTPStatus.FORBIDDEN)
+            return
+        if self.headers.get_all("Content-Type") != ["application/octet-stream"] or (
+            self.headers.get_all("Transfer-Encoding") is not None
+        ):
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
+            self._error(HTTPStatus.BAD_REQUEST)
+            return
+        titles = self.headers.get_all("X-AutoPodcast-Title") or []
+        if len(titles) > 1:
+            self._error(HTTPStatus.BAD_REQUEST)
+            return
+        deadline = monotonic() + IMPORT_READ_SECONDS
+
+        def read_chunk(size: int) -> bytes:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            self.connection.settimeout(min(remaining, 10))
+            # Default StreamRequestHandler uses a BufferedReader. read1 does not
+            # wait to fill the entire chunk before rechecking the deadline.
+            return cast(BufferedReader, self.rfile).read1(size)
+
+        try:
+            title = decode_title(titles[0]) if titles else None
+            with self.server.importing(self.connection):
+                receipt = inbox.receive(int(lengths[0]), read_chunk, _media_type, title=title)
+        except ImportFailure as exc:
+            self._error(exc.status)
+        except TimeoutError:
+            self._error(HTTPStatus.REQUEST_TIMEOUT)
+        except EpisodeError:
+            self._error(HTTPStatus.CONFLICT)
+        except (OSError, IngestionError):
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR)
+        else:
+            self._body(
+                json.dumps(
+                    {
+                        "workspace": receipt.workspace,
+                        "state": "transcription_pending",
+                        "inbox_moved": receipt.inbox_moved,
+                    }
+                ).encode(),
+                "application/json",
+                HTTPStatus.CREATED,
+            )
 
     def _open(self, index: int, kind: str) -> None:
         # Keep failures before headers separate from mid-stream disconnects.
@@ -226,7 +344,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self._audio(audio, preview.audio.size_bytes)
 
 
-def serve_preview(workspaces: list[Path], port: int, ready: Callable[[str], None]) -> None:
-    with PreviewServer(workspaces, port) as server:
+def serve_preview(
+    workspaces: list[Path],
+    port: int,
+    ready: Callable[[str], None],
+    *,
+    import_dir: Path | None = None,
+) -> None:
+    with PreviewServer(workspaces, port, import_dir=import_dir) as server:
         ready(server.url)
         server.serve_forever()

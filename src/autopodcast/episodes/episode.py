@@ -120,30 +120,37 @@ def create_workspace(
         raise EpisodeError("Episode workspace already exists; use episode resume")
     with tempfile.TemporaryDirectory(prefix=".episode-", dir=path.parent) as temporary:
         staging = Path(temporary) / "workspace"
-        staging.mkdir(mode=0o700)
-        audio = ingest_file(source, staging, max_bytes=MAX_AUDIO_BYTES)
-        try:
-            identity = EpisodeIdentity(
-                version=1,
-                task_id=f"task_{uuid4().hex}",
-                audio_sha256=audio.sha256,
-                audio_bytes=audio.size_bytes,
-                model=model,
-                language=language,
-            )
-        except ValidationError:
-            raise EpisodeError("Unsupported episode model or summary language") from None
-        publish_new_file(staging / "episode.json", identity.model_dump_json().encode())
-        if labels.title is not None or labels.show is not None:
-            display = WorkspaceDisplay(
-                version=1,
-                task_id=identity.task_id,
-                audio_sha256=audio.sha256,
-                labels=labels,
-            )
-            publish_new_file(staging / FILENAME, display.model_dump_json().encode())
+        _stage_workspace(source, staging, model, language, labels)
         rename_new_directory(staging, path)
     return path
+
+
+def _stage_workspace(
+    source: Path, staging: Path, model: Model, language: str, labels: EpisodeLabels
+) -> None:
+    """Build an unpublished workspace inside the caller's private staging directory."""
+    staging.mkdir(mode=0o700)
+    audio = ingest_file(source, staging, max_bytes=MAX_AUDIO_BYTES)
+    try:
+        identity = EpisodeIdentity(
+            version=1,
+            task_id=f"task_{uuid4().hex}",
+            audio_sha256=audio.sha256,
+            audio_bytes=audio.size_bytes,
+            model=model,
+            language=language,
+        )
+    except ValidationError:
+        raise EpisodeError("Unsupported episode model or summary language") from None
+    publish_new_file(staging / "episode.json", identity.model_dump_json().encode())
+    if labels.title is not None or labels.show is not None:
+        display = WorkspaceDisplay(
+            version=1,
+            task_id=identity.task_id,
+            audio_sha256=audio.sha256,
+            labels=labels,
+        )
+        publish_new_file(staging / FILENAME, display.model_dump_json().encode())
 
 
 def _transcript(

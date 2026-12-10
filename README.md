@@ -47,7 +47,27 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 podcast-ai episode preview ./data/episode-01 --port 0
 ```
 
-Open the full URL printed in the terminal. Pass additional completed workspace paths to show them in the episode list. The preview is read-only and supports local WAV and MP3. It binds to `127.0.0.1` and uses an unguessable URL; treat the full URL as private. Do not expose it through a proxy or port forward. `Ctrl+C` closes the preview. It loads no remote assets, launches no ASR or Codex, and does not write notes.
+Open the full URL printed in the terminal. Pass additional completed workspace paths to show them in the episode list. The preview defaults to read-only and supports local WAV and MP3. It binds to `127.0.0.1` and uses an unguessable URL; treat the full URL as private. Do not expose it through a proxy or port forward. `Ctrl+C` closes the preview. It loads no remote assets, launches no ASR or Codex, and does not write notes.
+
+### Import a new audio file in the browser
+
+To enable local file upload, start the preview with an existing private import directory. No completed workspace is required; you can also pass completed workspaces as before.
+
+```sh
+mkdir -m 700 -p ./data/imports
+uv run --locked --offline podcast-ai episode preview --import-dir ./data/imports --port 0
+```
+
+Open the printed URL, choose an MP3 or WAV (up to 256 MiB), and click **匯入本機**. A successful import saves a private `import-<sha256>` workspace under that directory. The same audio is refused if its workspace already exists there. Keep the full URL private: its holder can upload to the selected directory for this session. The browser never supplies a destination path. Keep the import directory in place while the preview is running. Import does not start transcription, contact Codex, or open the new audio for playback. Initial format recognition is based on the file signature, not a full decoding or completeness check.
+
+The form returns a workspace name. To begin local transcription, use that name and an already provisioned X-ASR model directory:
+
+```sh
+uv run --locked --offline podcast-ai episode resume ./data/imports/WORKSPACE_NAME \
+  --model-dir /path/to/provisioned-xasr-model
+```
+
+The imported workspace initially uses X-ASR and summary language `zh-TW`. It can be read in the player after a summary validates and you pass it as a completed workspace to a new preview session. Imports can temporarily need two copies' worth of disk space; no automatic cleanup of completed workspaces or aggregate retention quota is provided.
 
 `episode status` also reports the last locally recorded note path, including whether it is missing or points to a changed file. It does not find moved notes or inspect handwritten content. `not_recorded` means no receipt, including notes exported before this feature; re-exporting a matching note records it without rewriting it.
 

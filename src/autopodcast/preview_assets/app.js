@@ -1,6 +1,7 @@
 import {bindPlayer} from "./player.js";
 import {renderSummary} from "./summary.js";
 import {renderTranscript} from "./transcript.js";
+import {initializeUpload} from "./upload.js";
 import {node} from "./view.js";
 
 const $ = (id) => document.getElementById(id);
@@ -59,10 +60,12 @@ async function start() {
       button.addEventListener("click", () => openEpisode(episode, button, title));
       $("episodes").append(button);
     }
-    $("episodes").firstElementChild?.click();
+    if ($("episodes").firstElementChild) $("episodes").firstElementChild.click();
+    else setStatus("尚未選擇已完成的單集。");
   } catch {
     setStatus("無法讀取單集列表。請重新從終端機開啟預覽網址。");
   }
 }
 
 start();
+initializeUpload();

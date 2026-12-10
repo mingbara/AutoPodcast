@@ -222,14 +222,24 @@ def episode_status_command(workspace: Workspace) -> None:
 
 @episode_app.command("preview")
 def episode_preview_command(
-    workspaces: Annotated[list[Path], typer.Argument(help="Completed local workspaces to show.")],
+    workspaces: Annotated[
+        list[Path] | None, typer.Argument(help="Completed local workspaces to show.")
+    ] = None,
     port: Annotated[
         int, typer.Option(min=0, max=65535, help="Loopback port; 0 picks a free port.")
     ] = 8765,
+    import_dir: Annotated[
+        Path | None, typer.Option(help="Existing private directory; opts in to local audio upload.")
+    ] = None,
 ) -> None:
-    """Show selected episodes in a read-only local browser preview."""
+    """Show selected local episodes and optionally accept new audio into a private directory."""
     try:
-        serve_preview(workspaces, port, lambda url: typer.echo(f"Open {url} (Ctrl+C to stop)"))
+        serve_preview(
+            workspaces or [],
+            port,
+            lambda url: typer.echo(f"Open {url} (Ctrl+C to stop)"),
+            import_dir=import_dir,
+        )
     except KeyboardInterrupt:
         return
     except (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError) as exc:

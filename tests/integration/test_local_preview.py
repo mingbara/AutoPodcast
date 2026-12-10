@@ -112,6 +112,11 @@ def test_preview_reads_only_selected_episodes_and_supports_audio_ranges(
             assert get(server.prefix + "../episode/0/audio")[0] == 404
             assert get(server.prefix + "episode/1/data")[0] == 404
             assert get(server.prefix + "episode/0/data", method="POST")[0] == 501
+            assert get(server.prefix + "import", method="POST")[0] == 404
+            assert json.loads(get(server.prefix + "import.json")[2]) == {
+                "enabled": False,
+                "max_bytes": None,
+            }
             status, headers, page = get(server.prefix)
             assert status == 200 and b'<script type="module" src="app.js">' in page
             assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
@@ -120,7 +125,14 @@ def test_preview_reads_only_selected_episodes_and_supports_audio_ranges(
                 ("style.css", "text/css"),
                 *(
                     (name, "text/javascript")
-                    for name in ("app.js", "player.js", "summary.js", "transcript.js", "view.js")
+                    for name in (
+                        "app.js",
+                        "player.js",
+                        "summary.js",
+                        "transcript.js",
+                        "upload.js",
+                        "view.js",
+                    )
                 ),
             )
             for asset, kind in assets:

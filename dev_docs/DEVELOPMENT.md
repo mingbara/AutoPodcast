@@ -57,7 +57,7 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 
 ## Python package layout
 
-`src/autopodcast/cli.py` remains the `podcast-ai` entry point. The separate `preview_server.py` adapter serves the bundled `preview_assets/` on localhost and reads playback data through `episodes`. It is a read-only design preview, not the formal Phase 3 API. The subpackages are organized by responsibility:
+`src/autopodcast/cli.py` remains the `podcast-ai` entry point. The separate `preview_server.py` adapter serves the bundled `preview_assets/` on localhost and reads playback data through `episodes`. It defaults to read-only; `--import-dir` adds an explicitly enabled local audio import into a private directory, not the formal Phase 3 API. The subpackages are organized by responsibility:
 
 | Package | Owns |
 |---|---|
@@ -84,8 +84,11 @@ The browser loads native JavaScript modules from `src/autopodcast/preview_assets
 | `transcript.js` | Builds transcript rows; locates and highlights the selected segment and asks the player to seek to its window start. |
 | `summary.js` | Builds the summary and its citation buttons; reports selected segment IDs without manipulating the transcript or audio. |
 | `view.js` | Shared literal-text DOM helpers, timestamp formatting, and citation buttons. |
+| `upload.js` | Opt-in file selection, local upload status and a pending-workspace receipt. |
 
 The flow is `summary or transcript citation → segment ID → transcript selection → player seek`. The Python server uses an explicit asset allowlist and still exposes the same read-only v1 JSON and audio routes. A later framework can replace the rendering and page coordination without changing that contract. If rolling back the module split, revert the entry script and server asset list together.
+
+Browser import is a separate exact POST route, enabled only with `episode preview --import-dir`. It requires the preview capability URL, matching loopback Host and Origin, and a dedicated header. It streams one fixed-length upload into private staging, then reuses the same workspace builder as the CLI. Staging and publication are anchored to the locked inbox directory descriptor; the browser never supplies a destination path. See the [verification plan](VERIFICATION.md#phase-1-offline-acceptance) for limits and tests. Omit `--import-dir` to return to read-only mode; existing imported workspaces stay usable via the CLI.
 
 ## Code and data contracts
 

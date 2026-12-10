@@ -18,7 +18,7 @@
         </svg>
         <span>AutoPodcast</span>
       </div>
-      <span class="mode"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>本機唯讀</span>
+      <span class="mode"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span id="mode-label">本機唯讀</span></span>
     </div>
   </header>
   <main class="frame">
@@ -26,6 +26,27 @@
       <span class="library-label">單集</span>
       <div id="episodes" class="episode-list"></div>
     </nav>
+    <section id="upload-panel" class="upload-panel" aria-labelledby="upload-heading" hidden>
+      <h2 id="upload-heading">匯入音檔</h2>
+      <p class="hint" id="upload-hint">音檔只存到這台電腦，不會自動轉錄或上傳到雲端。</p>
+      <form id="upload-form" method="post" action="import">
+        <div class="upload-field">
+          <label for="upload-file">Podcast 音檔</label>
+          <input id="upload-file" name="audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-describedby="upload-hint" required>
+        </div>
+        <div class="upload-field">
+          <label for="upload-title">單集名稱（選填）</label>
+          <input id="upload-title" name="title" type="text" maxlength="120" autocomplete="off">
+        </div>
+        <button id="upload-submit" type="submit">匯入本機</button>
+      </form>
+      <p id="upload-status" class="status" role="status"></p>
+      <div id="upload-receipt" class="upload-receipt" hidden>
+        <p>待轉錄工作區：<code id="upload-workspace"></code></p>
+        <p id="upload-next" class="hint">工作區保存在啟動預覽時指定的匯入目錄。用 <code>podcast-ai episode resume</code> 指定該工作區與本機模型目錄，才會開始轉錄。</p>
+        <p id="upload-moved" class="hint" hidden>工作區已保存到原來的匯入目錄，但該目錄的位置已變更或無法確認。請在原來的目錄中找這個工作區，不必重新匯入。</p>
+      </div>
+    </section>
     <section class="studio" aria-labelledby="title">
       <div class="studio-copy">
         <p class="show" id="show">聆聽筆記</p>
