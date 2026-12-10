@@ -91,6 +91,30 @@
         <label class="billing-check"><input id="summary-billing" type="checkbox">我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。</label>
         <button id="summary-send" type="button" class="job-button" disabled>確認並送出這一次</button>
       </div>
+      <section id="summary-recovery" class="upload-receipt" aria-labelledby="summary-recovery-heading" hidden>
+        <h3 id="summary-recovery-heading">離線復原摘要</h3>
+        <p id="recovery-status" role="status"></p>
+        <div id="recovery-source" class="job-controls" hidden>
+          <a id="recovery-download" class="job-button" download="Codex-response.json">下載原始回覆</a>
+          <button id="recovery-edit" class="job-button" type="button">開啟修正副本</button>
+        </div>
+        <div id="recovery-editor" hidden>
+          <label for="recovery-json">修正後的 JSON</label>
+          <textarea id="recovery-json" rows="12" spellcheck="false" aria-describedby="recovery-hint"></textarea>
+          <p id="recovery-hint" class="hint">可在這裡修改，或選取修正後的 JSON 檔。匯入只在本機驗證，不會改寫原始回覆或聯絡 Codex。</p>
+          <div class="job-controls">
+            <label for="recovery-file">載入 JSON 檔</label>
+            <input id="recovery-file" type="file" accept="application/json,.json">
+            <button id="recovery-import" class="job-button" type="button">驗證並匯入</button>
+          </div>
+        </div>
+      </section>
+      <details id="recovery-previous" class="upload-receipt" hidden>
+        <summary>上一個步驟的修正副本</summary>
+        <p class="hint">這份副本只能複製，不會匯入到目前的步驟。</p>
+        <label for="recovery-previous-json" class="sr-only">上一個步驟的 JSON</label>
+        <textarea id="recovery-previous-json" rows="6" readonly spellcheck="false"></textarea>
+      </details>
       <div id="summary-complete" class="job-controls" hidden>
         <button id="summary-open" type="button" class="job-button">查看帶引用的摘要</button>
         <a id="summary-note" class="job-button" download="Podcast.md">下載 Obsidian 筆記</a>

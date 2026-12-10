@@ -1,3 +1,5 @@
+import {bindRecovery} from "./summary_recovery.js";
+
 const nextLabel = {
   direct: "整集摘要（一次請求）", map: "分段摘要", reduce: "合併整集摘要",
   running: "正在檢查或處理這次請求。不會自動重送。", export: "摘要已驗證，可查看或下載筆記。",
@@ -38,6 +40,10 @@ export function initializeSummaries(openSummary) {
   let working = false;
   let running = false;
   let busy = false;
+  const recovery = bindRecovery(() => {
+    version++;
+    refresh();
+  });
 
   function showUsage(record) {
     get("summary-usage").hidden = !record;
@@ -100,6 +106,8 @@ export function initializeSummaries(openSummary) {
       else if (data.next === "map") text += `：${data.chunk}，已驗證 ${data.validated_maps}/${data.total_chunks}。`;
       status.textContent = text;
       showUsage(data.usage);
+      const review = ["review_direct", "review_map", "review_reduce"].includes(data.next);
+      recovery.select(review ? selected.route : null, data.next, data.chunk || "");
     } catch {
       if (current === version) status.textContent = "目前無法確認摘要狀態，請稍後更新。";
     } finally {
@@ -174,6 +182,7 @@ export function initializeSummaries(openSummary) {
     if (!/^import-[0-9a-f]{64}$/.test(name)) return;
     version++;
     selected = {route: `imports/${name}/`, name, title};
+    recovery.select(null);
     clearApproval();
     showUsage(null);
     form.hidden = true;

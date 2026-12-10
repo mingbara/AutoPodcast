@@ -28,6 +28,7 @@ from autopodcast.preview_import import (
     decode_title,
 )
 from autopodcast.preview_jobs import PreviewJobs
+from autopodcast.preview_recovery import REPLY_LIMIT, PreviewRecovery
 from autopodcast.preview_summary import PreviewSummaries, SummaryConsent, SummaryOptions
 from autopodcast.storage.json_input import JSONInputError, parse_json
 from autopodcast.summaries.summary import SummaryError
@@ -44,6 +45,7 @@ _ASSETS = {
             "player.js",
             "summary.js",
             "summary_actions.js",
+            "summary_recovery.js",
             "transcript.js",
             "upload.js",
             "view.js",
@@ -107,6 +109,7 @@ class PreviewServer(ThreadingHTTPServer):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
+        self.recovery = None if self.inbox is None else PreviewRecovery(self.inbox)
         self.summaries = (
             None
             if self.inbox is None
@@ -309,6 +312,10 @@ class _Handler(BaseHTTPRequestHandler):
                 mime = "application/json" if kind == "json" else "text/plain; charset=utf-8"
                 self._body(data, mime, filename=f"transcript.{kind}")
             return
+        retained = re.fullmatch(rf"imports/({IMPORT_NAME})/recovery(?:/([0-9a-f]{{64}}))?", route)
+        if retained is not None:
+            self._recovery_get(retained[1], retained[2])
+            return
         inbox_episode = re.fullmatch(rf"imports/({IMPORT_NAME})/(summary|note|data|audio)", route)
         if inbox_episode and self.server.summaries is not None:
             self._import_result(inbox_episode[1], inbox_episode[2])
@@ -330,6 +337,10 @@ class _Handler(BaseHTTPRequestHandler):
         elif route == "import":
             self._import()
         else:
+            recovery = re.fullmatch(rf"imports/({IMPORT_NAME})/recovery/([0-9a-f]{{64}})", route)
+            if recovery is not None:
+                self._restore_reply(recovery[1], recovery[2])
+                return
             summary = re.fullmatch(
                 rf"imports/({IMPORT_NAME})/(prepare-summary|send-summary)", route
             )
@@ -348,6 +359,69 @@ class _Handler(BaseHTTPRequestHandler):
         return self.headers.get_all("Origin") == [
             f"http://{self.server.authority}"
         ] and self.headers.get_all("X-AutoPodcast-Import") == ["1"]
+
+    def _recovery_get(self, name: str, version: str | None) -> None:
+        service = self.server.recovery
+        if service is None:
+            self._error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            if version is None:
+                data = json.dumps(service.inspect(name)).encode()
+            else:
+                data = service.download(name, version)
+        except FileNotFoundError:
+            self._error(HTTPStatus.NOT_FOUND)
+        except ImportFailure as exc:
+            self._error(exc.status)
+        except _ERRORS:
+            self._error(HTTPStatus.CONFLICT)
+        else:
+            self._body(
+                data,
+                "application/json",
+                filename=None if version is None else "Codex-response.json",
+            )
+
+    def _restore_reply(self, name: str, version: str) -> None:
+        service = self.server.recovery
+        if service is None:
+            self._error(HTTPStatus.NOT_FOUND)
+            return
+        if not self._write_allowed():
+            self._error(HTTPStatus.FORBIDDEN)
+            return
+        if (
+            self.headers.get_all("Content-Type") != ["application/json"]
+            or self.headers.get_all("Transfer-Encoding") is not None
+        ):
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) != 1 or not re.fullmatch(r"[1-9][0-9]{0,6}", lengths[0]):
+            self._error(HTTPStatus.BAD_REQUEST)
+            return
+        length = int(lengths[0])
+        if length > REPLY_LIMIT:
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        try:
+            issue = service.restore(name, version, self._read_action(length))
+        except TimeoutError:
+            self._error(HTTPStatus.REQUEST_TIMEOUT)
+        except FileNotFoundError:
+            self._error(HTTPStatus.NOT_FOUND)
+        except ImportFailure as exc:
+            self._error(exc.status)
+        except JSONInputError:
+            self._error(HTTPStatus.BAD_REQUEST)
+        except _ERRORS:
+            self._error(HTTPStatus.CONFLICT)
+        else:
+            code = HTTPStatus.OK if issue is None else HTTPStatus.UNPROCESSABLE_ENTITY
+            self._body(
+                json.dumps(issue or {"state": "validated"}).encode(), "application/json", code
+            )
 
     def _summary_action(self, name: str, action: str) -> None:
         service = self.server.summaries

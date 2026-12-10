@@ -5,7 +5,7 @@ from pathlib import Path
 
 from autopodcast.speech.transcript import Transcript
 from autopodcast.storage.artifacts import publish_new_directory
-from autopodcast.summaries.summary import Manifest, Summary, SummaryError, resolve
+from autopodcast.summaries.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 from autopodcast.summaries.summary_tasks import (
     _RESPONSE_LIMIT,
     Package,
@@ -98,6 +98,20 @@ def direct_import(
     *,
     sent_files: dict[str, bytes] | None = None,
 ) -> Path:
+    task, result = check_direct_reply(
+        task_id, transcript_path, data_dir, response, sent_files=sent_files
+    )
+    return _publish_validated(task, result)
+
+
+def check_direct_reply(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    response: bytes | Path,
+    *,
+    sent_files: dict[str, bytes] | None = None,
+) -> tuple[Path, ValidatedSummary]:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     files = _files(manifest, transcript)
     if sent_files is not None and files != sent_files:
@@ -105,5 +119,7 @@ def direct_import(
     path = task / "direct"
     if not os.path.lexists(path) or not _equal_package(path, files):
         raise SummaryError("Direct summary package is missing or differs from task")
-    summary = _parse(Summary, _read(response, _RESPONSE_LIMIT))
-    return _publish_validated(task, resolve(manifest, summary, transcript))
+    raw = _read(response, _RESPONSE_LIMIT) if isinstance(response, Path) else response
+    if len(raw) > _RESPONSE_LIMIT:
+        raise SummaryError("Reply exceeds the response limit")
+    return task, resolve(manifest, _parse(Summary, raw), transcript)

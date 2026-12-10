@@ -20,7 +20,7 @@ import autopodcast.preview_summary as browser_summary
 from autopodcast.cli import app
 from autopodcast.codex.codex_provider import CodexError, Runner, Settings
 from autopodcast.codex.codex_usage import Execution, TokenCounts
-from autopodcast.episodes.episode import advance_episode, create_workspace
+from autopodcast.episodes.episode import _workspace_lock, advance_episode, create_workspace
 from autopodcast.preview_server import PreviewServer
 from autopodcast.speech.asr import ASRSegment
 
@@ -127,7 +127,7 @@ def _server(
 def _request(
     server: PreviewServer,
     path: str,
-    body: dict[str, object] | None = None,
+    body: dict[str, object] | bytes | None = None,
     *,
     origin: str | None = None,
     range_header: str | None = None,
@@ -137,7 +137,7 @@ def _request(
         conn.request(
             "GET" if body is None else "POST",
             server.prefix + path,
-            body=None if body is None else json.dumps(body),
+            body=json.dumps(body) if isinstance(body, dict) else body,
             headers={
                 "Origin": origin or f"http://{server.authority}",
                 "X-AutoPodcast-Import": "1",
@@ -320,6 +320,84 @@ def test_ambiguous_provider_failure_stops_new_browser_requests(tmp_path: Path) -
         assert _request(server, route + "prepare-summary", _OPTIONS)[0] == 409
         assert _request(server, route + "send-summary", consent)[0] == 409
         assert fake.calls == 1
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("stage", ["direct", "map", "reduce"])
+def test_recover_retained_reply_with_provider_disabled(tmp_path: Path, stage: str) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=stage != "direct")
+    route = f"imports/{workspace.name}/"
+
+    class Rejected(Fake):
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
+            raw = super().execute(request, schema, settings)
+            assert isinstance(raw, bytes)
+            if self.calls[-1].split(":")[0] != stage:
+                return raw
+            reply = json.loads(raw)
+            reply["quotes"] = [{"quote": "fabricated <script>", "segment_ids": ["segment-1"]}]
+            return json.dumps(reply).encode()
+
+    fake = Rejected(workspace)
+    with _server(root, fake) as server:
+        for step in ["map", "map", "reduce"] if stage == "reduce" else [stage]:
+            _wait(server, route, step)
+            code, _, payload = _request(server, route + "prepare-summary", _OPTIONS)
+            assert code == 200
+            consent = {"included_only": True, "approval": json.loads(payload)["approval"]}
+            assert _request(server, route + "send-summary", consent)[0] == 202
+        _wait(server, route, f"review_{stage}")
+    calls = fake.calls.copy()
+    with _server(root, None) as server:
+        code, _, diagnostic = _request(server, route + "recovery")
+        assert (
+            code == 200
+            and b"fabricated" not in diagnostic
+            and str(workspace).encode() not in diagnostic
+        )
+        info = json.loads(diagnostic)
+        assert info["issue"] == "quote_mismatch" and info["quote_index"] == 0
+        resource = route + "recovery/" + info["version"]
+        code, headers, original = _request(server, resource)
+        assert (
+            code == 200
+            and headers["Content-Disposition"] == 'attachment; filename="Codex-response.json"'
+        )
+        retained = next(path for path in fake.task.glob("*.json") if path.read_bytes() == original)
+        fixed = json.loads(original)
+        fixed["quotes"][0]["quote"] = "Synthetic evidence"
+        assert _request(server, resource, fixed, origin="http://else.test")[0] == 403
+        assert _request(server, resource, b" " * (512 * 1024 + 1))[0] == 413
+        assert _request(server, resource, original)[0] == 422
+        assert _request(server, resource, b'{"quotes":[],"quotes":[]}')[0] == 422
+        assert _request(server, resource, fixed | {"task_id": "task_" + "b" * 32})[0] == 422
+        with _workspace_lock(workspace):
+            assert _request(server, resource, fixed)[0] == 409
+        package = fake.task / ("maps/c001" if stage == "map" else stage)
+        prompt = package / "prompt.md"
+        issued = prompt.read_bytes()
+        prompt.write_bytes(issued + b"changed")
+        assert _request(server, resource, fixed)[0] == 422
+        prompt.write_bytes(issued)
+        if stage == "map":
+            duplicate = retained.with_name("unvalidated-c001-" + "f" * 32 + ".json")
+            duplicate.write_bytes(original)
+            assert _request(server, route + "recovery")[0] == 409
+            assert _request(server, resource, fixed)[0] == 409
+            duplicate.unlink()
+        retained.write_bytes(original + b"\n")
+        assert _request(server, resource)[0] == 409
+        assert _request(server, resource, fixed)[0] == 409
+        retained.write_bytes(original)
+        assert _request(server, resource, fixed)[0] == 200
+        _wait(server, route, "map" if stage == "map" else "export")
+        assert _request(server, resource, fixed)[0] == 409
+        assert retained.read_bytes() == original and fake.calls == calls
+        if stage != "map":
+            code, _, note = _request(server, route + "note")
+            assert code == 200 and b"[[#^seg-1|" in note
 
 
 def test_real_browser_provider_requires_explicit_inbox_opt_in(

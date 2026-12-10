@@ -296,17 +296,27 @@ def _add_retained_path(plan: ResumePlan, task: Path, retained: _Retained) -> Non
         plan["response_count"] = retained.count
 
 
-def map_import(
-    task_id: str, transcript_path: Path, data_dir: Path, chunk: str, response: Path
-) -> Path:
+def check_map_reply(
+    task_id: str, transcript_path: Path, data_dir: Path, chunk: str, response: bytes | Path
+) -> tuple[Path, ValidatedSummary]:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     parts = _chunk_parts(transcript)
     if chunk not in parts:
         raise SummaryError("Unknown task chunk")
     # Validate an issued package without creating one during import.
     _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
-    summary = _parse(Summary, _read(response, _MAP_LIMIT))
-    result = resolve(_map_manifest(manifest, chunk), summary, parts[chunk][0])
+    summary = _parse_reply(response)
+    return task, resolve(_map_manifest(manifest, chunk), summary, parts[chunk][0])
+
+
+def map_import(
+    task_id: str, transcript_path: Path, data_dir: Path, chunk: str, response: Path
+) -> Path:
+    task, result = check_map_reply(task_id, transcript_path, data_dir, chunk, response)
+    return publish_map_reply(task, chunk, result)
+
+
+def publish_map_reply(task: Path, chunk: str, result: ValidatedSummary) -> Path:
     root = task / "map-results"
     root.mkdir(mode=0o700, exist_ok=True)
     _safe_dir(root)
@@ -465,13 +475,33 @@ def reduce_import(
     *,
     sent_files: dict[str, bytes] | None = None,
 ) -> Path:
+    task, result = check_reduce_reply(
+        task_id, transcript_path, data_dir, response, sent_files=sent_files
+    )
+    return _publish_validated(task, result)
+
+
+def check_reduce_reply(
+    task_id: str,
+    transcript_path: Path,
+    data_dir: Path,
+    response: bytes | Path,
+    *,
+    sent_files: dict[str, bytes] | None = None,
+) -> tuple[Path, ValidatedSummary]:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     files = _reduce_files(task, manifest, transcript)
     if sent_files is not None and files != sent_files:
         raise SummaryError("Reduce inputs changed after the request was prepared")
     allowed = _issued_reduce_evidence(task, files)
-    summary = _parse(Summary, _read(response, _MAP_LIMIT))
-    return _publish_validated(task, _resolve_reduce(manifest, summary, transcript, allowed))
+    return task, _resolve_reduce(manifest, _parse_reply(response), transcript, allowed)
+
+
+def _parse_reply(response: bytes | Path) -> Summary:
+    raw = _read(response, _MAP_LIMIT) if isinstance(response, Path) else response
+    if len(raw) > _MAP_LIMIT:
+        raise SummaryError("Reply exceeds the response limit")
+    return _parse(Summary, raw)
 
 
 def _issued_reduce_evidence(task: Path, files: dict[str, bytes]) -> set[str]:

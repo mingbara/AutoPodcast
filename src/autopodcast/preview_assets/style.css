@@ -63,7 +63,13 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .job-button:focus-visible { outline: 2px solid var(--peach); outline-offset: 3px; }
 .job-button:disabled { opacity: .55; }
 .jobs-transcript pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); font: inherit; border-top: 1px solid var(--line); padding-top: 12px; }
-#summary-request-options[hidden], #summary-complete[hidden] { display: none; }
+#summary-request-options[hidden], #summary-complete[hidden], #recovery-source[hidden] { display: none; }
+#summary-recovery h3 { margin: 0 0 4px; font-size: 1rem; }
+#recovery-editor { margin-top: 12px; }
+#recovery-editor label { display: block; font-size: .875rem; }
+#recovery-previous > summary { min-height: 44px; padding-block: 8px; cursor: pointer; }
+#recovery-json, #recovery-previous-json { display: block; width: 100%; max-width: 100%; resize: vertical; margin-block: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--night); color: var(--ink); font: .875rem/1.6 monospace; }
+#recovery-file { max-width: 100%; min-height: 44px; }
 #summary-usage h3 { margin: 0 0 4px; font-size: 1rem; }
 #summary-usage p { overflow-wrap: anywhere; }
 #summary-usage-counts { color: var(--ink); font-variant-numeric: tabular-nums; }

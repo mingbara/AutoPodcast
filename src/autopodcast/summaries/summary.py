@@ -20,6 +20,15 @@ class SummaryError(ValueError):
     """Safe diagnostic that never contains transcript or response payloads."""
 
 
+class QuoteMismatch(SummaryError):
+    def __init__(self, index: int) -> None:
+        self.index = index
+        super().__init__(
+            f"Quote not found in cited raw segment: "
+            f"quotes[{index}].quote does not match quotes[{index}].segment_ids[0]"
+        )
+
+
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -159,10 +168,7 @@ def resolve(manifest: Manifest, summary: Summary, transcript: Transcript) -> Val
             normalized[source] = _normal(segments[source].raw_text)
         excerpt = _normal(quote.quote)
         if not excerpt or excerpt not in normalized[source]:
-            raise SummaryError(
-                f"Quote not found in cited raw segment: "
-                f"quotes[{index}].quote does not match quotes[{index}].segment_ids[0]"
-            )
+            raise QuoteMismatch(index)
     return ValidatedSummary(
         summary=summary,
         locations=[
