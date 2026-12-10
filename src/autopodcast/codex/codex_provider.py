@@ -27,7 +27,11 @@ from autopodcast.codex.codex_usage import (
 )
 from autopodcast.storage.artifacts import publish_new_file
 from autopodcast.storage.json_input import JSONInputError, read_bounded
-from autopodcast.summaries.direct import direct_import, prepare_direct_snapshot
+from autopodcast.summaries.direct import (
+    DIRECT_RESPONSE_NAME,
+    direct_import,
+    prepare_direct_snapshot,
+)
 from autopodcast.summaries.map_reduce import (
     map_import,
     map_prepare,
@@ -524,7 +528,7 @@ def run_direct(
     settings.validate()
     package, files = prepare_direct_snapshot(task_id, transcript, data_dir)
     task = package.path.parent
-    saved = task / "codex-direct-response.json"
+    saved = task / DIRECT_RESPONSE_NAME
     if os.path.lexists(saved):
         raise CodexError("Direct response already retained; use offline direct-import")
     schema = files["summary.schema.json"]

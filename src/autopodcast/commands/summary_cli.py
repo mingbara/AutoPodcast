@@ -22,6 +22,7 @@ from autopodcast.codex.codex_provider import (
 )
 from autopodcast.codex.codex_usage import UsageAttempt, estimate, usage_page
 from autopodcast.episodes.episode import EpisodeError, episode_summary_target
+from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.exports.obsidian import check_export_root, export_note
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.direct import direct_import, direct_prepare
@@ -601,6 +602,51 @@ def _send_map(
     )
 
 
+_REVIEW_ATTEMPT = (
+    "Review local summary usage and recover offline; an earlier attempt could be unresolved "
+    "or its receipt unreadable."
+)
+
+
+def _check_workspace_dispatch(target: tuple[str, Path, Path]) -> None:
+    """The explicit workspace entry points must honor the same recovery stops."""
+    step = supervised_plan(*target, allow_direct=False)["next"]
+    if step == "review_attempt":
+        raise CodexError(_REVIEW_ATTEMPT)
+    if step == "export":
+        raise CodexError("A validated result already exists; use local export")
+    if step not in ("map", "reduce"):
+        raise CodexError("Run episode resume for offline recovery")
+
+
+def _send_direct(
+    target: tuple[str, Path, Path], settings: Settings, included_only: bool, export_dir: Path | None
+) -> None:
+    checked_dir = None if export_dir is None else check_export_root(export_dir)
+
+    def confirm(scope: DirectScope) -> bool:
+        return _confirm_transfer(
+            target[0],
+            "stage=direct",
+            settings,
+            scope.size_bytes,
+            "Includes the whole one-chunk transcript "
+            f"({scope.segment_count} raw segments), task metadata, final-summary prompt "
+            "and schema. No audio or map results.",
+            "single-chunk final-summary package",
+        )
+
+    saved = run_direct(
+        *target,
+        settings,
+        LocalCodex(),
+        confirm=confirm,
+        included_only=included_only,
+        report_usage=_report_usage,
+    )
+    _finish_summary_import(*target, saved, checked_dir)
+
+
 @app.command("codex-direct")
 def codex_direct_command(
     task_id: TaskTarget,
@@ -620,30 +666,9 @@ def codex_direct_command(
             raise CodexError("Codex direct is disabled; use the offline direct commands")
         settings = _cloud_settings("codex-direct", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as target:
-            if export_dir is not None:
-                export_dir = check_export_root(export_dir)
-
-            def confirm(scope: DirectScope) -> bool:
-                return _confirm_transfer(
-                    target[0],
-                    "stage=direct",
-                    settings,
-                    scope.size_bytes,
-                    "Includes the whole one-chunk transcript "
-                    f"({scope.segment_count} raw segments), task metadata, final-summary prompt "
-                    "and schema. No audio or map results.",
-                    "single-chunk final-summary package",
-                )
-
-            saved = run_direct(
-                *target,
-                settings,
-                LocalCodex(),
-                confirm=confirm,
-                included_only=included_only,
-                report_usage=_report_usage,
-            )
-            _finish_summary_import(*target, saved, export_dir)
+            if workspace:
+                _check_workspace_dispatch(target)
+            _send_direct(target, settings, included_only, export_dir)
     except CodexCancelled as exc:
         typer.echo(str(exc))
     except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
@@ -665,6 +690,8 @@ def codex_reduce_command(
     try:
         settings = _cloud_settings("codex-reduce", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as selection:
+            if workspace:
+                _check_workspace_dispatch(selection)
             _send_reduce(selection, settings, included_only, export_dir)
     except CodexCancelled as exc:
         typer.echo(str(exc))
@@ -687,6 +714,8 @@ def codex_map_command(
     try:
         settings = _cloud_settings("codex-map", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as selection:
+            if workspace:
+                _check_workspace_dispatch(selection)
             _send_map(selection, chunk, settings, included_only)
     except CodexCancelled as exc:
         typer.echo(str(exc))
@@ -706,12 +735,14 @@ def summarize_next_command(
     """Select one pending summary step; ask before sending, or export locally."""
     try:
         with episode_summary_target(workspace) as target:
-            plan = resume_plan(*target)
+            plan = supervised_plan(*target, allow_direct=_CODEX_DIRECT_ENABLED)
             step = plan["next"]
             if step == "export" and export_dir is not None:
                 _finish_summary_import(*target, Path(plan["path"]), export_dir)
-            elif step not in ("map", "reduce"):
-                if step != "export":
+            elif step not in ("direct", "map", "reduce"):
+                if step == "review_attempt":
+                    typer.echo(f"No request sent. {_REVIEW_ATTEMPT}", err=True)
+                elif step != "export":
                     typer.echo(
                         "No request sent. Run episode resume for offline recovery.", err=True
                     )
@@ -720,7 +751,9 @@ def summarize_next_command(
                 typer.echo(json.dumps(plan))
             else:
                 settings = _cloud_settings("summarize-next", model, effort, included_only)
-                if step == "map":
+                if step == "direct":
+                    _send_direct(target, settings, included_only, export_dir)
+                elif step == "map":
                     _send_map(target, plan["chunk"], settings, included_only)
                 elif export_dir is None:
                     raise CodexError("Provide --export-dir before a reduce request")

@@ -174,13 +174,9 @@ class _SavedReceipt(Contract):
     billing_mode: Literal["included_only_operator_asserted"]
 
 
-def usage_page(task: Path, *, limit: int, after: str | None = None) -> dict[str, object]:
-    """List bounded local receipts, never querying an account or exposing raw output."""
-    if not 1 <= limit <= 64 or (after is not None and not re.fullmatch(r"[0-9a-f]{32}", after)):
-        raise SummaryError("Invalid usage page limit or cursor")
-    directory = task / "codex-usage"
+def _receipt_ids(directory: Path, after: str | None = None) -> list[str]:
     if not os.path.lexists(directory):
-        return {"attempts": [], "next_after": None}
+        return []
     if directory.is_symlink() or not directory.is_dir():
         raise SummaryError("Usage receipt store must be a real directory")
     ids: list[str] = []
@@ -193,26 +189,49 @@ def usage_page(task: Path, *, limit: int, after: str | None = None) -> dict[str,
                 if after is None or attempt_id > after:
                     ids.append(attempt_id)
     ids.sort()
+    return ids
+
+
+def _read_receipt(directory: Path, attempt_id: str) -> _SavedReceipt:
+    saved = parse_json(_SavedReceipt, read_bounded(directory / f"{attempt_id}.json", 8192))
+    counts = saved.tokens
+    if (
+        saved.request_id != attempt_id
+        or (
+            counts is not None
+            and (
+                counts.cached_input_tokens > counts.input_tokens
+                or counts.uncached_input_tokens != counts.input_tokens - counts.cached_input_tokens
+                or counts.total_tokens != counts.input_tokens + counts.output_tokens
+                or (counts.reasoning_output_tokens or 0) > counts.output_tokens
+            )
+        )
+        or (counts is None and saved.reference_price is not None)
+    ):
+        raise JSONInputError("Inconsistent receipt")
+    return saved
+
+
+def unresolved_attempt(task: Path, completed_maps: set[str]) -> bool:
+    """Conservatively stop if a recorded request lacks a corresponding validated result."""
+    directory = task / "codex-usage"
+    for attempt_id in _receipt_ids(directory):
+        saved = _read_receipt(directory, attempt_id)
+        if saved.stage != "map" or saved.chunk not in completed_maps:
+            return True
+    return False
+
+
+def usage_page(task: Path, *, limit: int, after: str | None = None) -> dict[str, object]:
+    """List bounded local receipts, never querying an account or exposing raw output."""
+    if not 1 <= limit <= 64 or (after is not None and not re.fullmatch(r"[0-9a-f]{32}", after)):
+        raise SummaryError("Invalid usage page limit or cursor")
+    directory = task / "codex-usage"
+    ids = _receipt_ids(directory, after)
     attempts = []
     for attempt_id in ids[:limit]:
         try:
-            saved = parse_json(_SavedReceipt, read_bounded(directory / f"{attempt_id}.json", 8192))
-            counts = saved.tokens
-            if (
-                saved.request_id != attempt_id
-                or (
-                    counts is not None
-                    and (
-                        counts.cached_input_tokens > counts.input_tokens
-                        or counts.uncached_input_tokens
-                        != counts.input_tokens - counts.cached_input_tokens
-                        or counts.total_tokens != counts.input_tokens + counts.output_tokens
-                        or (counts.reasoning_output_tokens or 0) > counts.output_tokens
-                    )
-                )
-                or (counts is None and saved.reference_price is not None)
-            ):
-                raise JSONInputError("Inconsistent receipt")
+            saved = _read_receipt(directory, attempt_id)
         except (OSError, JSONInputError):
             attempts.append({"request_id": attempt_id, "state": "invalid_receipt"})
         else:

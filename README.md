@@ -144,7 +144,7 @@ uv run --locked --offline podcast-ai summary direct-import ./data/episode-01 ./d
 
 Both commands also accept a task ID with `--transcript` and the same `--data-dir` used by `summary prepare`. `direct-prepare` issues a `direct/` package with the whole one-chunk transcript and a final-summary prompt (`manual-direct-1`). The total package and the response each have a 512 KiB limit. The package contains private transcript text; neither command sends it or starts a provider.
 
-`direct-import` requires the unchanged issued package and original transcript. It uses the existing schema, complete-coverage, citation and verbatim-quote checks, and publishes the same non-overwriting `validated.json` as the other workflows. `--export-dir` is optional and must name an existing private directory. If export fails after validation, recover using the normal `export` command. Multiple chunks still use map/reduce. This flow is an explicit choice; existing `resume` and supervised Codex dispatch do not switch to it automatically. For one explicitly confirmed Codex request instead, see [supervised direct final summary](#supervised-direct-final-summary-single-chunk-cloud).
+`direct-import` requires the unchanged issued package and original transcript. It uses the existing schema, complete-coverage, citation and verbatim-quote checks, and publishes the same non-overwriting `validated.json` as the other workflows. `--export-dir` is optional and must name an existing private directory. If export fails after validation, recover using the normal `export` command. Multiple chunks still use map/reduce. These manual commands stay explicit; `resume --prepare-next` does not issue a direct package. For one explicitly confirmed Codex request instead, see [supervised direct final summary](#supervised-direct-final-summary-single-chunk-cloud).
 
 ### Incremental manual map/reduce (offline)
 
@@ -263,18 +263,20 @@ uv run --locked --offline podcast-ai summary codex-direct ./data/episode-01 \
   --workspace --model "$MODEL" --effort "$EFFORT" --included-only --export-dir ./exports
 ```
 
-Set `MODEL` and `EFFORT` to your explicitly chosen settings. `--export-dir` is optional and must be an existing private directory. The same task-ID selection and trusted Codex home requirements as map/reduce apply. A retained `codex-direct-response.json` blocks a second direct send: use a corrected copy with offline `direct-import`, or regular `export` if only note creation failed. If execution fails without a saved reply, delivery may be unknown; nothing retries automatically. `episode summarize-next` does not select this path. The live qualification used only synthetic data; it does not authorize a real episode or verify billed usage.
+Set `MODEL` and `EFFORT` to your explicitly chosen settings. `--export-dir` is optional and must be an existing private directory. The same task-ID selection and trusted Codex home requirements as map/reduce apply. A retained `codex-direct-response.json` blocks a second direct send: use a corrected copy with offline `direct-import`, or regular `export` if only note creation failed. If execution fails without a saved reply, delivery may be unknown; nothing retries automatically. `episode summarize-next` can select the same path for an eligible fresh workspace. The live qualification used only synthetic data; it does not authorize a real episode or verify billed usage.
 
 ### Run the next supervised summary step
 
-`episode summarize-next` works on a prepared workspace. Without cloud options it reports the next step without sending anything. To run the selected step, supply all three cloud options and confirm the displayed scope in a terminal:
+`episode summarize-next` works on a prepared workspace. Without cloud options it reports the next step without issuing a package or sending anything. To run the selected step, supply all three cloud options and confirm the displayed scope in a terminal:
 
 ```sh
 uv run --locked --offline podcast-ai episode summarize-next ./data/episode-01 \
   --model gpt-6-luna --effort medium --included-only --export-dir ./exports
 ```
 
-It skips validated maps, selects one pending map in manifest order, and selects reduce only when all maps validate. Each invocation can send at most one request. Map consent never carries over to the next map or reduce. Reduce requires an existing private export directory. If a saved result is invalid or a retained reply needs review, it stops without sending and points to `episode resume` for offline recovery. If the summary is already validated, add `--export-dir` to export or reuse the note locally without model, effort or billing options. These commands do not run ASR, download audio, or start a background job.
+An eligible fresh single-chunk task selects `direct`; preparing a map file locally does not count as a send. Larger tasks and those with accepted map/reduce progress stay on map/reduce. The command skips validated maps, selects pending maps in manifest order, and selects reduce only after all maps validate. Each invocation can send at most one separately confirmed request. Reduce requires an existing private export directory; direct export is optional.
+
+If a result is invalid or a retained reply needs review, the command stops and points to `episode resume`. For a retained direct reply, `episode resume` returns instructions to import a separately corrected copy; it does not open or modify the reply. `review_attempt` means a local attempt lacks its corresponding validated result or the receipt cannot be read. Check `podcast-ai summary usage WORKSPACE --workspace` before taking further action; a missing reply is not proof that nothing was sent. The same recovery stop applies to explicit `codex-* --workspace` commands. Do not use legacy task-ID mode to bypass it. Nothing retries automatically. If the final summary already validates, `--export-dir` exports or reuses its note locally without cloud options. Offline preparation still supports the manual map/reduce and direct commands. No ASR, audio download, or background job is started.
 
 ### Select a prepared workspace for Codex
 

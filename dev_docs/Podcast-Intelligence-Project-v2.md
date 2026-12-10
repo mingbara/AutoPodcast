@@ -486,6 +486,8 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 - [ ] CodexProvider、task package、prompt、JSON Schema、evidence validation。
 - [ ] Markdown emitter、版本管理、CLI 錯誤訊息。
 
+`episode summarize-next` 依既有本機工作區選擇下一步：未送出且符合大小上限的單一 chunk 走整集直出，其他任務維持 map/reduce；若已有可匯出的摘要、保留回覆或尚未釐清的嘗試，僅提供本機匯出或復原。每個雲端請求仍需個別確認，不會自動重送。
+
 Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
 
 ### Future feature — manual audio URL import

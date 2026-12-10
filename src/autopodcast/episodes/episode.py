@@ -221,6 +221,10 @@ def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
     draft = str(response.with_name(f"recovery-{response.name}"))
     prefix = ["podcast-ai", "summary"]
     result: dict[str, object] = {"draft": draft}
+    if plan["next"] == "review_direct":
+        result["import_argv"] = [*prefix, "direct-import", str(workspace), draft, "--workspace"]
+        result["notice"] = "Save a corrected private draft; keep the original reply unchanged."
+        return result
     if plan["next"] == "review_map":
         target = [str(workspace), plan["chunk"]]
         result["repair_argv"] = [
@@ -378,7 +382,7 @@ def episode_status(workspace: Path) -> dict[str, object]:
         _check_summary_task(path, identity, transcript)
         plan = resume_plan(identity.task_id, transcript, path)
         summary: dict[str, object] = dict(plan)
-        if plan["next"] in ("review_map", "review_reduce"):
+        if plan["next"] in ("review_map", "review_reduce", "review_direct"):
             summary["recovery"] = _recovery_commands(path, plan)
         report.update(
             state="summary",
@@ -418,7 +422,7 @@ def advance_episode(
             summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
         elif prepare_next and next_step == "reduce":
             summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
-        elif next_step in ("review_map", "review_reduce"):
+        elif next_step in ("review_map", "review_reduce", "review_direct"):
             summary["recovery"] = _recovery_commands(path, plan)
         elif export_dir is not None and next_step == "export":
             note, reused = export_note(task.task_id, transcript, path, export_dir)

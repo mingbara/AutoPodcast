@@ -7,12 +7,14 @@ The map and reduce outputs are never treated as independent factual verification
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from autopodcast.speech.transcript import Transcript
 from autopodcast.storage.artifacts import publish_new_directory, publish_new_file
+from autopodcast.summaries.direct import DIRECT_RESPONSE_NAME
 from autopodcast.summaries.summary import (
     Manifest,
     Quote,
@@ -138,7 +140,9 @@ class _Retained:
     example: str | None = None
 
 
-def _retained_responses(task: Path, chunks: list[str]) -> dict[str, _Retained]:
+def _retained_responses(
+    task: Path, chunks: list[str], *, require_regular: bool = False
+) -> dict[str, _Retained]:
     retained = {key: _Retained() for key in [*chunks, "reduce"]}
     with os.scandir(task) as entries:
         for entry in entries:
@@ -149,10 +153,15 @@ def _retained_responses(task: Path, chunks: list[str]) -> dict[str, _Retained]:
                 response = retained["reduce"]
             else:
                 continue
-            if response is not None and entry.is_file(follow_symlinks=False):
-                response.count += 1
-                if response.example is None or entry.name < response.example:
-                    response.example = entry.name
+            if response is None:
+                continue
+            if not entry.is_file(follow_symlinks=False):
+                if require_regular:
+                    raise SummaryError("An expected retained reply is not a regular file")
+                continue
+            response.count += 1
+            if response.example is None or entry.name < response.example:
+                response.example = entry.name
     return retained
 
 
@@ -192,7 +201,17 @@ def _map_status(
 class ResumePlan(TypedDict):
     task_id: str
     next: Literal[
-        "map", "review_map", "invalid_map", "reduce", "review_reduce", "export", "invalid_summary"
+        "map",
+        "review_map",
+        "invalid_map",
+        "reduce",
+        "review_reduce",
+        "export",
+        "invalid_summary",
+        "direct",
+        "review_direct",
+        "invalid_direct",
+        "review_attempt",
     ]
     total_chunks: int
     validated_maps: NotRequired[int]
@@ -203,9 +222,14 @@ class ResumePlan(TypedDict):
 
 def resume_plan(task_id: str, transcript_path: Path, data_dir: Path) -> ResumePlan:
     """Derive one offline next step; retained responses are never read or auto-imported."""
-    task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
+    return _resume_plan(*_load_task(task_id, transcript_path, data_dir))
+
+
+def _resume_plan(
+    task: Path, manifest: Manifest, transcript: Transcript, *, require_regular: bool = False
+) -> ResumePlan:
     plan: ResumePlan = {
-        "task_id": task_id,
+        "task_id": manifest.task_id,
         "next": "reduce",
         "total_chunks": len(manifest.chunk_ids),
     }
@@ -220,7 +244,21 @@ def resume_plan(task_id: str, transcript_path: Path, data_dir: Path) -> ResumePl
         plan["path"] = str(final)
         return plan
 
-    retained = _retained_responses(task, manifest.chunk_ids)
+    direct_reply = task / DIRECT_RESPONSE_NAME
+    try:
+        info = direct_reply.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        plan["path"] = str(direct_reply)
+        if stat.S_ISREG(info.st_mode):
+            plan["next"] = "review_direct"
+            plan["response_count"] = 1
+        else:
+            plan["next"] = "invalid_direct"
+        return plan
+
+    retained = _retained_responses(task, manifest.chunk_ids, require_regular=require_regular)
     statuses = _map_status(task, manifest, transcript, retained)
     plan["validated_maps"] = sum(row["state"] == "validated" for row in statuses)
     for state, action in (
