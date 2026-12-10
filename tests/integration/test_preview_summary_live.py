@@ -19,7 +19,7 @@ from autopodcast.preview_server import PreviewServer
 from autopodcast.speech import transcription
 from autopodcast.speech.asr import ASRSegment
 
-_CONSENT = "preview-synthetic-v1:manual-direct-1:gpt-6-luna:medium:default:included-only"
+_CONSENT = "preview-synthetic-v1:manual-direct-1:gpt-6-luna:medium:{speed}:included-only"
 _AUDIO_SHA = "c23c4cc436019491f2bb2d508719bbb15385d58854a91f17bcb2c79ac0a2eb49"
 _REQUEST_SHA = "1bb4bbaa391ace7835e478e746bff4ed8fceb380a84d0be35fb6cdbbc079c8d0"
 _SCHEMA_SHA = "c9ef9bf3059ad1eedbae0956405b7b6d66cbaca47534f6f47fbc480abc016f23"
@@ -80,9 +80,11 @@ def test_browser_live_fixture_pins_offline(tmp_path: Path, monkeypatch: pytest.M
 
 
 @pytest.mark.live
+@pytest.mark.parametrize("speed", ["default", "standard"])
 def test_supervised_codex_direct_from_browser(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speed: str
 ) -> None:
+    usage_events = speed == "standard"
     approval = os.environ.get("AUTOPODCAST_SYNTHETIC_BROWSER_APPROVAL", "")
     if not re.fullmatch(r"[0-9a-f]{32}", approval):
         pytest.fail("Supply a fresh per-run synthetic approval ID")
@@ -96,7 +98,8 @@ def test_supervised_codex_direct_from_browser(
     approved = ledger / f"{approval}.approved"
     if approved.is_symlink() or not approved.is_file():
         pytest.fail("No fresh authorization recorded for this approval ID")
-    if approved.read_text(encoding="utf-8") != f"{approval}\n{_CONSENT}\n":
+    scope = _CONSENT.format(speed=speed)
+    if approved.read_text(encoding="utf-8") != f"{approval}\n{scope}\n":
         pytest.fail("Consent does not match the synthetic browser scope")
     home = Path(os.environ.get("CODEX_HOME", ""))
     auth = home / "auth.json"
@@ -123,7 +126,7 @@ def test_supervised_codex_direct_from_browser(
             with lock:
                 if attempts != 0:
                     raise ValueError("Only one provider invocation is authorized")
-                if settings != Settings("gpt-6-luna", "medium", usage_events=False):
+                if settings != Settings("gpt-6-luna", "medium", usage_events=usage_events):
                     raise ValueError("Settings changed")
                 if hashlib.sha256(request).hexdigest() != _REQUEST_SHA:
                     raise ValueError("Exact request changed")
@@ -140,13 +143,21 @@ def test_supervised_codex_direct_from_browser(
     except FileExistsError:
         pytest.fail("That approval was already used; do not resend")
     with PreviewServer(
-        [], 0, import_dir=inbox, backend=lambda _: _ASR(), summary_runner=OneShot()
+        [],
+        0,
+        import_dir=inbox,
+        backend=lambda _: _ASR(),
+        summary_runner=OneShot(),
+        summary_usage_events=usage_events,
     ) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
+            args = ["node", str(script), server.url, str(source)]
+            if usage_events:
+                args.append("--expect-standard")
             result = subprocess.run(
-                ["node", str(script), server.url, str(source)],
+                args,
                 env=browser_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -168,7 +179,15 @@ def test_supervised_codex_direct_from_browser(
     [path] = (task / "codex-usage").glob("*.json")
     usage = json.loads(path.read_bytes())
     assert usage["stage"] == "direct" and usage["state"] == "response_received"
-    assert usage["requested_speed"] == "default" and usage["tokens"] is None
+    assert usage["requested_speed"] == speed
+    tokens = usage["tokens"]
+    if usage_events:
+        assert tokens is not None, "No completed-turn token counts recorded; do not resend"
+        assert tokens["input_tokens"] > 0 and tokens["output_tokens"] > 0
+        assert 0 <= tokens["cached_input_tokens"] <= tokens["input_tokens"]
+        assert tokens["total_tokens"] == tokens["input_tokens"] + tokens["output_tokens"]
+    else:
+        assert tokens is None
     assert result.returncode == 0, (
         "One direct call returned a validated result. Browser consumption failed; "
         "recheck the retained result offline and do not resend."

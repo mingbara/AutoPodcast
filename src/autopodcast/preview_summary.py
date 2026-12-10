@@ -23,6 +23,7 @@ from autopodcast.codex.codex_provider import (
     run_map,
     run_reduce,
 )
+from autopodcast.codex.codex_usage import latest_usage
 from autopodcast.episodes.episode import (
     EpisodeIdentity,
     _check_summary_task,
@@ -32,8 +33,9 @@ from autopodcast.episodes.episode_labels import load_episode_labels
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.exports.obsidian import _render
 from autopodcast.preview_import import ImportFailure, ImportInbox
+from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.map_reduce import ResumePlan
-from autopodcast.summaries.summary import Contract
+from autopodcast.summaries.summary import Contract, SummaryError
 from autopodcast.summaries.summary_tasks import load_export_source
 
 _CONSENT_SECONDS = 300
@@ -132,9 +134,12 @@ def _dispatch(
 
 
 class PreviewSummaries:
-    def __init__(self, inbox: ImportInbox, runner: Runner | None) -> None:
+    def __init__(
+        self, inbox: ImportInbox, runner: Runner | None, *, usage_events: bool = False
+    ) -> None:
         self.inbox = inbox
         self.runner = runner
+        self._usage_events = usage_events
         self._lock = Lock()
         self._approval: _Approval | None = None
         self._active: str | None = None
@@ -150,6 +155,10 @@ class PreviewSummaries:
             return {"next": "running", "enabled": self.runner is not None}
         with self.inbox.open_episode(name, shared=True) as (path, identity):
             _, plan = _plan(path, identity)
+            try:
+                usage = latest_usage(path / "summary-tasks" / identity.task_id)
+            except (OSError, JSONInputError, SummaryError):
+                usage = {"state": "unavailable"}
         return {
             "next": plan["next"],
             "chunk": plan.get("chunk"),
@@ -157,10 +166,11 @@ class PreviewSummaries:
             "validated_maps": plan.get("validated_maps"),
             "enabled": self.runner is not None,
             "attempt": last[1] if last is not None and last[0] == name else None,
+            "usage": usage,
         }
 
     def prepare(self, name: str, model: str, effort: str) -> dict[str, object]:
-        settings = Settings(model, effort)
+        settings = Settings(model, effort, usage_events=self._usage_events)
         settings.validate()
         digests: tuple[bytes, bytes] | None = None
         size = 0
@@ -223,7 +233,7 @@ class PreviewSummaries:
             "bytes": size,
             "model": model,
             "effort": effort,
-            "speed": "default",
+            "speed": "standard" if approval.settings.usage_events else "default",
             **scope,
         }
 

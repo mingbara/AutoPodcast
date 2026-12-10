@@ -19,6 +19,7 @@ import autopodcast.codex.codex_provider as provider
 import autopodcast.preview_summary as browser_summary
 from autopodcast.cli import app
 from autopodcast.codex.codex_provider import CodexError, Runner, Settings
+from autopodcast.codex.codex_usage import Execution, TokenCounts
 from autopodcast.episodes.episode import advance_episode, create_workspace
 from autopodcast.preview_server import PreviewServer
 from autopodcast.speech.asr import ASRSegment
@@ -46,12 +47,13 @@ def synthetic(root: Path, *, multi: bool = False) -> Path:
 
 
 class Fake:
-    def __init__(self, workspace: Path) -> None:
+    def __init__(self, workspace: Path, *, usage_events: bool = False) -> None:
         self.task = next((workspace / "summary-tasks").iterdir())
         self.calls: list[str] = []
+        self.usage_events = usage_events
 
-    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes:
-        assert settings == Settings("gpt-6-luna", "medium")
+    def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes | Execution:
+        assert settings == Settings("gpt-6-luna", "medium", usage_events=self.usage_events)
         assert b"Synthetic evidence" in request and b"schema_version" in schema
         assert str(self.task).encode() not in request
         if b"MAP SUMMARIES JSONL" in request:
@@ -64,7 +66,7 @@ class Fake:
             segment = "segment-1" if chunk == "c001" else "segment-2"
         self.calls.append(stage)
         manifest = json.loads((package / "manifest.json").read_bytes())
-        return json.dumps(
+        reply = json.dumps(
             {
                 **{
                     key: manifest[key]
@@ -98,11 +100,20 @@ class Fake:
                 "coverage": {"status": "complete", "chunk_ids": manifest["chunk_ids"]},
             }
         ).encode()
+        if not self.usage_events:
+            return reply
+        return Execution(
+            reply, TokenCounts(input_tokens=500, cached_input_tokens=25, output_tokens=80)
+        )
 
 
 @contextmanager
-def _server(root: Path, runner: Runner | None) -> Iterator[PreviewServer]:
-    with PreviewServer([], 0, import_dir=root, summary_runner=runner) as server:
+def _server(
+    root: Path, runner: Runner | None, *, usage_events: bool = False
+) -> Iterator[PreviewServer]:
+    with PreviewServer(
+        [], 0, import_dir=root, summary_runner=runner, summary_usage_events=usage_events
+    ) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -157,14 +168,18 @@ _OPTIONS: dict[str, object] = {"model": "gpt-6-luna", "effort": "medium"}
 
 @pytest.mark.allow_hosts(["127.0.0.1"])
 @pytest.mark.parametrize("multi", [False, True])
-def test_summary_flow_requires_fresh_scope_and_exports(tmp_path: Path, multi: bool) -> None:
+@pytest.mark.parametrize("usage_events", [False, True])
+def test_summary_flow_requires_fresh_scope_and_exports(
+    tmp_path: Path, multi: bool, usage_events: bool
+) -> None:
     root = tmp_path / "imports"
     root.mkdir(mode=0o700)
     workspace = synthetic(root, multi=multi)
-    fake = Fake(workspace)
+    fake = Fake(workspace, usage_events=usage_events)
     route = f"imports/{workspace.name}/"
     stages = ["map:c001", "map:c002", "reduce"] if multi else ["direct"]
-    with _server(root, fake) as server:
+    speed = "standard" if usage_events else "default"
+    with _server(root, fake, usage_events=usage_events) as server:
         for index, stage in enumerate(stages):
             _wait(server, route, stage.split(":")[0])
             assert (
@@ -176,6 +191,8 @@ def test_summary_flow_requires_fresh_scope_and_exports(tmp_path: Path, multi: bo
             assert b"Synthetic evidence" not in body and str(workspace).encode() not in body
             receipt = json.loads(body)
             assert receipt["stage"] == stage.split(":")[0] and receipt["model"] == "gpt-6-luna"
+            assert receipt["speed"] == speed
+            assert len(list((fake.task / "codex-usage").glob("*.json"))) == index
             consent = {"approval": receipt["approval"], "included_only": True}
             assert (
                 _request(server, route + "send-summary", consent | {"included_only": False})[0]
@@ -188,8 +205,27 @@ def test_summary_flow_requires_fresh_scope_and_exports(tmp_path: Path, multi: bo
             assert _request(server, route + "send-summary", consent)[0] == 202
             # Replay is rejected even if the first send has already completed.
             assert _request(server, route + "send-summary", consent)[0] == 409
-        _wait(server, route, "export")
+        exported = _wait(server, route, "export")
+        usage = exported["usage"]
+        assert usage["stage"] == ("reduce" if multi else "direct")
+        assert usage["requested_speed"] == speed
+        assert usage["tokens"] == (
+            {"input": "500", "cached_input": "25", "output": "80", "total": "580"}
+            if usage_events
+            else None
+        )
+        assert not {"reference_price", "request_id", "billing_mode"} & usage.keys()
         assert fake.calls == stages
+        attempts = list((fake.task / "codex-usage").glob("*.json"))
+        assert len(attempts) == len(stages)
+        for attempt in attempts:
+            saved = json.loads(attempt.read_bytes())
+            assert saved["requested_speed"] == speed and saved["state"] == "response_received"
+            if usage_events:
+                assert saved["tokens"]["total_tokens"] == 580
+                assert saved["tokens"]["cached_input_tokens"] == 25
+            else:
+                assert saved["tokens"] is None
         code, _, data = _request(server, route + "data")
         assert code == 200 and json.loads(data)["sections"][0]["entries"][0]["segment_ids"]
         code, headers, note = _request(server, route + "note")
@@ -201,6 +237,10 @@ def test_summary_flow_requires_fresh_scope_and_exports(tmp_path: Path, multi: bo
         assert _request(server, route + "data")[0] == 200
         code, headers, audio = _request(server, route + "audio", range_header="bytes=0-11")
         assert code == 206 and audio.startswith(b"RIFF") and "Content-Range" in headers
+        assert _request(server, route + "note")[2] == note
+        newest = max(attempts, key=lambda path: path.stat().st_mtime_ns)
+        newest.write_text("invalid private receipt")
+        assert _wait(server, route, "export")["usage"] == {"state": "unavailable"}
         assert _request(server, route + "note")[2] == note
         identity = workspace / "episode.json"
         identity.write_text(json.dumps(json.loads(identity.read_bytes()) | {"language": "fr"}))
@@ -286,7 +326,13 @@ def test_real_browser_provider_requires_explicit_inbox_opt_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runners: list[Runner | None] = []
-    monkeypatch.setattr(cli, "serve_preview", lambda *a, **kw: runners.append(kw["summary_runner"]))
+    events: list[bool] = []
+
+    def start(*args: Any, **kwargs: Any) -> None:
+        runners.append(kwargs["summary_runner"])
+        events.append(kwargs["summary_usage_events"])
+
+    monkeypatch.setattr(cli, "serve_preview", start)
     prefix = ["episode", "preview"]
     result = CliRunner().invoke(app, [*prefix, "--codex"])
     assert result.exit_code == 1 and "requires --import-dir" in result.stderr and not runners
@@ -294,3 +340,4 @@ def test_real_browser_provider_requires_explicit_inbox_opt_in(
     assert CliRunner().invoke(app, inbox).exit_code == 0
     assert CliRunner().invoke(app, [*inbox, "--codex"]).exit_code == 0
     assert len(runners) == 2 and runners[0] is None and isinstance(runners[1], provider.LocalCodex)
+    assert events == [False, True]

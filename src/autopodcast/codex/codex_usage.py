@@ -239,6 +239,35 @@ def usage_page(task: Path, *, limit: int, after: str | None = None) -> dict[str,
     return {"attempts": attempts, "next_after": ids[limit - 1] if len(ids) > limit else None}
 
 
+def latest_usage(task: Path) -> dict[str, object] | None:
+    """Project the most recently updated local receipt; do not sum attempts or infer charges."""
+    directory = task / "codex-usage"
+    ids = _receipt_ids(directory)
+    if not ids:
+        return None
+    attempt_id = max(ids, key=lambda key: (directory / f"{key}.json").lstat().st_mtime_ns)
+    saved = _read_receipt(directory, attempt_id)
+    counts = saved.tokens
+    return {
+        "stage": saved.stage,
+        "chunk": saved.chunk,
+        "requested_model": saved.requested_model,
+        "effort": saved.effort,
+        "requested_speed": saved.requested_speed,
+        "elapsed_ms": saved.elapsed_ms,
+        "state": saved.state,
+        # Decimal strings keep exact counts beyond the JavaScript Number range.
+        "tokens": None
+        if counts is None
+        else {
+            "input": str(counts.input_tokens),
+            "cached_input": str(counts.cached_input_tokens),
+            "output": str(counts.output_tokens),
+            "total": str(counts.total_tokens),
+        },
+    }
+
+
 class UsageAttempt:
     """Publish a private start record before execution; replace only that record on finish."""
 

@@ -64,6 +64,9 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .job-button:disabled { opacity: .55; }
 .jobs-transcript pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); font: inherit; border-top: 1px solid var(--line); padding-top: 12px; }
 #summary-request-options[hidden], #summary-complete[hidden] { display: none; }
+#summary-usage h3 { margin: 0 0 4px; font-size: 1rem; }
+#summary-usage p { overflow-wrap: anywhere; }
+#summary-usage-counts { color: var(--ink); font-variant-numeric: tabular-nums; }
 #summary-effort { min-height: 44px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; color: var(--ink); background: var(--night); font: inherit; }
 #summary-effort:focus-visible, .billing-check input:focus-visible { outline: 2px solid var(--peach); outline-offset: 3px; }
 .billing-check { min-height: 44px; display: flex; gap: 8px; align-items: center; margin-block: 8px; }

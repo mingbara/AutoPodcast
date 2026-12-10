@@ -27,6 +27,19 @@ async function main() {
       await page.getByRole("button", {name: "摘要與筆記", exact: true}).click();
     }
     await viewAndDownload(page, openName);
+    const counts = page.locator("#summary-usage-counts");
+    const expectedTokens = process.argv.find((arg) => arg.startsWith("--expect-tokens="))?.split("=")[1];
+    if (expectedTokens) {
+      await counts.waitFor();
+      const total = new Intl.NumberFormat("zh-TW").format(BigInt(expectedTokens));
+      const text = await counts.textContent();
+      assert(text.includes(`共 ${total} tokens`));
+      assert.match(text, /輸入.*快取命中.*輸出/);
+    }
+    if (process.argv.includes("--expect-unknown")) {
+      await counts.waitFor();
+      assert.match(await counts.textContent(), /未取得 token 數，不代表用量為 0/);
+    }
     assert.equal(sends, resume ? 0 : 1);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     assert.deepEqual(errors, []);
@@ -50,7 +63,9 @@ async function prepareAndSend(page, sends, openName, expectRunning) {
   await send.waitFor();
   assert.equal(sends(), 0);
   assert(await send.isDisabled());
-  assert.match(await page.locator("#summary-scope").textContent(), /單一 chunk.*gpt-6-luna.*medium.*不含音檔/);
+  const scope = await page.locator("#summary-scope").textContent();
+  assert.match(scope, /單一 chunk.*gpt-6-luna.*medium.*不含音檔/);
+  assert.match(scope, process.argv.includes("--expect-standard") ? /Standard 速度/ : /預設速度/);
   await page.getByRole("checkbox", {name: /額外 credits 為 0/}).check();
   let captured;
   let release;

@@ -236,7 +236,7 @@ def episode_preview_command(
         Path | None, typer.Option(help="Provisioned X-ASR directory; enables local transcription.")
     ] = None,
     codex: Annotated[
-        bool, typer.Option(help="Opt in to supervised browser Codex summaries.")
+        bool, typer.Option(help="Opt in to browser Codex summaries and Standard token capture.")
     ] = False,
 ) -> None:
     """Show selected episodes and optionally import and transcribe local audio."""
@@ -257,6 +257,7 @@ def episode_preview_command(
             import_dir=import_dir,
             backend=local_backend if model_dir is not None else None,
             summary_runner=LocalCodex() if codex else None,
+            summary_usage_events=codex,
         )
     except KeyboardInterrupt:
         return

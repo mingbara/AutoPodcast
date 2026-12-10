@@ -101,13 +101,16 @@ class PreviewServer(ThreadingHTTPServer):
         import_dir: Path | None = None,
         backend: BackendFactory | None = None,
         summary_runner: Runner | None = None,
+        summary_usage_events: bool = False,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
         self.summaries = (
-            None if self.inbox is None else PreviewSummaries(self.inbox, summary_runner)
+            None
+            if self.inbox is None
+            else PreviewSummaries(self.inbox, summary_runner, usage_events=summary_usage_events)
         )
         self.workspaces = tuple(path.absolute() for path in workspaces)
         self.prefix = f"/{secrets.token_urlsafe(24)}/"
@@ -538,9 +541,15 @@ def serve_preview(
     import_dir: Path | None = None,
     backend: BackendFactory | None = None,
     summary_runner: Runner | None = None,
+    summary_usage_events: bool = False,
 ) -> None:
     with PreviewServer(
-        workspaces, port, import_dir=import_dir, backend=backend, summary_runner=summary_runner
+        workspaces,
+        port,
+        import_dir=import_dir,
+        backend=backend,
+        summary_runner=summary_runner,
+        summary_usage_events=summary_usage_events,
     ) as server:
         ready(server.url)
         server.serve_forever()

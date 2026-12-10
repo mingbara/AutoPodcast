@@ -12,6 +12,10 @@ const descriptions = {
   reduce: "已驗證的分段摘要、引用的原始逐字稿、任務資料、提示與 schema",
 };
 
+const usageStage = {direct: "整集摘要", map: "分段摘要", reduce: "合併摘要"};
+const usageState = {response_received: "已收到回覆", failed: "請求未完成", started: "未有完成紀錄"};
+const tokenFormat = new Intl.NumberFormat("zh-TW");
+
 class Refused extends Error {
   constructor(status) {
     super("request refused");
@@ -34,6 +38,27 @@ export function initializeSummaries(openSummary) {
   let working = false;
   let running = false;
   let busy = false;
+
+  function showUsage(record) {
+    get("summary-usage").hidden = !record;
+    const meta = get("summary-usage-meta");
+    const counts = get("summary-usage-counts");
+    if (!record || record.state === "unavailable") {
+      meta.textContent = "";
+      counts.textContent = record ? "無法讀取本機用量紀錄。" : "";
+      return;
+    }
+    const stage = usageStage[record.stage];
+    const chunk = record.chunk ? ` ${record.chunk}` : "";
+    const speed = record.requested_speed === "standard" ? "Standard" : "預設速度";
+    const duration = record.elapsed_ms === null ? "" : ` · ${(record.elapsed_ms / 1000).toFixed(2)} 秒`;
+    meta.textContent = `${stage}${chunk} · ${record.requested_model}／${record.effort}／${speed}${duration} · ${usageState[record.state]}`;
+    const values = record.tokens;
+    const format = (key) => tokenFormat.format(BigInt(values[key]));
+    counts.textContent = values
+      ? `共 ${format("total")} tokens（輸入 ${format("input")}，其中快取命中 ${format("cached_input")}；輸出 ${format("output")}）`
+      : "未取得 token 數，不代表用量為 0。";
+  }
 
   function clearApproval() {
     approval = null;
@@ -74,6 +99,7 @@ export function initializeSummaries(openSummary) {
       else if (actionable && data.attempt === "stopped") text = "上次操作已停止。請更新範圍並重新確認。";
       else if (data.next === "map") text += `：${data.chunk}，已驗證 ${data.validated_maps}/${data.total_chunks}。`;
       status.textContent = text;
+      showUsage(data.usage);
     } catch {
       if (current === version) status.textContent = "目前無法確認摘要狀態，請稍後更新。";
     } finally {
@@ -95,11 +121,12 @@ export function initializeSummaries(openSummary) {
     try {
       const result = await request(selected.route + "prepare-summary", {model, effort});
       if (current !== version || get("summary-model").value.trim() !== model || get("summary-effort").value !== effort) return;
-      if (!Object.hasOwn(descriptions, result.stage)) throw new Error("unknown stage");
+      const speed = result.speed === "standard" ? "Standard 速度" : result.speed === "default" ? "預設速度" : null;
+      if (!Object.hasOwn(descriptions, result.stage) || speed === null) throw new Error("unknown scope");
       approval = result;
       const count = result.raw_segments === undefined ? "" : `，原始段落 ${result.raw_segments} 個`;
       const maps = result.maps === undefined ? "" : `，分段摘要 ${result.maps} 份`;
-      get("summary-scope").textContent = `${selected.title}：送給 OpenAI Codex 的是${descriptions[result.stage]}${result.chunk ? `（${result.chunk}）` : ""}${count}${maps}。模型 ${result.model}／${result.effort}／預設速度，共 ${result.bytes} bytes，不含音檔。只授權本次請求。`;
+      get("summary-scope").textContent = `${selected.title}：送給 OpenAI Codex 的是${descriptions[result.stage]}${result.chunk ? `（${result.chunk}）` : ""}${count}${maps}。模型 ${result.model}／${result.effort}／${speed}，共 ${result.bytes} bytes，不含音檔。只授權本次請求。`;
       consent.hidden = false;
       checked.focus();
     } catch {
@@ -117,6 +144,7 @@ export function initializeSummaries(openSummary) {
     const token = approval.approval;
     working = true;
     clearApproval();
+    showUsage(null);
     form.hidden = true;
     try {
       await request(selected.route + "send-summary", {approval: token, included_only: true});
@@ -147,6 +175,7 @@ export function initializeSummaries(openSummary) {
     version++;
     selected = {route: `imports/${name}/`, name, title};
     clearApproval();
+    showUsage(null);
     form.hidden = true;
     get("summary-complete").hidden = true;
     panel.hidden = false;
