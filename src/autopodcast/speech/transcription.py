@@ -3,7 +3,7 @@
 import logging
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -111,6 +111,7 @@ def transcribe_stored_audio(
     *,
     checkpoint_path: Path | None = None,
     original_source: Path | None = None,
+    check_stop: Callable[[], None] | None = None,
 ) -> TranscriptionResult:
     """Transcribe a verified stored copy in trusted private directories."""
     check_output_path(output)
@@ -126,6 +127,8 @@ def transcribe_stored_audio(
 
     def consume(pcm: bytes) -> None:
         nonlocal offset_ms, model_id, total_chars
+        if check_stop is not None:
+            check_stop()
         cached = checkpoint.get(pcm) if checkpoint is not None else None
         if cached is not None:
             if cached.episode_id != episode_id or cached.asr_model != backend.model_id:
@@ -180,6 +183,8 @@ def transcribe_stored_audio(
             checkpoint = Checkpoint(checkpoint_path, audio.sha256, key)
         try:
             decode_info = decode_pcm_chunks(audio.path, consume)
+            if check_stop is not None:
+                check_stop()
             if checkpoint is not None:
                 checkpoint.finish()
             if not decode_info.duration_checked:

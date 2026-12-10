@@ -43,6 +43,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .upload-panel h2 { margin: 0 0 5px; font: 740 1.4rem/1.3 var(--serif); }
 .upload-panel form { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; margin-top: 14px; }
 .upload-field { display: grid; gap: 4px; min-width: 0; }
+.upload-field[hidden] { display: none; }
 .upload-field label { font-size: .875rem; color: var(--body); }
 .upload-field input, #upload-submit { min-height: 44px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; }
 .upload-field input { width: 100%; background: var(--night); }
@@ -52,6 +53,16 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .upload-receipt { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .upload-receipt p { margin: 0 0 4px; }
 .upload-receipt code { color: var(--signal); overflow-wrap: anywhere; }
+.jobs-header, .job-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.jobs-header { justify-content: space-between; }
+.jobs-list { display: grid; gap: 8px; margin-top: 14px; }
+.job-row { border-top: 1px solid var(--line); padding: 12px 0; }
+.job-row h3 { margin: 0 0 4px; color: var(--ink); font-size: 1rem; }
+.job-controls { margin-top: 8px; }
+.job-button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--night); color: var(--signal); text-decoration: none; }
+.job-button:focus-visible { outline: 2px solid var(--peach); outline-offset: 3px; }
+.job-button:disabled { opacity: .55; }
+.jobs-transcript pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); font: inherit; border-top: 1px solid var(--line); padding-top: 12px; }
 
 .studio {
   display: grid;

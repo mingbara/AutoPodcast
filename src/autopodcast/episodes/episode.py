@@ -154,7 +154,11 @@ def _stage_workspace(
 
 
 def _transcript(
-    path: Path, identity: EpisodeIdentity, backend_factory: BackendFactory
+    path: Path,
+    identity: EpisodeIdentity,
+    backend_factory: BackendFactory,
+    *,
+    check_stop: Callable[[], None] | None = None,
 ) -> tuple[Path, TranscriptReceipt]:
     stage = path / "transcription"
     if not os.path.lexists(stage):
@@ -166,7 +170,11 @@ def _transcript(
             staging.mkdir(mode=0o700)
             draft = staging / "transcript.json"
             result = transcribe_stored_audio(
-                audio, draft, backend, checkpoint_path=path / "checkpoint.json"
+                audio,
+                draft,
+                backend,
+                checkpoint_path=path / "checkpoint.json",
+                check_stop=check_stop,
             )
             data = read_bounded(draft, TRANSCRIPT_JSON_LIMIT)
             receipt = TranscriptReceipt(
@@ -409,38 +417,55 @@ def advance_episode(
     """Finish local stages, then find the same task's next offline summary step."""
     path = _path(workspace)
     with _workspace_lock(path):
-        identity = _read_identity(path)
-        transcript, receipt = _transcript(path, identity, backend_factory)
-        subtitles: dict[str, str] = {}
-        subtitle_errors: dict[str, str] = {}
-        for format_name in ("srt", "vtt"):
-            output = path / f"transcript.{format_name}"
-            try:
-                write_subtitles(transcript, output, reuse=True)
-            except (SubtitleFileError, OSError, JSONInputError):
-                subtitle_errors[format_name] = "Cannot render, verify or publish this subtitle"
-            else:
-                subtitles[format_name] = str(output)
-        task = _prepare_task(transcript, path, identity.language, identity.task_id, reuse=True)
-        plan = resume_plan(task.task_id, transcript, path)
-        next_step = plan["next"]
-        summary: dict[str, object] = dict(plan)
-        if prepare_next and next_step == "map":
-            summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
-        elif prepare_next and next_step == "reduce":
-            summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
-        elif next_step in ("review_map", "review_reduce", "review_direct"):
-            summary["recovery"] = _recovery_commands(path, plan)
-        elif export_dir is not None and next_step == "export":
-            note, reused = export_note(task.task_id, transcript, path, export_dir)
-            summary.update(note=str(note), reused_note=reused)
-        return {
-            "workspace": str(path),
-            "audio_sha256": identity.audio_sha256,
-            "model": identity.model,
-            "transcript": str(transcript),
-            "duration_check": "checked" if receipt.duration_checked else "unavailable",
-            "subtitles": subtitles,
-            "subtitle_errors": subtitle_errors,
-            "summary": summary,
-        }
+        return _advance_locked(
+            path,
+            _read_identity(path),
+            backend_factory,
+            prepare_next=prepare_next,
+            export_dir=export_dir,
+        )
+
+
+def _advance_locked(
+    path: Path,
+    identity: EpisodeIdentity,
+    backend_factory: BackendFactory,
+    *,
+    prepare_next: bool = False,
+    export_dir: Path | None = None,
+    check_stop: Callable[[], None] | None = None,
+) -> dict[str, object]:
+    transcript, receipt = _transcript(path, identity, backend_factory, check_stop=check_stop)
+    subtitles: dict[str, str] = {}
+    subtitle_errors: dict[str, str] = {}
+    for format_name in ("srt", "vtt"):
+        output = path / f"transcript.{format_name}"
+        try:
+            write_subtitles(transcript, output, reuse=True)
+        except (SubtitleFileError, OSError, JSONInputError):
+            subtitle_errors[format_name] = "Cannot render, verify or publish this subtitle"
+        else:
+            subtitles[format_name] = str(output)
+    task = _prepare_task(transcript, path, identity.language, identity.task_id, reuse=True)
+    plan = resume_plan(task.task_id, transcript, path)
+    next_step = plan["next"]
+    summary: dict[str, object] = dict(plan)
+    if prepare_next and next_step == "map":
+        summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
+    elif prepare_next and next_step == "reduce":
+        summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
+    elif next_step in ("review_map", "review_reduce", "review_direct"):
+        summary["recovery"] = _recovery_commands(path, plan)
+    elif export_dir is not None and next_step == "export":
+        note, reused = export_note(task.task_id, transcript, path, export_dir)
+        summary.update(note=str(note), reused_note=reused)
+    return {
+        "workspace": str(path),
+        "audio_sha256": identity.audio_sha256,
+        "model": identity.model,
+        "transcript": str(transcript),
+        "duration_check": "checked" if receipt.duration_checked else "unavailable",
+        "subtitles": subtitles,
+        "subtitle_errors": subtitle_errors,
+        "summary": summary,
+    }

@@ -43,8 +43,27 @@
       <p id="upload-status" class="status" role="status"></p>
       <div id="upload-receipt" class="upload-receipt" hidden>
         <p>待轉錄工作區：<code id="upload-workspace"></code></p>
-        <p id="upload-next" class="hint">工作區保存在啟動預覽時指定的匯入目錄。用 <code>podcast-ai episode resume</code> 指定該工作區與本機模型目錄，才會開始轉錄。</p>
+        <p id="upload-next" class="hint">這集已加入下方的本機轉錄清單。點「開始轉錄」即可處理。</p>
         <p id="upload-moved" class="hint" hidden>工作區已保存到原來的匯入目錄，但該目錄的位置已變更或無法確認。請在原來的目錄中找這個工作區，不必重新匯入。</p>
+      </div>
+    </section>
+    <section id="jobs-panel" class="upload-panel" aria-labelledby="jobs-heading" hidden>
+      <div class="jobs-header">
+        <h2 id="jobs-heading">本機轉錄</h2>
+        <button type="button" id="jobs-refresh" class="job-button">重新整理</button>
+      </div>
+      <p id="jobs-hint" class="hint">每次轉錄一集。不會呼叫 Codex 或傳送逐字稿。</p>
+      <p id="jobs-status" class="status" role="status"></p>
+      <div id="jobs-find" class="upload-field" hidden>
+        <label for="jobs-name">找其他工作區</label>
+        <input id="jobs-name" type="text" maxlength="71" placeholder="import-…" autocomplete="off">
+        <button id="jobs-select" type="button" class="job-button">顯示工作區</button>
+      </div>
+      <div id="jobs-list" class="jobs-list"></div>
+      <div id="jobs-transcript" class="jobs-transcript" hidden>
+        <div class="jobs-header"><h3>逐字稿原文</h3><button id="jobs-hide" type="button" class="job-button">收起逐字稿</button></div>
+        <div id="jobs-subtitles" class="job-controls"></div>
+        <pre id="jobs-text" tabindex="0" aria-label="逐字稿原文"></pre>
       </div>
     </section>
     <section class="studio" aria-labelledby="title">

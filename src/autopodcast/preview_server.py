@@ -13,18 +13,20 @@ from io import BufferedReader
 from pathlib import Path
 from threading import BoundedSemaphore, Condition
 from time import monotonic
-from typing import BinaryIO, cast
+from typing import BinaryIO, Literal, cast
 
-from autopodcast.episodes.episode import EpisodeError
+from autopodcast.episodes.episode import BackendFactory, EpisodeError
 from autopodcast.episodes.episode_preview import open_episode_preview
 from autopodcast.media.ingestion import IngestionError
 from autopodcast.preview_import import (
+    IMPORT_NAME,
     IMPORT_READ_SECONDS,
     MAX_IMPORT_BYTES,
     ImportFailure,
     ImportInbox,
     decode_title,
 )
+from autopodcast.preview_jobs import PreviewJobs
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.summary import SummaryError
 
@@ -34,7 +36,15 @@ _ASSETS = {
     "style.css": ("style.css", "text/css; charset=utf-8"),
     **{
         name: (name, "text/javascript; charset=utf-8")
-        for name in ("app.js", "player.js", "summary.js", "transcript.js", "upload.js", "view.js")
+        for name in (
+            "app.js",
+            "jobs.js",
+            "player.js",
+            "summary.js",
+            "transcript.js",
+            "upload.js",
+            "view.js",
+        )
     },
 }
 
@@ -81,11 +91,17 @@ class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, workspaces: list[Path], port: int, *, import_dir: Path | None = None
+        self,
+        workspaces: list[Path],
+        port: int,
+        *,
+        import_dir: Path | None = None,
+        backend: BackendFactory | None = None,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
+        self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
         self.workspaces = tuple(path.absolute() for path in workspaces)
         self.prefix = f"/{secrets.token_urlsafe(24)}/"
         self.slots = BoundedSemaphore(12)
@@ -158,6 +174,8 @@ class PreviewServer(ThreadingHTTPServer):
                 with suppress(OSError):
                     self._active_import.shutdown(socket.SHUT_RD)
             self._uploads.wait_for(lambda: self._active_import is None)
+        if self.jobs is not None:
+            self.jobs.close()
 
     def handle_error(self, request: object, client_address: object) -> None:
         # Broken media connections and private request paths are not console logs.
@@ -184,8 +202,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
 
-    def _body(self, content: bytes, kind: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+    def _body(
+        self,
+        content: bytes,
+        kind: str,
+        status: HTTPStatus = HTTPStatus.OK,
+        *,
+        filename: str | None = None,
+    ) -> None:
         self._headers(status, kind, len(content))
+        if filename is not None:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(content)
@@ -248,6 +275,28 @@ class _Handler(BaseHTTPRequestHandler):
             config = {"enabled": enabled, "max_bytes": MAX_IMPORT_BYTES if enabled else None}
             self._body(json.dumps(config).encode(), "application/json")
             return
+        inbox_list = re.fullmatch(rf"imports\.json(?:\?workspace=({IMPORT_NAME}))?", route)
+        if inbox_list and self.server.jobs is not None:
+            try:
+                catalog = self.server.jobs.catalog(inbox_list[1])
+            except (ImportFailure, OSError):
+                self._error(HTTPStatus.CONFLICT)
+            else:
+                self._body(json.dumps(catalog).encode(), "application/json")
+            return
+        artifact = re.fullmatch(rf"imports/({IMPORT_NAME})/(json|srt|vtt)", route)
+        if artifact and self.server.jobs is not None:
+            kind = cast(Literal["json", "srt", "vtt"], artifact[2])
+            try:
+                data = self.server.jobs.artifact(artifact[1], kind)
+            except FileNotFoundError:
+                self._error(HTTPStatus.NOT_FOUND)
+            except (*_ERRORS, ImportFailure):
+                self._error(HTTPStatus.CONFLICT)
+            else:
+                mime = "application/json" if kind == "json" else "text/plain; charset=utf-8"
+                self._body(data, mime, filename=f"transcript.{kind}")
+            return
         match = re.fullmatch(r"episode/([0-9]{1,2})/(data|audio)", route)
         if match is None or int(match[1]) >= len(self.server.workspaces):
             self._error(HTTPStatus.NOT_FOUND)
@@ -262,17 +311,52 @@ class _Handler(BaseHTTPRequestHandler):
         route = self._route()
         if route is None or (route == "import" and self.server.inbox is None):
             self._error(HTTPStatus.NOT_FOUND)
-        elif route != "import":
-            self._error(HTTPStatus.NOT_IMPLEMENTED)
-        else:
+        elif route == "import":
             self._import()
+        else:
+            action = re.fullmatch(rf"imports/({IMPORT_NAME})/(start|pause)", route)
+            if action is None:
+                self._error(HTTPStatus.NOT_IMPLEMENTED)
+            elif self.server.jobs is None:
+                self._error(HTTPStatus.NOT_FOUND)
+            else:
+                self._job_action(action[1], action[2])
+
+    def _write_allowed(self) -> bool:
+        return self.headers.get_all("Origin") == [
+            f"http://{self.server.authority}"
+        ] and self.headers.get_all("X-AutoPodcast-Import") == ["1"]
+
+    def _job_action(self, name: str, action: str) -> None:
+        jobs = self.server.jobs
+        assert jobs is not None
+        if not self._write_allowed():
+            self._error(HTTPStatus.FORBIDDEN)
+            return
+        if (
+            self.headers.get_all("Content-Length") not in (None, ["0"])
+            or self.headers.get_all("Transfer-Encoding") is not None
+        ):
+            self._error(HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            if action == "start":
+                jobs.start(name)
+            else:
+                jobs.pause(name)
+        except FileNotFoundError:
+            self._error(HTTPStatus.NOT_FOUND)
+        except ImportFailure as exc:
+            self._error(exc.status)
+        except _ERRORS:
+            self._error(HTTPStatus.CONFLICT)
+        else:
+            self._body(b"{}", "application/json", HTTPStatus.ACCEPTED)
 
     def _import(self) -> None:
         inbox = self.server.inbox
         assert inbox is not None
-        if self.headers.get_all("Origin") != [f"http://{self.server.authority}"] or (
-            self.headers.get_all("X-AutoPodcast-Import") != ["1"]
-        ):
+        if not self._write_allowed():
             self._error(HTTPStatus.FORBIDDEN)
             return
         if self.headers.get_all("Content-Type") != ["application/octet-stream"] or (
@@ -350,7 +434,8 @@ def serve_preview(
     ready: Callable[[str], None],
     *,
     import_dir: Path | None = None,
+    backend: BackendFactory | None = None,
 ) -> None:
-    with PreviewServer(workspaces, port, import_dir=import_dir) as server:
+    with PreviewServer(workspaces, port, import_dir=import_dir, backend=backend) as server:
         ready(server.url)
         server.serve_forever()

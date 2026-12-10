@@ -85,10 +85,11 @@ The browser loads native JavaScript modules from `src/autopodcast/preview_assets
 | `summary.js` | Builds the summary and its citation buttons; reports selected segment IDs without manipulating the transcript or audio. |
 | `view.js` | Shared literal-text DOM helpers, timestamp formatting, and citation buttons. |
 | `upload.js` | Opt-in file selection, local upload status and a pending-workspace receipt. |
+| `jobs.js` | Local transcription controls, status polling, transcript text and download controls. |
 
 The flow is `summary or transcript citation → segment ID → transcript selection → player seek`. The Python server uses an explicit asset allowlist and still exposes the same read-only v1 JSON and audio routes. A later framework can replace the rendering and page coordination without changing that contract. If rolling back the module split, revert the entry script and server asset list together.
 
-Browser import is a separate exact POST route, enabled only with `episode preview --import-dir`. It requires the preview capability URL, matching loopback Host and Origin, and a dedicated header. It streams one fixed-length upload into private staging, then reuses the same workspace builder as the CLI. Staging and publication are anchored to the locked inbox directory descriptor; the browser never supplies a destination path. See the [verification plan](VERIFICATION.md#phase-1-offline-acceptance) for limits and tests. Omit `--import-dir` to return to read-only mode; existing imported workspaces stay usable via the CLI.
+Browser import is a separate exact POST route, enabled only with `episode preview --import-dir`. It requires the preview capability URL, matching loopback Host and Origin, and a dedicated header. It streams one fixed-length upload into private staging, then reuses the same workspace builder as the CLI. Staging and publication are anchored to the locked inbox directory descriptor; the browser never supplies a destination path. See the [verification plan](VERIFICATION.md#phase-1-offline-acceptance) for limits and tests. Omit `--import-dir` to return to read-only mode; existing imported workspaces stay usable via the CLI. Add `--model-dir` to opt in to transcription controls for this inbox. A single worker reuses the locked local episode pipeline, with cooperative stop checks at decode windows and no network-provider path. Inbox operations accept only content-addressed import names and pin the workspace by descriptor; status and attachment responses omit filesystem paths.
 
 ## Code and data contracts
 

@@ -231,14 +231,25 @@ def episode_preview_command(
     import_dir: Annotated[
         Path | None, typer.Option(help="Existing private directory; opts in to local audio upload.")
     ] = None,
+    model_dir: Annotated[
+        Path | None, typer.Option(help="Provisioned X-ASR directory; enables local transcription.")
+    ] = None,
 ) -> None:
-    """Show selected local episodes and optionally accept new audio into a private directory."""
+    """Show selected episodes and optionally import and transcribe local audio."""
     try:
+        if model_dir is not None and (import_dir is None or not model_dir.is_dir()):
+            raise EpisodeError("Use --model-dir with --import-dir and an existing X-ASR directory")
+
+        def local_backend(model: EpisodeModel) -> ASRBackend:
+            assert model_dir is not None
+            return _asr_backend(ASRModel(model), model_dir)
+
         serve_preview(
             workspaces or [],
             port,
             lambda url: typer.echo(f"Open {url} (Ctrl+C to stop)"),
             import_dir=import_dir,
+            backend=local_backend if model_dir is not None else None,
         )
     except KeyboardInterrupt:
         return

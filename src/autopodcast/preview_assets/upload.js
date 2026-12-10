@@ -1,3 +1,5 @@
+import {initializeJobs} from "./jobs.js";
+
 const messages = {
   400: "音檔未完整收到，或單集名稱無效。",
   403: "本機匯入未獲授權，請從原本的預覽網址開啟。",
@@ -29,6 +31,7 @@ export async function initializeUpload() {
   element("upload-hint").textContent = `MP3 或 WAV，最多 ${maxMiB} MiB。只存到這台電腦，不會自動轉錄或上傳到雲端。`;
   element("mode-label").textContent = "本機匯入";
   element("upload-panel").hidden = false;
+  const refreshJobs = initializeJobs();
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -67,6 +70,7 @@ export async function initializeUpload() {
       receipt.hidden = false;
       status.textContent = "已匯入本機，等待轉錄。";
       form.reset();
+      await refreshJobs(saved.inbox_moved ? null : saved.workspace);
     } catch {
       status.textContent = "無法確認是否完成。請先檢查匯入目錄，再決定是否重試。";
     } finally {

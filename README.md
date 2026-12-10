@@ -60,14 +60,16 @@ uv run --locked --offline podcast-ai episode preview --import-dir ./data/imports
 
 Open the printed URL, choose an MP3 or WAV (up to 256 MiB), and click **匯入本機**. A successful import saves a private `import-<sha256>` workspace under that directory. The same audio is refused if its workspace already exists there. Keep the full URL private: its holder can upload to the selected directory for this session. The browser never supplies a destination path. Keep the import directory in place while the preview is running. Import does not start transcription, contact Codex, or open the new audio for playback. Initial format recognition is based on the file signature, not a full decoding or completeness check.
 
-The form returns a workspace name. To begin local transcription, use that name and an already provisioned X-ASR model directory:
+To transcribe from the browser, restart the preview with the same inbox and an already provisioned X-ASR directory (the locked `sherpa` extra must be installed):
 
 ```sh
-uv run --locked --offline podcast-ai episode resume ./data/imports/WORKSPACE_NAME \
-  --model-dir /path/to/provisioned-xasr-model
+uv run --locked --offline --extra sherpa podcast-ai episode preview \
+  --import-dir ./data/imports --model-dir /path/to/provisioned-xasr-model --port 0
 ```
 
-The imported workspace initially uses X-ASR and summary language `zh-TW`. It can be read in the player after a summary validates and you pass it as a completed workspace to a new preview session. Imports can temporarily need two copies' worth of disk space; no automatic cleanup of completed workspaces or aggregate retention quota is provided.
+The **本機轉錄** list shows existing imports after restart, so re-upload is unnecessary. Choose **開始轉錄**, then **暫停轉錄** or **繼續轉錄** as needed. Pause takes effect at a decode window boundary; saved windows can be reused. The preview runs one active transcription at a time, with no durable background queue or percentage estimate. **查看逐字稿** and download links appear when local files are saved (only successfully written subtitle formats are offered). Browser transcription is for trusted local media; it reuses the existing decoder and does not add an OS sandbox. The stop request and normal server shutdown wait for the current local call to return.
+
+Imported workspaces use X-ASR and summary language `zh-TW`. The browser does not make cloud summary or export requests; use the separately confirmed CLI flow. Full playback with citations still requires passing a completed workspace to the preview. Imports can temporarily need two copies' worth of disk space; no automatic cleanup of completed workspaces or aggregate retention quota is provided.
 
 `episode status` also reports the last locally recorded note path, including whether it is missing or points to a changed file. It does not find moved notes or inspect handwritten content. `not_recorded` means no receipt, including notes exported before this feature; re-exporting a matching note records it without rewriting it.
 
