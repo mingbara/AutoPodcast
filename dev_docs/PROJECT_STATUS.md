@@ -26,6 +26,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Local preview — frontend module split (before formal Phase 3).** The browser loads native JavaScript modules for playback, summary, transcript, and shared view helpers. `app.js` now only loads episode data, switches episodes, and connects those modules. The existing layout, keyboard and playback controls, v1 JSON, audio routes, and read-only localhost boundary are unchanged. There is no framework, bundler, or new runtime dependency. The [development strategy](DEVELOPMENT.md#local-preview-frontend) documents module ownership and the citation flow; framework selection is deferred.
+
+`make static` and JavaScript syntax checks passed before independent review, which found no material issues. `make test` and `make check` each reported 451 passed, one skipped and nine deselected. An offline-installed wheel served the HTML, CSS, and all five JavaScript modules with the expected MIME types. Chrome and Playwright passed the synthetic WAV/MP3 flow against that wheel, including volume, keyboard seeking, citations before and after metadata, playback cancellation, episode switching, literal labels, and narrow layouts. The default HTTP integration verifies that module requests stay on the explicit allowlist. Existing unit tests are unchanged. No real episode, cloud provider, or vault was used.
+
+### Previous merge integration
+
 **Merge integration — local preview and Python package layout.** The `episode preview` command and its loopback adapter now import from the reorganized packages. The preview's locked workspace descriptor, bundled browser assets, behavior, and the historical verification records from both branches are preserved. All 30 Python test files match the preview parent outside import statements.
 
 `make static` and both JavaScript syntax checks passed. Independent review found no actionable issues; it noted that the test-body comparison needed separate verification, which passed. `make test` and `make check` each reported 451 passed, one skipped and nine deselected. All four cached dataset checks passed. An offline installed wheel served the HTML, CSS, JavaScript, episode JSON, and a synthetic WAV byte range. The Playwright browser flow was not rerun: the existing installation is outside the workspace and access was not granted. No model downloads, live provider runs, or real vault writes were performed.

@@ -73,6 +73,20 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 
 Use the new subpackage paths for imports. The previously documented Python imports (`audio`, `asr`, `captions`, `transcript`) and existing string-based test patch targets resolve to the same module objects via thin aliases. Other old flat imports must move to their owning subpackage. CLI commands and on-disk formats are unchanged.
 
+### Local preview frontend
+
+The browser loads native JavaScript modules from `src/autopodcast/preview_assets/` without a framework, bundler, or runtime dependency:
+
+| Module | Owns |
+|---|---|
+| `app.js` | Fetches the episode list and v1 data; switches episodes and connects the views to the player. |
+| `player.js` | Binds the native audio element and controls; owns source changes, playback, and seeks (including seeks queued until metadata arrives). |
+| `transcript.js` | Builds transcript rows; locates and highlights the selected segment and asks the player to seek to its window start. |
+| `summary.js` | Builds the summary and its citation buttons; reports selected segment IDs without manipulating the transcript or audio. |
+| `view.js` | Shared literal-text DOM helpers, timestamp formatting, and citation buttons. |
+
+The flow is `summary or transcript citation → segment ID → transcript selection → player seek`. The Python server uses an explicit asset allowlist and still exposes the same read-only v1 JSON and audio routes. A later framework can replace the rendering and page coordination without changing that contract. If rolling back the module split, revert the entry script and server asset list together.
+
 ## Code and data contracts
 
 - **One Python codebase.** Keep CLI, future HTTP routes and worker entry points thin. Put ingestion, audio, ASR, summary and export logic under service boundaries (spec §13). Inject providers, storage and subprocess runners so tests can substitute fakes. Keep cloud calls out of imports and constructors.

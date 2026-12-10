@@ -113,12 +113,22 @@ def test_preview_reads_only_selected_episodes_and_supports_audio_ranges(
             assert get(server.prefix + "episode/1/data")[0] == 404
             assert get(server.prefix + "episode/0/data", method="POST")[0] == 501
             status, headers, page = get(server.prefix)
-            assert status == 200 and b"app.js" in page
+            assert status == 200 and b'<script type="module" src="app.js">' in page
             assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
             assert headers["Cache-Control"] == "no-store"
-            for asset, kind in (("style.css", "text/css"), ("app.js", "text/javascript")):
+            assets = (
+                ("style.css", "text/css"),
+                *(
+                    (name, "text/javascript")
+                    for name in ("app.js", "player.js", "summary.js", "transcript.js", "view.js")
+                ),
+            )
+            for asset, kind in assets:
                 status, headers, body = get(server.prefix + asset)
                 assert status == 200 and body and headers["Content-Type"].startswith(kind)
+                assert headers["X-Content-Type-Options"] == "nosniff"
+            assert get(server.prefix + "unknown.js")[0] == 404
+            assert get(server.prefix + "../player.js")[0] == 404
             assert json.loads(get(server.prefix + "episodes.json")[2]) == [
                 {"id": 0, "title": "<script>local title</script>", "show": "週末慢聽"}
             ]

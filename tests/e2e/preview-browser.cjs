@@ -56,6 +56,7 @@ async function main() {
     await page.locator(".entry .citation").first().waitFor();
     assert.equal(await page.locator("h1").textContent(), "<script>第二集</script>");
     assert.equal(await page.locator("main script").count(), 0);
+    assert.equal(await page.locator(".segment.active").count(), 0);
     await playAndSeek();
     for (const width of [375, 768, 1024, 1440]) {
       await page.setViewportSize({width, height: 900});
@@ -76,14 +77,20 @@ async function main() {
       await play.click();
       assert.equal(await delayed.locator("audio").evaluate((audio) => audio.readyState), 0);
       await delayed.getByRole("button", {name: "暫停", exact: true}).click();
+      await delayed.locator(".entry .citation").first().click();
+      assert.equal(await delayed.locator(".segment.active button[aria-current=location]").textContent(), "00:20");
+      assert.equal(await delayed.locator("audio").evaluate((audio) => audio.readyState), 0);
       release();
-      await delayed.waitForFunction(() => document.querySelector("audio").readyState >= 1);
+      await delayed.waitForFunction(() => {
+        const audio = document.querySelector("audio");
+        return audio.readyState >= 1 && !audio.seeking && Math.abs(audio.currentTime - 20) < 0.05;
+      });
       assert.equal(await delayed.locator("#status").textContent(), "");
     } finally {
       release();
       await delayed.close();
     }
-    console.log("Browser preview: WAV/MP3, volume, keyboard seek and citations, delayed Play/Pause, episode switch, literal text, and responsive controls passed.");
+    console.log("Browser preview: WAV/MP3, volume, keyboard seek and citations, delayed playback and citation seeking, episode switch, literal text, and responsive controls passed.");
   } finally {
     await browser.close();
   }
