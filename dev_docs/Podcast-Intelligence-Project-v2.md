@@ -201,7 +201,7 @@ Phase 1 本機 CLI 暫以 X-ASR 為預設，使用者可逐次以 `transcribe --
 
 人工任務 manifest 與摘要格式升為 2.0，逐字稿仍為 1.0。舊版自由文字沒有可靠的方法自動補上引用，故不自動遷移：保留原檔，重新 prepare 並依新 schema 編寫摘要後匯入。拒絕摘要流程的 JSON 中未配對的 Unicode 代理碼，不以替代字元改寫原文。
 
-Phase 1 對只含一個 chunk 的任務提供離線整集直出：`summary direct-prepare` 以 `manual-direct-1` 發出單一整集摘要請求包，`summary direct-import` 重新核對已發出的包與原始逐字稿，沿用 2.0 驗證、以同一個 `validated.json` 發布，並可本機匯出。與 map/reduce 共用不可覆蓋的最終結果，但不建立 map，不修改既有 schema 或自動切換流程；多 chunk 照舊使用 map/reduce。另有已接線但預設停用的 `summary codex-direct`：只送一份整集直出包，由操作者逐次確認，回覆先保存再驗證；獨立合成資料 live gate 通過前不開放正式送出。
+Phase 1 對只含一個 chunk 的任務提供離線整集直出：`summary direct-prepare` 以 `manual-direct-1` 發出單一整集摘要請求包，`summary direct-import` 重新核對已發出的包與原始逐字稿，沿用 2.0 驗證、以同一個 `validated.json` 發布，並可本機匯出。與 map/reduce 共用不可覆蓋的最終結果，但不建立 map，不修改既有 schema 或自動切換流程；多 chunk 照舊使用 map/reduce。`summary codex-direct` 已通過獨立合成資料 live gate 並啟用：只送一份整集直出包，由操作者逐次確認，回覆先保存再驗證。這不授權之後的請求，也不代表無人值守流程已驗證。
 
 Phase 1 支援本機修訂已驗證的整集摘要：`revision-prepare` 輸出可編輯副本，`revision-import` 將通過相同驗證的內容另存為獨立版本，只允許使用原始已驗證摘要已引用的證據。匯出指定版本不覆蓋舊筆記，不複製手寫內容，也不重新呼叫模型。
 
@@ -243,7 +243,7 @@ codex -a never exec --skip-git-repo-check --sandbox read-only \
 
 ### 6.6 CodexProvider 實作參考
 
-有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 map chunk 或一份 reduce 合併包，並指定 model、effort；執行前須確認只使用訂閱內含額度。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
+有人監督的 Phase 1 單次模式與下列未來 worker 分開：每次僅處理使用者明確核准的一個 map chunk、一份 reduce 合併包或一份單一 chunk 整集直出包，並指定 model、effort；執行前須確認只使用訂閱內含額度。可使用操作者目前的非 root ChatGPT 登入；Codex HOME 為支援登入更新而掛載，整個目錄會暴露給 CLI，網路目的地亦未受限，必須明確告知。使用隔離的單次工作目錄、禁止自動重試及切換 provider，並於啟用前以核准的合成資料完成 live 相容測試。這不是無人值守 worker，也不保證帳戶費用。無人值守 worker 仍須專用帳號及限制必要連線。
 
 `summary reduce-import --export-dir` 可離線驗證並直接匯出，不等人工品質覆核。`summary codex-reduce` 接上同樣的匯出流程，需獨立確認整集合併包、模型及推理強度；此雲端入口已通過獨立的合成資料 live 驗證並啟用；核准 map 不等於核准 reduce。符合大小上限的回應先保存在本機，未通過驗證則不發布，且不自動重送。若摘要已保存但匯出失敗，可單獨重跑本機匯出，不需重新呼叫模型。`summary codex-map`／`summary codex-reduce` 可用 `--workspace` 以既有工作區路徑取代 task ID 與逐字稿路徑；map 仍須指定 chunk，兩者仍須逐次確認，不會自動續送。
 

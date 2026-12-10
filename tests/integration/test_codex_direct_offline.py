@@ -1,4 +1,4 @@
-"""Offline CLI coverage for the staged single-request final-summary path."""
+"""Offline CLI coverage for the supervised single-request final-summary path."""
 
 import json
 from pathlib import Path
@@ -91,9 +91,10 @@ def test_codex_direct_requires_gate_billing_terminal_and_confirmation(
 
     monkeypatch.setattr(LocalCodex, "execute", forbidden)
     root = task[0].path
-    result = _invoke(task, "--included-only")
-    assert result.exit_code == 1 and "disabled pending" in result.output
-    monkeypatch.setattr(cli, "_CODEX_DIRECT_ENABLED", True)
+    with monkeypatch.context() as rollback:
+        rollback.setattr(cli, "_CODEX_DIRECT_ENABLED", False)
+        result = _invoke(task, "--included-only")
+        assert result.exit_code == 1 and "Codex direct is disabled" in result.output
     result = _invoke(task)
     assert result.exit_code == 1 and "subscription-only billing" in result.output
     monkeypatch.setattr(cli, "_interactive_terminal", lambda: False)
@@ -116,7 +117,6 @@ def test_codex_direct_confirms_once_and_recovers_locally(
     seen: list[int] = []
     payload = _reply(issued, invalid=mode == "bad reply")
     original_prompt = b""
-    monkeypatch.setattr(cli, "_CODEX_DIRECT_ENABLED", True)
     monkeypatch.setattr(cli, "_interactive_terminal", lambda: True)
 
     def execute(request: bytes, schema: bytes, settings: Settings) -> Execution:
@@ -252,7 +252,6 @@ def test_codex_direct_refuses_to_send_if_package_changes_during_confirmation(
     task: tuple[Package, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = task[0].path
-    monkeypatch.setattr(cli, "_CODEX_DIRECT_ENABLED", True)
     monkeypatch.setattr(cli, "_interactive_terminal", lambda: True)
 
     def change(*args: object, **kwargs: object) -> bool:

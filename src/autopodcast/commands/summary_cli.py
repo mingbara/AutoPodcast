@@ -61,8 +61,8 @@ IncludedOnly = Annotated[
 ]
 # Keep the existing wire invocation until the separately consented JSONL live gate passes.
 _CODEX_USAGE_EVENTS = False
-# The separate synthetic direct-summary live gate must pass before public enablement.
-_CODEX_DIRECT_ENABLED = False
+# The synthetic direct-summary live gate passed; this switch allows a local rollback.
+_CODEX_DIRECT_ENABLED = True
 
 
 @contextmanager
@@ -614,10 +614,10 @@ def codex_direct_command(
     ] = None,
     workspace: UseWorkspace = False,
 ) -> None:
-    """Staged: send one confirmed single-chunk final-summary request."""
+    """Send one confirmed single-chunk final-summary request."""
     try:
         if not _CODEX_DIRECT_ENABLED:
-            raise CodexError("Codex direct is disabled pending separate live qualification")
+            raise CodexError("Codex direct is disabled; use the offline direct commands")
         settings = _cloud_settings("codex-direct", model, effort, included_only)
         with _summary_target(task_id, transcript, data_dir, workspace) as target:
             if export_dir is not None:

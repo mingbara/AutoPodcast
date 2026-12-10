@@ -1,4 +1,4 @@
-"""Separate opt-in live gate for the staged direct-summary path; synthetic data only."""
+"""Separate opt-in live gate for the direct-summary path; synthetic data only."""
 
 import hashlib
 import json
@@ -22,6 +22,7 @@ def test_supervised_codex_direct_on_synthetic_fixture(
     assert os.environ.get("AUTOPODCAST_SYNTHETIC_DIRECT_CONSENT") == (
         "transcript-v1:manual-direct-1:gpt-6-luna:medium:default:included-only"
     ), "Confirm the exact synthetic direct request, model, effort, speed and billing first"
+    assert not summary_cli._CODEX_USAGE_EVENTS, "This consent does not cover the JSONL wire mode"
     fixture = Path(__file__).parents[1] / "fixtures/transcript-v1.json"
     source = tmp_path / "synthetic.json"
     payload = fixture.read_bytes()
@@ -52,9 +53,7 @@ def test_supervised_codex_direct_on_synthetic_fixture(
     monkeypatch.setattr(LocalCodex, "execute", checked_execute)
     notes = tmp_path / "notes"
     notes.mkdir(mode=0o700)
-    # Only the separately authorized live test bypasses the release switch and simulates a TTY.
-    monkeypatch.setattr(summary_cli, "_CODEX_DIRECT_ENABLED", True)
-    monkeypatch.setattr(summary_cli, "_CODEX_USAGE_EVENTS", False)
+    # Simulate a TTY only after the separate synthetic-scope consent check.
     monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
     result = CliRunner().invoke(
         app,

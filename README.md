@@ -144,7 +144,7 @@ uv run --locked --offline podcast-ai summary direct-import ./data/episode-01 ./d
 
 Both commands also accept a task ID with `--transcript` and the same `--data-dir` used by `summary prepare`. `direct-prepare` issues a `direct/` package with the whole one-chunk transcript and a final-summary prompt (`manual-direct-1`). The total package and the response each have a 512 KiB limit. The package contains private transcript text; neither command sends it or starts a provider.
 
-`direct-import` requires the unchanged issued package and original transcript. It uses the existing schema, complete-coverage, citation and verbatim-quote checks, and publishes the same non-overwriting `validated.json` as the other workflows. `--export-dir` is optional and must name an existing private directory. If export fails after validation, recover using the normal `export` command. Multiple chunks still use map/reduce. This flow is an explicit choice; existing `resume` and supervised Codex dispatch do not switch to it automatically. The separate `summary codex-direct` command is staged and disabled pending its own [synthetic live qualification](dev_docs/VERIFICATION.md#phase-1-offline-acceptance). The offline commands are available now.
+`direct-import` requires the unchanged issued package and original transcript. It uses the existing schema, complete-coverage, citation and verbatim-quote checks, and publishes the same non-overwriting `validated.json` as the other workflows. `--export-dir` is optional and must name an existing private directory. If export fails after validation, recover using the normal `export` command. Multiple chunks still use map/reduce. This flow is an explicit choice; existing `resume` and supervised Codex dispatch do not switch to it automatically. For one explicitly confirmed Codex request instead, see [supervised direct final summary](#supervised-direct-final-summary-single-chunk-cloud).
 
 ### Incremental manual map/reduce (offline)
 
@@ -254,6 +254,17 @@ Use the same `--data-dir` as `summary prepare` if it was customized. Map approva
 
 If validation fails, keep the private `codex-reduce-response-*.json`. Use `summary reduce-repair TASK_ID REPLY --transcript TRANSCRIPT --output DRAFT` for quote repair (include the original `--data-dir` if customized), then use the corrected copy with offline `summary reduce-import --export-dir`. Both commands also accept a workspace path in place of `TASK_ID` with `--workspace` and no transcript or data-dir overrides. If only export fails, use the standalone local `export` command instead of making another cloud call. For an entirely offline handoff, use `summary reduce-prepare` and `summary reduce-import --export-dir`.
 
+### Supervised direct final summary (single chunk, cloud)
+
+For a prepared task with exactly one chunk, `summary codex-direct` sends one final-summary request without map/reduce. Only run it after choosing the model and effort and verifying that extra credits are zero and auto-reload is off. The command requires a fresh interactive confirmation for the entire one-chunk transcript, task metadata, final-summary prompt and schema. No audio is sent.
+
+```sh
+uv run --locked --offline podcast-ai summary codex-direct ./data/episode-01 \
+  --workspace --model "$MODEL" --effort "$EFFORT" --included-only --export-dir ./exports
+```
+
+Set `MODEL` and `EFFORT` to your explicitly chosen settings. `--export-dir` is optional and must be an existing private directory. The same task-ID selection and trusted Codex home requirements as map/reduce apply. A retained `codex-direct-response.json` blocks a second direct send: use a corrected copy with offline `direct-import`, or regular `export` if only note creation failed. If execution fails without a saved reply, delivery may be unknown; nothing retries automatically. `episode summarize-next` does not select this path. The live qualification used only synthetic data; it does not authorize a real episode or verify billed usage.
+
 ### Run the next supervised summary step
 
 `episode summarize-next` works on a prepared workspace. Without cloud options it reports the next step without sending anything. To run the selected step, supply all three cloud options and confirm the displayed scope in a terminal:
@@ -282,7 +293,7 @@ These are separate cloud requests; do not run either without the scoped approval
 
 Read saved attempts offline with `podcast-ai summary usage ./data/episode-01 --workspace`. `--limit` and `--after` page in request-ID order, not time order. Model, requested speed, effort, latency, token categories and reference credits are returned when present; `null` means a value was not recorded. Damaged receipts are reported without printing their contents.
 
-After each confirmed map or reduce attempt, the terminal prints usage on stderr and gives the path to its private JSON receipt in the task's `codex-usage/` directory. The receipt is created before provider execution, so a crash can leave a `started` record. A `response_received` receipt means only that a bounded response arrived, not that the summary passed validation. No receipt is created for a decline, an already-completed request, or a local prerequisite failure before the recorded attempt begins.
+After each confirmed map, reduce or direct attempt, the terminal prints usage on stderr and gives the path to its private JSON receipt in the task's `codex-usage/` directory. The receipt is created before provider execution, so a crash can leave a `started` record. A `response_received` receipt means only that a bounded response arrived, not that the summary passed validation. No receipt is created for a decline, an already-completed request, or a local prerequisite failure before the recorded attempt begins.
 
 Receipts show requested model, speed, effort, and elapsed time, not the server's resolved model or speed. The staged token collector uses the Codex CLI's completed-turn counters: total, input (cached/uncached), output, and cache-write and reasoning counts when reported. These are per AutoPodcast invocation, not per internal provider reconnect. Once released, it estimates the reference price in **Codex credits** using the [published standard-speed rate card](https://developers.openai.com/codex/pricing#token-rates) snapshot stored with the estimate. It is not a charge, a USD quote, or a measure of included subscription allowance. Missing counts or rates are unknown, never zero. Check the [account usage dashboard](https://chatgpt.com/codex/settings/usage) for remaining allowance.
 
