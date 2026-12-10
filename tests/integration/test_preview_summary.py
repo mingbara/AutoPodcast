@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import autopodcast.cli as cli
 import autopodcast.codex.codex_provider as provider
 import autopodcast.preview_summary as browser_summary
 from autopodcast.cli import app
@@ -281,8 +282,15 @@ def test_ambiguous_provider_failure_stops_new_browser_requests(tmp_path: Path) -
         assert fake.calls == 1
 
 
-def test_real_browser_provider_is_release_gated(tmp_path: Path) -> None:
-    result = CliRunner().invoke(
-        app, ["episode", "preview", "--import-dir", str(tmp_path), "--codex"]
-    )
-    assert result.exit_code == 1 and "pending separate live qualification" in result.stderr
+def test_real_browser_provider_requires_explicit_inbox_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runners: list[Runner | None] = []
+    monkeypatch.setattr(cli, "serve_preview", lambda *a, **kw: runners.append(kw["summary_runner"]))
+    prefix = ["episode", "preview"]
+    result = CliRunner().invoke(app, [*prefix, "--codex"])
+    assert result.exit_code == 1 and "requires --import-dir" in result.stderr and not runners
+    inbox = [*prefix, "--import-dir", str(tmp_path)]
+    assert CliRunner().invoke(app, inbox).exit_code == 0
+    assert CliRunner().invoke(app, [*inbox, "--codex"]).exit_code == 0
+    assert len(runners) == 2 and runners[0] is None and isinstance(runners[1], provider.LocalCodex)

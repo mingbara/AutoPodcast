@@ -1,6 +1,6 @@
 const nextLabel = {
   direct: "整集摘要（一次請求）", map: "分段摘要", reduce: "合併整集摘要",
-  running: "已受理，正在檢查或處理。這次請求不會自動重送。", export: "摘要已驗證，可查看或下載筆記。",
+  running: "正在檢查或處理這次請求。不會自動重送。", export: "摘要已驗證，可查看或下載筆記。",
   review_attempt: "先前送出結果不明。已停止，請先確認或離線復原。",
   review_direct: "整集回覆已保留，尚待離線修正，未重送。",
   review_map: "分段回覆已保留，尚待離線修正，未重送。",
@@ -122,7 +122,7 @@ export function initializeSummaries(openSummary) {
       await request(selected.route + "send-summary", {approval: token, included_only: true});
       if (current === version) {
         running = true;
-        status.textContent = nextLabel.running;
+        status.textContent = "已受理，正在檢查或處理。這次請求不會自動重送。";
       }
     } catch (error) {
       if (current === version) {

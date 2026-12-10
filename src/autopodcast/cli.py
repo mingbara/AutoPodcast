@@ -221,10 +221,6 @@ def episode_status_command(workspace: Workspace) -> None:
     typer.echo(json.dumps(report))
 
 
-# This new confirmation surface requires its own explicitly authorized live gate.
-_BROWSER_CODEX_ENABLED = False
-
-
 @episode_app.command("preview")
 def episode_preview_command(
     workspaces: Annotated[
@@ -245,8 +241,6 @@ def episode_preview_command(
 ) -> None:
     """Show selected episodes and optionally import and transcribe local audio."""
     try:
-        if codex and not _BROWSER_CODEX_ENABLED:
-            raise EpisodeError("Browser Codex is staged pending separate live qualification")
         if codex and import_dir is None:
             raise EpisodeError("Browser Codex requires --import-dir")
         if model_dir is not None and (import_dir is None or not model_dir.is_dir()):
