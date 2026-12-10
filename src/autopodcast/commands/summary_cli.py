@@ -22,6 +22,7 @@ from autopodcast.codex.codex_usage import UsageAttempt, estimate, usage_page
 from autopodcast.episodes.episode import EpisodeError, episode_summary_target
 from autopodcast.exports.obsidian import check_export_root, export_note
 from autopodcast.storage.json_input import JSONInputError
+from autopodcast.summaries.direct import direct_import, direct_prepare
 from autopodcast.summaries.map_reduce import (
     map_import,
     map_prepare,
@@ -111,6 +112,54 @@ def import_command(
         _fail(exc)
         return
     typer.echo(json.dumps({"task_id": task_id, "validated": str(path)}))
+
+
+@app.command("direct-prepare")
+def direct_prepare_command(
+    task_id: TaskTarget,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Prepare an offline final-summary package from exactly one chunk."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            package = direct_prepare(*target)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
+        return
+    typer.echo(
+        json.dumps(
+            {
+                "task_id": package.task_id,
+                "package": str(package.path),
+                "size_bytes": package.size_bytes,
+                "notice": "Contains transcript text; not uploaded.",
+            }
+        )
+    )
+
+
+@app.command("direct-import")
+def direct_import_command(
+    task_id: TaskTarget,
+    response: Path,
+    transcript: TargetTranscript = None,
+    data_dir: TargetStore = None,
+    export_dir: Annotated[
+        Path | None, typer.Option(help="Also export to an existing private directory.")
+    ] = None,
+    workspace: UseWorkspace = False,
+) -> None:
+    """Validate a single-chunk final response offline and optionally export the note."""
+    try:
+        with _summary_target(task_id, transcript, data_dir, workspace) as target:
+            if export_dir is not None:
+                export_dir = check_export_root(export_dir)
+            path = direct_import(*target, response)
+            _finish_summary_import(*target, path, export_dir)
+    except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
+        _fail(exc)
 
 
 @app.command("revision-list")
@@ -361,7 +410,7 @@ def reduce_import_command(
             if export_dir is not None:
                 export_dir = check_export_root(export_dir)
             path = reduce_import(task, original, store, response)
-            _finish_reduce(task, original, store, path, export_dir)
+            _finish_summary_import(task, original, store, path, export_dir)
     except (OSError, SummaryError, EpisodeError, JSONInputError) as exc:
         _fail(exc)
 
@@ -431,7 +480,7 @@ def reduce_tree_import_command(
     typer.echo(json.dumps({"validated": str(saved), "complete": complete, "node": node}))
 
 
-def _finish_reduce(
+def _finish_summary_import(
     task_id: str, transcript: Path, data_dir: Path, saved: Path, export_dir: Path | None
 ) -> None:
     receipt: dict[str, str | bool] = {"validated": str(saved)}
@@ -508,7 +557,7 @@ def _send_reduce(
         included_only=included_only,
         report_usage=_report_usage,
     )
-    _finish_reduce(task, transcript, store, saved, checked_dir)
+    _finish_summary_import(task, transcript, store, saved, checked_dir)
 
 
 def _send_map(
@@ -607,7 +656,7 @@ def summarize_next_command(
             plan = resume_plan(*target)
             step = plan["next"]
             if step == "export" and export_dir is not None:
-                _finish_reduce(*target, Path(plan["path"]), export_dir)
+                _finish_summary_import(*target, Path(plan["path"]), export_dir)
             elif step not in ("map", "reduce"):
                 if step != "export":
                     typer.echo(

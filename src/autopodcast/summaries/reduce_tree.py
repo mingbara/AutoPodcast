@@ -6,15 +6,17 @@ from pathlib import Path
 
 from autopodcast.speech.transcript import Transcript
 from autopodcast.storage.artifacts import publish_new_directory, publish_new_file
-from autopodcast.summaries.map_reduce import _chunk_parts, _equal_package, _map_result, _safe_dir
+from autopodcast.summaries.map_reduce import _chunk_parts, _map_result
 from autopodcast.summaries.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
 from autopodcast.summaries.summary_tasks import (
+    _equal_package,
     _json,
     _load_task,
     _parse,
     _publish_validated,
     _read,
     _read_validated,
+    _safe_dir,
 )
 
 _FANOUT = 4

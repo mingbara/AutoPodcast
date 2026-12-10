@@ -23,6 +23,7 @@ from autopodcast.summaries.summary import (
     resolve,
 )
 from autopodcast.summaries.summary_tasks import (
+    _equal_package,
     _json,
     _load_task,
     _package_content,
@@ -30,6 +31,7 @@ from autopodcast.summaries.summary_tasks import (
     _publish_validated,
     _read,
     _read_validated,
+    _safe_dir,
 )
 
 _MAP_LIMIT = 512 * 1024
@@ -71,18 +73,6 @@ def _chunk_parts(transcript: Transcript) -> dict[str, tuple[Transcript, bytes]]:
 
 def _map_manifest(manifest: Manifest, chunk: str) -> Manifest:
     return manifest.model_copy(update={"chunk_ids": [chunk]})
-
-
-def _safe_dir(path: Path) -> None:
-    if path.is_symlink() or not path.is_dir():
-        raise SummaryError("Task package must be a real directory")
-
-
-def _equal_package(path: Path, files: dict[str, bytes]) -> bool:
-    _safe_dir(path)
-    if {p.name for p in path.iterdir()} != set(files):
-        return False
-    return all(_read(path / name, len(content) + 1) == content for name, content in files.items())
 
 
 def map_prepare(task_id: str, transcript_path: Path, data_dir: Path, chunk: str) -> Path:

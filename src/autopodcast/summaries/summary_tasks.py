@@ -45,6 +45,18 @@ def _read(path: Path, limit: int) -> bytes:
         raise SummaryError(str(exc)) from None
 
 
+def _safe_dir(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir():
+        raise SummaryError("Task package must be a real directory")
+
+
+def _equal_package(path: Path, files: dict[str, bytes]) -> bool:
+    _safe_dir(path)
+    if {p.name for p in path.iterdir()} != set(files):
+        return False
+    return all(_read(path / name, len(content) + 1) == content for name, content in files.items())
+
+
 def _parse[T: BaseModel](model: type[T], data: bytes) -> T:
     try:
         budget = 200_000 if model is ValidatedSummary else 100_000

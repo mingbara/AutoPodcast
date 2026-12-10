@@ -132,6 +132,20 @@ Import binds the response to the task, episode, language and SHA-256 of the orig
 
 The manual protocol supports UTF-8 transcripts up to 8 MiB and responses up to 512 KiB. JSON strings (including keys) must contain valid Unicode scalar values; an escaped unpaired surrogate is rejected without logging its text. Chunks are segment-aligned, non-overlapping groups of at most 8,000 raw-text UTF-8 bytes each (not a model token budget); up to 8,192 segments and 256 chunks. An oversized segment is rejected, not split with invented timestamps. Provider automation is not implemented. For a long transcript, use the separate incremental map/reduce flow below instead of sending the whole package at once.
 
+### Direct final summary for one chunk (offline)
+
+Use an already prepared workspace when its whole transcript fits in one chunk. Prepare a package, author a JSON reply **outside** that package, then validate and optionally export it:
+
+```sh
+uv run --locked --offline podcast-ai summary direct-prepare ./data/episode-01 --workspace
+uv run --locked --offline podcast-ai summary direct-import ./data/episode-01 ./data/reply.json \
+  --workspace --export-dir ./exports
+```
+
+Both commands also accept a task ID with `--transcript` and the same `--data-dir` used by `summary prepare`. `direct-prepare` issues a `direct/` package with the whole one-chunk transcript and a final-summary prompt (`manual-direct-1`). The total package and the response each have a 512 KiB limit. The package contains private transcript text; neither command sends it or starts a provider.
+
+`direct-import` requires the unchanged issued package and original transcript. It uses the existing schema, complete-coverage, citation and verbatim-quote checks, and publishes the same non-overwriting `validated.json` as the other workflows. `--export-dir` is optional and must name an existing private directory. If export fails after validation, recover using the normal `export` command. Multiple chunks still use map/reduce. This flow is an explicit choice; existing `resume` and supervised Codex dispatch do not switch to it automatically.
+
 ### Incremental manual map/reduce (offline)
 
 First run `summary prepare` as above and keep the original transcript unchanged. Its manifest lists chunk IDs. For each ID, prepare its package and import its independently authored response:

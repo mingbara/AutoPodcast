@@ -201,6 +201,8 @@ Phase 1 本機 CLI 暫以 X-ASR 為預設，使用者可逐次以 `transcribe --
 
 人工任務 manifest 與摘要格式升為 2.0，逐字稿仍為 1.0。舊版自由文字沒有可靠的方法自動補上引用，故不自動遷移：保留原檔，重新 prepare 並依新 schema 編寫摘要後匯入。拒絕摘要流程的 JSON 中未配對的 Unicode 代理碼，不以替代字元改寫原文。
 
+Phase 1 對只含一個 chunk 的任務提供離線整集直出：`summary direct-prepare` 以 `manual-direct-1` 發出單一整集摘要請求包，`summary direct-import` 重新核對已發出的包與原始逐字稿，沿用 2.0 驗證、以同一個 `validated.json` 發布，並可本機匯出。與 map/reduce 共用不可覆蓋的最終結果，但不建立 map，不修改既有 schema 或自動切換流程；多 chunk 照舊使用 map/reduce。此階段未接上雲端 provider。
+
 Phase 1 支援本機修訂已驗證的整集摘要：`revision-prepare` 輸出可編輯副本，`revision-import` 將通過相同驗證的內容另存為獨立版本，只允許使用原始已驗證摘要已引用的證據。匯出指定版本不覆蓋舊筆記，不複製手寫內容，也不重新呼叫模型。
 
 實作 Pydantic models，對 claims、quotes、references 等定義 typed objects，而非任意字串。主張包含 speaker、claim、evidence_segment_ids、verification_status；引文包含 quote、segment_ids；概念區分原文解釋及 AI 補充。時間由本地程式依 segment IDs 計算，不接受模型憑空產生的時間。原文引文須做正規化後 substring 核查；缺 chunk 或無效引用則標記 INVALID_RESPONSE，不進入 completed。
