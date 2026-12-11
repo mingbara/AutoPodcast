@@ -28,10 +28,11 @@ Before starting any UI/UX design, frontend implementation, component development
 - `.agents/skills/frontend-design/SKILL.md`
 - `.agents/skills/ui-ux-pro-max/SKILL.md`
 
-Apply these project-wide UI engineering standards.
+The planned web stack is React + TypeScript + Vite. These standards apply to it:
 
-- Prefer native HTML and daisyUI components.
+- Prefer semantic HTML and daisyUI components.
 - Use Tailwind CSS for layout and customization.
 - Introduce Base UI only when complex interaction requirements justify it.
 - Avoid unnecessary dependencies and abstractions.
-- Follow the skills' applicable accessibility, responsive design, testing, and definition of done requirements.
+
+Apply the skills' accessibility, responsive design, testing, and definition of done requirements to both the React UI and the existing native JavaScript preview. Do not add React tooling to the native preview merely to satisfy these rules.

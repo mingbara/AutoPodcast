@@ -42,7 +42,7 @@ flowchart TD
   K --> L[Schema and evidence validation]
   J --> L
   L --> M[PostgreSQL + file storage]
-  M --> N[Vue Dashboard]
+  M --> N[FastAPI] --> R[React Dashboard]
   M --> O[Obsidian Export]
   M --> P[Optional pgvector RAG]
 ```
@@ -53,7 +53,7 @@ flowchart TD
 |---|---|---|
 | CLI | Python / Typer | 處理、匯出、匯入、重試 |
 | Backend | FastAPI / Pydantic | REST API、資料驗證 |
-| Frontend | Vue 3 / TypeScript | 管理、閱讀、播放 |
+| Frontend | React / TypeScript / Vite；Tailwind CSS / daisyUI | 管理、閱讀、播放 |
 | Database | SQLite（CLI）或 PostgreSQL（Server） | metadata、任務、版本 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
@@ -359,6 +359,8 @@ podcast-ai jobs retry job_001
 
 ## 10. Web UI
 
+正式 Web UI 採 React + TypeScript + Vite，優先用原生 HTML 語意與 daisyUI 元件，版面用 Tailwind CSS；只有複雜互動確有需要時才引入 Base UI。目前 localhost 預覽仍是原生 JavaScript，不需 Node 執行。遷移順序見 [Phase 3](#phase-3--web-ui)。
+
 Dashboard：待處理、失敗、等待授權／登入／額度、完成集數；不以虛構百分比呈現無法測量的進度。Library：訂閱、集數、語言、日期、搜尋。Episode detail：音訊播放器、逐字稿、章節、摘要、版本及引用跳轉。Summary inbox：Codex 自動處理狀態、重新登入提示、額度等待、手動備援下載 package、複製 prompt、上傳 JSON、查看驗證錯誤、重新提交。Settings：模型、語言、匯出路徑、資源限制、雲端授權。Logs：stage、最近錯誤及 retry；不得顯示 secret。
 
 ## 11. Obsidian 整合
@@ -386,7 +388,7 @@ BGE-M3 本地 embedding + pgvector；以 segment 群組作為檢索單位，保�
 podcast-intelligence/
   apps/api/app/{core,models,schemas,repositories,routes,tasks}/
   apps/api/app/services/{ingestion,audio,asr,summary,search,export}/
-  apps/web/src/{views,components,stores,services}/
+  apps/web/src/{pages,components,services}/
   packages/contracts/
   prompts/{map,reduce,cleanup,rag}.md
   migrations/
@@ -510,8 +512,9 @@ Exit gate：已授權新集自動進入 SUMMARIZING 並完成；未授權則 WAI
 
 可在正式 Phase 3 前先做 localhost 唯讀預覽，僅使用操作者明確選取的已完成本機工作區，不依賴 RSS 或背景排程。開工門檻是 CLI 能產出已驗證摘要與可匯出的單集，並提供版本化的唯讀資料：驗證音訊識別、逐字段落與毫秒區間、摘要與引用對應。預覽預設只提供單集瀏覽、播放與引用跳轉。可另外明確指定私有匯入目錄，讓瀏覽器把選取的本機 MP3/WAV（最多 256 MiB）傳到同一台電腦，建立待轉錄工作區。匯入本身不啟動 ASR。操作者另外在啟動時指定已配置的本機 X-ASR 目錄後，可在瀏覽器明確開始、暫停並接續一集本機轉錄，也可查看或下載保存的逐字稿與字幕。此模式不接受 URL。已驗證的匯入單集可在同一瀏覽器查看引用與音訊並下載 Markdown，不會寫入 Vault。另可用預設停用的 `--codex` 開啟本機瀏覽器的監督式摘要：以短效、單次、綁定確切請求的確認控制直出或 map/reduce，每次需選定模型、推理強度並確認額度；確認畫面標明 Standard 速度。摘要區顯示該集最近更新的一筆本機用量紀錄，含可取得的輸入、快取、輸出與總 token；未知不當成零，亦不是整集總量或實際費用。若同一步驟只保留一份待覆核回覆，能離線查看第一個逐字引文錯誤、下載原始 JSON，並在瀏覽器修改或載入修正副本後重新驗證；不覆寫原始回覆、不重送，也不處理沒有原始回覆的未知傳送結果。不替代正式私有部署、背景佇列與驗收。
 
-- [ ] API routing/auth；Vue Library、Episode detail。
-- [ ] 播放器、時間戳、SSE job status。
+- [ ] 先做 React 單集庫與唯讀單集頁，沿用現有 Python HTTP 介面及 v1 播放資料；使用同一個匯入目錄重啟後，應能開啟既有單集、播放及跳轉引用，無須重新匯入。原生預覽保留到對應流程通過瀏覽器回歸測試。
+- [ ] 逐項遷移匯入、轉錄、Codex 單次確認與離線復原；不改既有工作區格式、授權或驗證規則。[開發策略](DEVELOPMENT.md#react-migration)說明遷移與回退方式。
+- [ ] 正式私有部署另做 FastAPI routing/auth；播放器、時間戳、SSE job status。
 - [ ] Summary inbox、JSON 上傳驗證、匯出狀態。
 - [ ] Private access / reverse proxy。
 

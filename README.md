@@ -43,6 +43,8 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 ### Local browser design preview
 
+The current preview uses native JavaScript served by Python and needs no Node toolchain to run. The planned React + TypeScript + Vite migration is documented in the [development strategy](dev_docs/DEVELOPMENT.md#react-migration); it is not implemented yet.
+
 ```bash
 podcast-ai episode preview ./data/episode-01 --port 0
 ```

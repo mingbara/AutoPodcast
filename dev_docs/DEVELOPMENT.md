@@ -9,7 +9,7 @@
 | Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
 | Phase 1: local-file CLI | Typer, Pydantic, SQLite via SQLAlchemy, Alembic for schema changes. Local filesystem for large artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
 | Phase 2: RSS and durable workers | `feedparser`, `httpx`, PostgreSQL and driver, Celery, Redis. Compose for service integration. | Safe conditional downloads, deduplication, stage recovery and consent gates work against real services. |
-| Phase 3: private UI | Python FastAPI; Vue 3 + TypeScript and a pinned Node toolchain with one lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
+| Phase 3: private UI | Python FastAPI; React + TypeScript + Vite, Tailwind CSS and daisyUI; pinned Node toolchain with one frontend lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
 | Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
 | Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
 
@@ -19,7 +19,16 @@ Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or
 
 Before UI design, implementation, refactoring, or review, read all three skills listed in the project-wide [UI/UX development rules](../AGENTS.md#uiux-development-rules). Keep a local copy of each skill under `.agents/skills/` in each checkout where you work on the UI. Git ignores `.agents/`.
 
-Apply the skills' semantic HTML, accessibility, responsive design, and verification guidance to the native JavaScript preview and the planned Vue 3 frontend. Use library-specific guidance where it fits the frontend stack and the scope of the task.
+Apply the skills' semantic HTML, accessibility, responsive design, and verification guidance to both the native JavaScript preview and the planned React frontend. Use daisyUI for common controls and Tailwind CSS for layout in React; use Base UI only when native controls and straightforward React logic are insufficient. These choices do not add dependencies to the existing preview.
+
+### React migration
+
+The current preview already coordinates playback, transcription, summary approval and recovery. Use React components and TypeScript to manage that state as the UI grows into a library and episode pages. Keeping native JavaScript would avoid a build step; React adds one, but lets us separate the page and interaction state without changing the backend at the same time.
+
+1. Add an opt-in React library and read-only episode page alongside the native preview. Reuse existing saved workspaces, same-origin Python endpoints and v1 playback data. Preserve the existing visual design, audio playback and citation-to-window navigation. Bundle the Vite output as static assets served by Python; pin Node and use one lockfile for the separate frontend build. The installed preview must not require Node or remote assets.
+2. Move import, transcription, Codex approval and offline recovery one flow at a time. Keep validation, request-scoped consent and protection against duplicate sends on the Python side. Keep the native entry available as a fallback until the corresponding browser checks pass. A refresh or navigation must not submit a write.
+
+This pre-Phase-3 work does not add FastAPI, account authentication or remote access. For the formal private UI, FastAPI remains the target as a separate HTTP adapter change. See [verification](VERIFICATION.md#react-migration-acceptance) for the frontend cutover gates.
 
 ## Bootstrap: first implementation change
 
@@ -95,7 +104,7 @@ The browser loads native JavaScript modules from `src/autopodcast/preview_assets
 | `summary_actions.js` | Per-request consent, summary state, local token receipt and Markdown download for an imported workspace. |
 | `summary_recovery.js` | Offline diagnostic, original reply download and corrected JSON import. |
 
-The flow is `summary or transcript citation → segment ID → transcript selection → player seek`. The Python server uses an explicit asset allowlist and still exposes the same read-only v1 JSON and audio routes. A later framework can replace the rendering and page coordination without changing that contract. If rolling back the module split, revert the entry script and server asset list together.
+The flow is `summary or transcript citation → segment ID → transcript selection → player seek`. The Python server uses an explicit asset allowlist and still exposes the same read-only v1 JSON and audio routes. The [React migration](#react-migration) will replace rendering and page coordination without changing that contract. If rolling back the native module split, revert the entry script and server asset list together.
 
 Browser import is a separate exact POST route, enabled only with `episode preview --import-dir`. It requires the preview capability URL, matching loopback Host and Origin, and a dedicated header. It streams one fixed-length upload into private staging, then reuses the same workspace builder as the CLI. Staging and publication are anchored to the locked inbox directory descriptor; the browser never supplies a destination path. See the [verification plan](VERIFICATION.md#phase-1-offline-acceptance) for limits and tests. Omit `--import-dir` to return to read-only mode; existing imported workspaces stay usable via the CLI. Add `--model-dir` to opt in to transcription controls for this inbox. A single worker reuses the locked local episode pipeline, with cooperative stop checks at decode windows and no network-provider path. Inbox operations accept only content-addressed import names and pin the workspace by descriptor; status and attachment responses omit filesystem paths.
 
