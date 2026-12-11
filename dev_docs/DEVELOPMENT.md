@@ -15,6 +15,12 @@
 
 Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
+## UI/UX development
+
+Before UI design, implementation, refactoring, or review, read all three skills listed in the project-wide [UI/UX development rules](../AGENTS.md#uiux-development-rules). Keep a local copy of each skill under `.agents/skills/` in each checkout where you work on the UI. Git ignores `.agents/`.
+
+Apply the skills' semantic HTML, accessibility, responsive design, and verification guidance to the native JavaScript preview and the planned Vue 3 frontend. Use library-specific guidance where it fits the frontend stack and the scope of the task.
+
 ## Bootstrap: first implementation change
 
 1. Inventory the target NixOS release, CPU/GPU, RAM/VRAM and available disk. Select a Python minor supported by the ASR wheels/native libraries on that machine. Validate a short real transcription on CPU INT8 before fixing the version. GPU support is a separate measured profile; verify driver and CTranslate2 compatibility rather than assuming CUDA.
