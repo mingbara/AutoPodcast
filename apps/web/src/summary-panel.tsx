@@ -1,0 +1,373 @@
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { EpisodePage } from "./episode-page";
+import { get, waitingForSummary, type Episode } from "./library";
+import {
+  actionable,
+  readApproval,
+  readSummaryStatus,
+  scopeMatches,
+  speedLabel,
+  stageLabel,
+  summaryPost,
+  usageCounts,
+  type Approval,
+  type SummaryStatus,
+  type Usage,
+} from "./summary-api";
+import type { SummaryWrite } from "./use-summary-send";
+
+const button = "btn btn-outline btn-primary min-h-11";
+const scopeText = {
+  direct: "整集單一 chunk 的原始逐字稿、任務資料、提示與 schema",
+  map: "這一個 chunk 的原始逐字稿、任務資料、提示與 schema",
+  reduce: "已驗證的分段摘要、引用的原始逐字稿、任務資料、提示與 schema",
+};
+const receiptState = new Map([
+  ["response_received", "已收到回覆"],
+  ["failed", "請求未完成"],
+  ["started", "未有完成紀錄"],
+]);
+
+export type SendSummary = (
+  workspace: string,
+  scope: Approval,
+  includedOnly: boolean,
+) => Promise<void>;
+
+export function SummaryPanel({
+  item,
+  workspace,
+  write,
+  sending,
+  onSend,
+}: {
+  item: Episode;
+  workspace: string;
+  write?: SummaryWrite;
+  sending: boolean;
+  onSend: SendSummary;
+}) {
+  const [revision, setRevision] = useState(0);
+  const [snapshot, setSnapshot] = useState<{
+    data: SummaryStatus | null;
+    revision: number;
+    write?: SummaryWrite;
+    reconciling?: boolean;
+  }>();
+  const { endpoint } = item;
+  const current =
+    snapshot?.revision === revision && snapshot.write === write
+      ? snapshot
+      : undefined;
+  const status = current?.data;
+  useEffect(() => {
+    if (write?.phase === "sending") return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    let sameStageReads = 0;
+    let sawRunning = false;
+    async function refresh() {
+      try {
+        const signal = AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(10_000),
+        ]);
+        const data = readSummaryStatus(
+          await get<unknown>(`${endpoint}/summary`, signal),
+        );
+        if (controller.signal.aborted) return;
+        failures = 0;
+        if (data.next === "running") sawRunning = true;
+        const reconciling =
+          !!write?.submitted &&
+          !sawRunning &&
+          data.next === write.submitted.stage &&
+          data.chunk === write.submitted.chunk;
+        setSnapshot({ data, revision, write, reconciling });
+        if (data.next === "running" || (reconciling && sameStageReads++ < 3)) {
+          timer = setTimeout(() => void refresh(), 2000);
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+        setSnapshot({ data: null, revision, write });
+        if (failures < 3)
+          timer = setTimeout(() => void refresh(), 1000 * 2 ** failures++);
+      }
+    }
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [endpoint, revision, write]);
+
+  const done = status?.next === "export";
+  const stage = status?.next;
+  const canPrepare =
+    !!status &&
+    status.enabled === true &&
+    actionable(stage) &&
+    !sending &&
+    !current?.reconciling &&
+    write?.phase !== "uncertain";
+  const review = stage?.startsWith("review_") || stage?.startsWith("invalid_");
+  let info = "正在讀取摘要狀態…";
+  if (current && !status) info = "暫時無法讀取摘要狀態。";
+  if (done) info = "摘要已驗證，可閱讀或下載筆記。";
+  else if (actionable(stage) && status) {
+    info =
+      status.enabled !== true
+        ? "尚無已驗證的摘要。啟動預覽時加上 --codex 才能送出。"
+        : `下一步：${stageLabel(stage)}${stage === "map" ? ` · ${status.chunk}（已驗證 ${status.validated_maps}/${status.total_chunks}）` : ""}。`;
+    if (status.attempt === "stopped") info += " 上次操作已停止。";
+  } else if (stage)
+    info =
+      stage === "review_attempt"
+        ? "先前送出結果不明，已停止。"
+        : `${waitingForSummary(stage)}。`;
+  if (write?.phase === "sending") info = "正在等待本機受理這次請求…";
+  if (current?.reconciling)
+    info =
+      "本機已受理，尚未看到步驟更新。不會重送；若狀態未變，請重新整理頁面確認。";
+
+  return (
+    <>
+      <section className="work-panel" aria-labelledby="summary-tools-heading">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="summary-tools-heading">摘要與筆記</h2>
+          <button
+            className="btn btn-ghost min-h-11"
+            type="button"
+            onClick={() => setRevision((n) => n + 1)}
+          >
+            更新摘要狀態
+          </button>
+        </div>
+        <p className="hint" role="status">
+          {info}
+        </p>
+        {write && !done && (
+          <p className="notice" role="status">
+            {write.message}
+          </p>
+        )}
+        {canPrepare && (
+          <SummaryRequest
+            key={`${stage}:${status.chunk}:${revision}`}
+            status={status}
+            endpoint={endpoint}
+            send={(scope, included) => onSend(workspace, scope, included)}
+          />
+        )}
+        {review && (
+          <p className="hint">
+            若有保留回覆，可在
+            <a className="link" href="../">
+              原生預覽
+            </a>
+            離線復原；不會重送。
+          </p>
+        )}
+        {done && (
+          <a
+            href={`../${endpoint}/note`}
+            download="Podcast.md"
+            className={button}
+          >
+            下載 Obsidian 筆記
+          </a>
+        )}
+        <UsageReceipt receipt={status?.usage} />
+      </section>
+      {done && <EpisodePage item={item} />}
+    </>
+  );
+}
+
+function UsageReceipt({ receipt }: { receipt?: Usage | null }) {
+  const unavailable = receipt?.state === "unavailable";
+  return (
+    <section className="summary-receipt" aria-labelledby="codex-usage-heading">
+      <h3 id="codex-usage-heading">最近一筆 Codex 用量</h3>
+      {receipt && !unavailable && actionable(receipt.stage) && (
+        <p className="hint">
+          {stageLabel(receipt.stage)}
+          {receipt.chunk ? ` ${receipt.chunk}` : ""} · {receipt.requested_model}
+          ／{receipt.effort}／{speedLabel(receipt.requested_speed)}
+          {typeof receipt.elapsed_ms === "number" &&
+            ` · ${(receipt.elapsed_ms / 1000).toFixed(2)} 秒`}{" "}
+          · {receiptState.get(receipt.state) ?? "狀態未知"}
+        </p>
+      )}
+      <p>
+        {!receipt
+          ? "沒有可顯示的用量紀錄。"
+          : unavailable
+            ? "無法讀取本機用量紀錄。"
+            : (usageCounts(receipt.tokens) ??
+              "未取得 token 數，不代表用量為 0。")}
+      </p>
+      {receipt && !unavailable && (
+        <p className="hint">僅顯示一筆本機紀錄，不是整集總量或實際費用。</p>
+      )}
+    </section>
+  );
+}
+
+function SummaryRequest({
+  endpoint,
+  status,
+  send,
+}: {
+  endpoint: string;
+  status: SummaryStatus;
+  send: (scope: Approval, included: boolean) => Promise<void>;
+}) {
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [scope, setScope] = useState<Approval>();
+  const [included, setIncluded] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const inFlight = useRef(false);
+  const consent = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (scope) consent.current?.focus();
+  }, [scope]);
+  function clear() {
+    setScope(undefined);
+    setIncluded(false);
+  }
+  async function prepare(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setWorking(true);
+    clear();
+    setMessage("");
+    try {
+      const response = await summaryPost(endpoint, "prepare-summary", {
+        model: model.trim(),
+        effort,
+      });
+      if (response.status !== 200) throw new Error("Preview refused");
+      const value = readApproval(await response.json(), model.trim(), effort);
+      if (!scopeMatches(status, value))
+        throw new Error("The current scope changed");
+      setScope(value);
+    } catch {
+      setMessage("無法準備這次請求，沒有送出。請更新摘要狀態。");
+    } finally {
+      inFlight.current = false;
+      setWorking(false);
+    }
+  }
+
+  async function confirm() {
+    if (!scope || !included || inFlight.current || !scopeMatches(status, scope))
+      return;
+    inFlight.current = true;
+    clear();
+    try {
+      await send(scope, included);
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  return (
+    <>
+      <form onSubmit={prepare}>
+        <fieldset
+          disabled={working}
+          className="grid min-w-0 items-end gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+        >
+          <label className="grid min-w-0 gap-1">
+            Codex 模型
+            <input
+              className="input w-full min-h-11"
+              placeholder="例如 gpt-6-luna"
+              value={model}
+              maxLength={100}
+              onChange={(e) => {
+                setModel(e.currentTarget.value);
+                clear();
+              }}
+              required
+            />
+          </label>
+          <label className="grid min-w-0 gap-1">
+            推理強度
+            <select
+              className="select w-full min-h-11"
+              value={effort}
+              onChange={(e) => {
+                setEffort(e.currentTarget.value);
+                clear();
+              }}
+              required
+            >
+              <option value="">請選取</option>
+              {["low", "medium", "high", "xhigh"].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          </label>
+          <button className={button} type="submit">
+            預覽要送出的內容
+          </button>
+        </fieldset>
+      </form>
+      {working && (
+        <p className="hint" role="status">
+          正在準備範圍，尚未送出…
+        </p>
+      )}
+      {message && (
+        <p className="notice" role="alert">
+          {message}
+        </p>
+      )}
+      {scope && scopeMatches(status, scope) && (
+        <div className="summary-consent">
+          <h3>確認本次資料範圍</h3>
+          <p>
+            送給 OpenAI Codex：{scopeText[scope.stage]}
+            {scope.chunk && `（${scope.chunk}）`}
+            {scope.raw_segments !== undefined &&
+              `，原始段落 ${scope.raw_segments} 個`}
+            {scope.maps !== undefined && `，分段摘要 ${scope.maps} 份`}
+            。不含音檔。
+          </p>
+          <p>
+            模型 {scope.model}／{scope.effort}／{speedLabel(scope.speed)}，共{" "}
+            {scope.bytes} bytes。只授權本次請求，範圍逾時須重新預覽。
+          </p>
+          <p className="hint">
+            Codex 可存取整個可寫入的 Codex
+            home，網路未限制目的地，也可能自行重新連線。應用程式無法確認帳戶費用。
+          </p>
+          <label className="flex min-h-11 items-center gap-2 py-1">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-primary shrink-0"
+              ref={consent}
+              checked={included}
+              onChange={(e) => setIncluded(e.currentTarget.checked)}
+            />
+            我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。
+          </label>
+          <button
+            className="btn btn-primary min-h-11"
+            type="button"
+            disabled={!included}
+            onClick={() => void confirm()}
+          >
+            確認並送出這一次
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

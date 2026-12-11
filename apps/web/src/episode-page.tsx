@@ -3,7 +3,6 @@ import { AudioTransport, type SeekAudio } from "./audio-transport";
 import {
   get,
   timestamp,
-  waitingForSummary,
   type Episode,
   type Preview,
   type Segment,
@@ -33,62 +32,41 @@ const claimNames = new Map(
   }),
 );
 
-type Result = { data: Preview } | { message: string; error?: boolean };
-
 async function readEpisode(
-  item: Episode,
+  endpoint: string,
   signal: AbortSignal,
-): Promise<Result> {
-  if (item.state !== undefined) {
-    const { next } = await get<{ next: string }>(
-      `${item.endpoint}/summary`,
-      signal,
-    );
-    if (next !== "export") return { message: waitingForSummary(next) };
-  }
-  const data = await get<Preview>(`${item.endpoint}/data`, signal);
+): Promise<Preview> {
+  const data = await get<Preview>(`${endpoint}/data`, signal);
   if (data.version !== 1) throw new Error("Unexpected preview version");
-  return { data };
+  return data;
 }
 
 export function EpisodePage({ item }: { item: Episode }) {
-  const [result, setResult] = useState<Result>();
+  const [result, setResult] = useState<Preview | null>();
+  const { endpoint } = item;
   useEffect(() => {
     const controller = new AbortController();
-    void readEpisode(item, controller.signal).then(
+    void readEpisode(endpoint, controller.signal).then(
       (value) => {
         if (!controller.signal.aborted) setResult(value);
       },
       () => {
-        if (!controller.signal.aborted)
-          setResult({
-            message: "暫時無法讀取單集，請重新整理後再試",
-            error: true,
-          });
+        if (!controller.signal.aborted) setResult(null);
       },
     );
     return () => controller.abort();
-  }, [item]);
-  if (!result)
+  }, [endpoint]);
+  if (result === undefined)
     return (
       <p className="notice" role="status">
         正在讀取單集…
       </p>
     );
-  if ("data" in result)
-    return <Playback data={result.data} endpoint={item.endpoint} />;
-  return (
-    <p className="notice" role={result.error ? "alert" : undefined}>
-      {result.message}。
-      {!result.error && (
-        <>
-          需要繼續處理時，請到
-          <a className="link" href="../">
-            原生預覽
-          </a>
-          。
-        </>
-      )}
+  return result ? (
+    <Playback data={result} endpoint={endpoint} />
+  ) : (
+    <p className="notice" role="alert">
+      暫時無法讀取已驗證摘要，請重新整理後再試。
     </p>
   );
 }

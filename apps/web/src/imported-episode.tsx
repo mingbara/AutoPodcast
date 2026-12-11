@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EpisodePage } from "./episode-page";
+import { SummaryPanel, type SendSummary } from "./summary-panel";
 import { get, stageLabel, type Episode } from "./library";
 import {
   jobControl,
@@ -8,6 +8,7 @@ import {
   type Inbox,
 } from "./local-jobs";
 import type { JobWrite } from "./use-job-writes";
+import type { SummaryWrite } from "./use-summary-send";
 
 const controls = "btn btn-outline btn-primary min-h-11";
 
@@ -17,12 +18,18 @@ export function ImportedEpisode({
   initial,
   write,
   onAction,
+  summaryWrite,
+  summarySending,
+  onSendSummary,
 }: {
   item: Episode;
   workspace: string;
   initial: Inbox;
   write?: JobWrite;
   onAction: (workspace: string, action: "start" | "pause") => Promise<void>;
+  summaryWrite?: SummaryWrite;
+  summarySending: boolean;
+  onSendSummary: SendSummary;
 }) {
   const [snapshot, setSnapshot] = useState<{
     inbox: Inbox;
@@ -126,7 +133,15 @@ export function ImportedEpisode({
           <TranscriptFiles endpoint={item.endpoint} />
         )}
       </section>
-      {state === "ready" && <EpisodePage item={item} />}
+      {(state === "ready" || state === "busy") && (
+        <SummaryPanel
+          item={item}
+          workspace={workspace}
+          write={summaryWrite}
+          sending={summarySending}
+          onSend={onSendSummary}
+        />
+      )}
     </>
   );
 }

@@ -13,6 +13,7 @@ import {
 } from "./library";
 import { readInbox, type Inbox } from "./local-jobs";
 import { useJobWrites } from "./use-job-writes";
+import { useSummarySend } from "./use-summary-send";
 import "./style.css";
 
 type Catalog = {
@@ -104,6 +105,7 @@ function App() {
   const [failedLookup, setFailedLookup] = useState<string>();
   const [revision, setRevision] = useState(0);
   const { writes, run } = useJobWrites();
+  const summaries = useSummarySend();
   const lookup = importFromRoute(route);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusedRoute = useRef(route);
@@ -203,6 +205,9 @@ function App() {
                 initial={catalog.inbox}
                 write={writes.get(lookup)}
                 onAction={run}
+                summaryWrite={summaries.writes.get(lookup)}
+                summarySending={summaries.sending}
+                onSendSummary={summaries.send}
               />
             ) : (
               <EpisodePage key={item.key} item={item} />
