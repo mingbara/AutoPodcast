@@ -1,7 +1,7 @@
 @import "tailwindcss" source(".");
 @plugin "daisyui" {
   themes: false;
-  include: badge, button, fileinput, input, link, toggle;
+  include: badge, button, fileinput, input, link, range, select, toggle;
 }
 @plugin "daisyui/theme" {
   name: "nightstudio";
@@ -120,20 +120,140 @@ body {
   white-space: pre-wrap;
   font: inherit;
 }
-.studio {
-  margin-block: 1.25rem 2.5rem;
-  padding: clamp(1rem, 4vw, 2.25rem);
+.listen-deck {
+  margin-block: 1rem 2.5rem;
   border: 1px solid var(--color-base-300);
   border-radius: var(--radius-box);
-  background:
-    radial-gradient(ellipse at top right, #352b50, transparent 65%),
-    var(--color-base-200);
+  padding: clamp(0.85rem, 2.8vw, 1.25rem);
+  background: var(--color-base-200);
 }
-.signal {
+.listen-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: clamp(0.85rem, 3vw, 1.5rem);
+}
+.listen-play {
+  width: 3.5rem;
+  height: 3.5rem;
+  color: var(--color-accent-content);
+  background: var(--color-accent);
+  border-color: transparent;
+}
+.listen-play:not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-accent), white 18%);
+}
+.listen-play:disabled {
+  opacity: 0.45;
+}
+.listen-times {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--quiet);
+  font-family: system-ui, sans-serif;
+}
+.listen-times > :first-child {
+  color: var(--color-base-content);
+}
+.listen-rail {
+  position: relative;
+  color: var(--color-accent);
+}
+.listen-rail progress {
+  appearance: none;
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 0.4375rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: calc(100% - 0.875rem);
+  height: 0.25rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #867ca7;
+  color: inherit;
+}
+.listen-rail progress::-webkit-progress-bar {
+  background: #867ca7;
+}
+.listen-rail progress::-webkit-progress-value {
+  background: currentColor;
+}
+.listen-rail progress::-moz-progress-bar {
+  background: currentColor;
+}
+.listen-range {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2.75rem;
+  --range-thumb-size: 0.875rem;
+  --range-p: 2px;
+  --range-bg: transparent;
+  --range-fill: 0;
+}
+@media (forced-colors: active) {
+  .listen-rail progress {
+    display: none;
+  }
+  .listen-range {
+    --range-bg: Canvas;
+  }
+}
+.listen-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  grid-column: 1 / -1;
+  gap: 0.5rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--color-base-300);
+}
+.listen-rate {
+  width: 5.15rem;
+  min-height: 2.75rem;
+  color: var(--color-base-content);
+  border-color: #867ca7;
+  background-color: var(--color-base-100);
+}
+.listen-mute {
+  width: 2.75rem;
+  height: 2.75rem;
   color: var(--color-primary);
-  width: min(38%, 14rem);
-  min-width: 5rem;
-  margin: 0 0 0.75rem auto;
+}
+.listen-volume {
+  width: 4.6rem;
+  color: var(--color-primary);
+}
+.listen-system-volume {
+  color: var(--quiet);
+  font-size: 0.875rem;
+}
+.listen-deck :is(button, input, select):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.listen-problem {
+  margin-top: 0.6rem;
+  color: var(--color-accent);
+  font-size: 0.875rem;
+}
+@media (min-width: 48rem) {
+  .listen-controls {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .listen-options {
+    grid-column: auto;
+    border-top: 0;
+    border-inline-start: 1px solid var(--color-base-300);
+    padding: 0 0 0 1rem;
+  }
+  .listen-volume {
+    width: 5.5rem;
+  }
 }
 .reading h2 {
   font: 740 1.55rem/1.4 var(--serif);

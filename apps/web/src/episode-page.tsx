@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AudioTransport, type SeekAudio } from "./audio-transport";
 import {
   get,
   timestamp,
@@ -96,10 +97,8 @@ export function EpisodePage({ item }: { item: Episode }) {
 const timestampPreference = "autopodcast-summary-timestamps";
 
 function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
-  const audio = useRef<HTMLAudioElement>(null);
-  const pendingSeek = useRef<number | null>(null);
+  const jump = useRef<SeekAudio>(null);
   const [selected, setSelected] = useState<string>();
-  const [mediaProblem, setMediaProblem] = useState(false);
   const [showTimestamps, setShowTimestamps] = useState(() => {
     try {
       return sessionStorage.getItem(timestampPreference) === "on";
@@ -122,14 +121,7 @@ function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
 
   function seek(segment: Segment, reveal: boolean) {
     setSelected(segment.id);
-    const player = audio.current;
-    const seconds = segment.start_ms / 1000;
-    if (player && player.readyState >= 1) {
-      pendingSeek.current = null;
-      player.currentTime = seconds;
-    } else {
-      pendingSeek.current = seconds;
-    }
+    jump.current?.(segment.start_ms / 1000);
     if (reveal) {
       const row = document.getElementById(`raw-${segment.id}`);
       row?.querySelector("button")?.focus({ preventScroll: true });
@@ -137,41 +129,10 @@ function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
     }
   }
 
-  function applySeek() {
-    if (audio.current && pendingSeek.current !== null) {
-      audio.current.currentTime = pendingSeek.current;
-      pendingSeek.current = null;
-    }
-  }
-
   return (
     <>
       {data.labels.show && <p className="show">{data.labels.show}</p>}
-      <div className="studio">
-        <svg
-          aria-hidden="true"
-          className="signal"
-          viewBox="0 0 210 42"
-          fill="none"
-        >
-          <path
-            d="M0 21h24l7-6 8 12 10-19 10 25 11-12h11l8-6 8 12 10-22 12 32 13-16h10l10-8 10 16 10-8h38"
-            stroke="currentColor"
-            strokeWidth="2"
-          />
-        </svg>
-        <audio
-          className="w-full"
-          ref={audio}
-          src={`../${endpoint}/audio`}
-          controls
-          preload="metadata"
-          aria-label="單集音訊"
-          onLoadedMetadata={applySeek}
-          onError={() => setMediaProblem(true)}
-        />
-        {mediaProblem && <p role="alert">無法載入音訊。請重新整理後再試。</p>}
-      </div>
+      <AudioTransport key={endpoint} src={`../${endpoint}/audio`} jump={jump} />
       <div className="reading grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section aria-labelledby="summary-heading" className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-x-4">

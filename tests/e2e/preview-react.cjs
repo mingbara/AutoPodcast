@@ -63,6 +63,21 @@ async function main() {
     await page.getByRole("heading", { name: title }).waitFor();
     await page.waitForFunction((name) => document.activeElement.matches("h1") && document.activeElement.textContent === name, title);
     const audio = page.locator("audio");
+    const deck = page.getByRole("region", { name: "單集播放器" });
+    const position = deck.getByRole("slider", { name: "播放位置" });
+    const volume = deck.getByRole("slider", { name: "音量" });
+    const rate = deck.getByRole("combobox", { name: "播放速度" });
+    const mute = deck.getByRole("button", { name: "靜音" });
+    const play = deck.getByRole("button", { name: "播放", exact: true });
+    const pause = deck.getByRole("button", { name: "暫停", exact: true });
+    await play.waitFor();
+    assert.equal(await audio.evaluate((player) => player.controls), false);
+    assert.equal(await position.isDisabled(), true);
+    await play.press("Enter");
+    await pause.waitFor();
+    await pause.press("Enter");
+    await play.waitFor();
+    assert.equal(await deck.getByRole("alert").count(), 0);
     const summary = page.getByRole("region", { name: "摘要", exact: true });
     const timestamps = summary.getByRole("switch", { name: "顯示摘要時間點" });
     const citation = summary.getByRole("button", { name: "跳到 0:20" }).first();
@@ -89,12 +104,29 @@ async function main() {
     resume();
     await page.waitForFunction(() => Math.abs(document.querySelector("audio").currentTime - 20) < 0.2);
     assert.equal(await audio.evaluate((player) => player.paused), true);
-    await audio.evaluate((player) => player.play());
-    await page.waitForFunction(() => document.querySelector("audio").currentTime > 20.2);
-    await audio.evaluate((player) => player.pause());
+    await position.press("Home");
+    await position.press("ArrowRight");
+    await page.waitForFunction(() => Math.abs(document.querySelector("audio").currentTime - 5) < 0.05);
+    assert.match(await position.getAttribute("aria-valuetext"), /^00:05，總長 00:2\d$/);
+    await position.press("PageDown");
+    await page.waitForFunction(() => document.querySelector("audio").currentTime === 0);
+    await mute.press("Enter");
+    assert.equal(await mute.getAttribute("aria-pressed"), "true");
+    await volume.press("ArrowLeft");
+    await page.waitForFunction(() => document.querySelector("audio").volume === 0.95 && !document.querySelector("audio").muted);
+    await rate.selectOption("1.5");
+    assert.equal(await audio.evaluate((player) => player.playbackRate), 1.5);
+    await play.press("Enter");
+    await page.waitForFunction(() => document.querySelector("audio").currentTime > 0.2);
+    await pause.click();
+    assert.equal(await audio.evaluate((player) => player.paused), true);
     for (const width of [320, 360, 768, 1280, 1440]) {
       await page.setViewportSize({ width, height: 850 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      for (const control of [play, position, mute, volume, rate]) {
+        const box = await control.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44);
+      }
     }
     if (process.env.REACT_SCREENSHOT) {
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -125,6 +157,42 @@ async function main() {
     assert.ok((await audio.evaluate((player) => player.currentTime)) < 0.2);
     await page.getByRole("heading", { name: title }).waitFor();
     await page.getByRole("heading", { name: "原始逐字稿" }).waitFor();
+    await page.unroute("**/imports/*/audio");
+    await page.route("**/imports/*/audio", (route) => route.fulfill({ status: 404 }));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await deck.getByRole("alert").waitFor();
+    assert.equal(await play.isDisabled(), true);
+    assert.equal(await position.isDisabled(), true);
+    await page.unroute("**/imports/*/audio");
+    let releaseSource;
+    const sourceHold = new Promise((resolve) => { releaseSource = resolve; });
+    await page.route("**/imports/*/audio", async (route) => {
+      await sourceHold;
+      await route.abort();
+    });
+    try {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await citation.click();
+      assert.equal(await audio.evaluate((player) => player.readyState), 0);
+      await page.getByRole("link", { name: "回單集庫" }).click();
+      await page.getByRole("link", { name: /測試原音 WAV/ }).click();
+      await position.waitFor();
+      await page.waitForFunction(() => document.querySelector("audio")?.readyState >= 1);
+      assert.equal(await audio.evaluate((player) => player.currentTime), 0);
+      assert.equal(await deck.getByRole("alert").count(), 0);
+    } finally {
+      releaseSource();
+    }
+    // Simulate an environment whose media volume is controlled by the device.
+    await page.addInitScript(() => {
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", { get: () => 1, set: () => {} });
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await deck.getByText("使用裝置音量").waitFor();
+    assert.equal(await volume.count(), 0);
+    await play.click();
+    await page.waitForFunction(() => document.querySelector("audio").currentTime > 0.1);
+    await pause.click();
     await page.getByRole("link", { name: "原生預覽" }).click();
     await page.locator('script[src="app.js"]').waitFor({ state: "attached" });
     assert.deepEqual(unwanted, []);

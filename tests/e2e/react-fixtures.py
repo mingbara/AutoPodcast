@@ -18,6 +18,9 @@ def main(root: Path) -> None:
     demo.mkdir()
     inbox = root / "imports"
     inbox.mkdir(mode=0o700)
+    wav = root / "wav"
+    wav.mkdir()
+    demo_workspace(wav, "測試原音 WAV")
     workspace = demo_workspace(demo, "<script>夜間測試</script>", mp3=True)
     source = demo / "source.mp3"
     workspace.rename(inbox / ("import-" + hashlib.sha256(source.read_bytes()).hexdigest()))
