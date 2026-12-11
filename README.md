@@ -43,7 +43,7 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 ### Local browser design preview
 
-The default preview uses native JavaScript served by Python and needs no Node toolchain to run. The opt-in [React library](#opt-in-react-library) is read-only; the native preview remains the place to import, transcribe, approve a summary, or recover a reply.
+The default preview uses native JavaScript served by Python and needs no Node toolchain to run. The opt-in [React library](#opt-in-react-library) also supports local import and transcription. Use the native preview for summary approval, recovery and Markdown download.
 
 ```bash
 podcast-ai episode preview ./data/episode-01 --port 0
@@ -64,7 +64,9 @@ npm --prefix apps/web run build
 uv run --locked --offline podcast-ai episode preview --react --import-dir ./data/imports --port 0
 ```
 
-Use your existing private import directory, or pass completed workspace paths instead. The library finds saved imports without re-upload. After opening a validated episode, use its audio controls and citation buttons to jump to the original window. **重新整理** rechecks saved state; **原生預覽** opens the existing interface for unfinished work. The full URL is private and must not be shared. Node is only needed to build. Python-only wheels without the bundle still support the native preview; see the [frontend build and verification notes](dev_docs/VERIFICATION.md#react-migration-acceptance).
+Use your existing private import directory, or pass completed workspace paths for playback without enabling upload. With `--import-dir`, choose **匯入本機** to save a WAV or MP3 without starting transcription. To enable **開始轉錄** and **繼續轉錄**, add `--model-dir /path/to/provisioned-xasr-model` and use the installed `sherpa` extra as in the command below. **暫停轉錄** waits for the current audio window. Once the transcript is saved, open **查看逐字稿** to read it and see which subtitle downloads are available, or use **下載 JSON** directly. The library finds saved imports without re-upload. **重新整理** rechecks saved state; it does not resend operations.
+
+Validated episodes still have cited playback. Use **原生預覽** for summary and note operations; opt-in Codex still requires separate approval per request. The full URL is private and must not be shared. Node is only needed to build. Python-only wheels without the bundle still support the native preview; see the [frontend build and verification notes](dev_docs/VERIFICATION.md#react-migration-acceptance).
 
 ### Import a new audio file in the browser
 

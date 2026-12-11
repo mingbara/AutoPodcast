@@ -1,28 +1,40 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { EpisodePage } from "./episode-page";
+import { ImportForm } from "./import-form";
+import { ImportedEpisode } from "./imported-episode";
 import {
   episodes,
   get,
+  importFromRoute,
   stageLabel,
   type Episode,
-  type ImportItem,
   type Selected,
 } from "./library";
+import { readInbox, type Inbox } from "./local-jobs";
+import { useJobWrites } from "./use-job-writes";
 import "./style.css";
 
-type Catalog = { items: Episode[]; inboxProblem: boolean; truncated: boolean };
+type Catalog = {
+  items: Episode[];
+  inboxProblem: boolean;
+  inbox?: Inbox;
+  limit?: number;
+  lookup?: string;
+};
 
-async function loadCatalog(signal: AbortSignal): Promise<Catalog> {
+async function loadCatalog(
+  signal: AbortSignal,
+  lookup?: string,
+): Promise<Catalog> {
   const [selected, config] = await Promise.all([
     get<Selected[]>("episodes.json", signal),
-    get<{ enabled: boolean }>("import.json", signal),
+    get<{ enabled: boolean; max_bytes: number | null }>("import.json", signal),
   ]);
-  type InboxCatalog = { items: ImportItem[]; truncated: boolean };
-  let inbox: InboxCatalog | undefined;
+  let inbox: Inbox | undefined;
   if (config.enabled) {
     try {
-      inbox = await get<InboxCatalog>("imports.json", signal);
+      inbox = await readInbox(signal, lookup);
     } catch (error) {
       if (signal.aborted) throw error;
     }
@@ -30,7 +42,15 @@ async function loadCatalog(signal: AbortSignal): Promise<Catalog> {
   return {
     items: episodes(selected, inbox?.items ?? []),
     inboxProblem: config.enabled && !inbox,
-    truncated: inbox?.truncated ?? false,
+    inbox,
+    lookup,
+    limit:
+      config.enabled &&
+      config.max_bytes &&
+      Number.isSafeInteger(config.max_bytes) &&
+      config.max_bytes > 0
+        ? config.max_bytes
+        : undefined,
   };
 }
 
@@ -42,7 +62,7 @@ function Library({ catalog }: { catalog: Catalog }) {
           目前無法讀取匯入清單。請重新整理後再試。
         </p>
       )}
-      {catalog.truncated && (
+      {catalog.inbox?.truncated && (
         <p className="notice">
           匯入清單已達顯示上限。可在原生預覽用工作區名稱找其他單集。
         </p>
@@ -69,7 +89,8 @@ function Library({ catalog }: { catalog: Catalog }) {
       ) : (
         !catalog.inboxProblem && (
           <p className="notice">
-            還沒有單集。到原生預覽匯入音檔，或啟動時指定已完成的工作區。
+            還沒有單集。
+            {!catalog.limit && "啟動時可指定已完成的工作區或私有匯入目錄。"}
           </p>
         )
       )}
@@ -79,7 +100,11 @@ function Library({ catalog }: { catalog: Catalog }) {
 
 function App() {
   const [route, setRoute] = useState(() => window.location.hash.slice(1));
-  const [catalog, setCatalog] = useState<Catalog | "error" | null>(null);
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [failedLookup, setFailedLookup] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const { writes, run } = useJobWrites();
+  const lookup = importFromRoute(route);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusedRoute = useRef(route);
   useEffect(() => {
@@ -95,20 +120,24 @@ function App() {
   }, [route]);
   useEffect(() => {
     const controller = new AbortController();
-    void loadCatalog(controller.signal).then(
+    void loadCatalog(controller.signal, lookup).then(
       (data) => {
-        if (!controller.signal.aborted) setCatalog(data);
+        if (controller.signal.aborted) return;
+        setFailedLookup(undefined);
+        setCatalog((previous) =>
+          data.inboxProblem && previous && previous.lookup === lookup
+            ? { ...previous, inboxProblem: true }
+            : data,
+        );
       },
       () => {
-        if (!controller.signal.aborted) setCatalog("error");
+        if (!controller.signal.aborted) setFailedLookup(lookup ?? "");
       },
     );
     return () => controller.abort();
-  }, []);
-  const item =
-    catalog && catalog !== "error"
-      ? catalog.items.find((row) => row.key === route)
-      : undefined;
+  }, [lookup, revision]);
+  const item = catalog?.items.find((row) => row.key === route);
+  const failed = failedLookup === (lookup ?? "");
   return (
     <>
       <header className="masthead">
@@ -139,19 +168,49 @@ function App() {
         <h1 className="page-title" ref={heading} tabIndex={-1}>
           {route ? (item?.title ?? "單集") : "單集庫"}
         </h1>
-        {catalog === null ? (
-          <p className="notice" role="status">
-            正在讀取單集庫…
-          </p>
-        ) : catalog === "error" ? (
+        {catalog?.limit && (
+          <div hidden={!!route}>
+            <ImportForm
+              limit={catalog.limit}
+              onSaved={() => setRevision((value) => value + 1)}
+            />
+          </div>
+        )}
+        {failed && (
           <p className="notice" role="alert">
-            無法讀取單集庫。請重新整理後再試。
+            無法更新單集庫。請重新整理後再試。
           </p>
+        )}
+        {!catalog ? (
+          !failed && (
+            <p className="notice" role="status">
+              正在讀取單集庫…
+            </p>
+          )
         ) : route ? (
-          item ? (
-            <EpisodePage key={item.key} item={item} />
+          lookup && catalog.lookup !== lookup ? (
+            !failed && (
+              <p className="notice" role="status">
+                正在讀取本機單集…
+              </p>
+            )
+          ) : item ? (
+            lookup && catalog.inbox ? (
+              <ImportedEpisode
+                key={item.key}
+                item={item}
+                workspace={lookup}
+                initial={catalog.inbox}
+                write={writes.get(lookup)}
+                onAction={run}
+              />
+            ) : (
+              <EpisodePage key={item.key} item={item} />
+            )
           ) : (
-            <p className="notice">找不到這個單集，或它不在本次預覽清單中。</p>
+            <p className="notice">
+              找不到這個單集，或暫時無法讀取。請重新整理後再試。
+            </p>
           )
         ) : (
           <Library catalog={catalog} />

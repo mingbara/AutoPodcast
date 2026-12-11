@@ -4,6 +4,7 @@ export type ImportItem = {
   workspace: string;
   title: string | null;
   state: string;
+  downloads?: string[];
 };
 export type Episode = {
   key: string;
@@ -14,6 +15,15 @@ export type Episode = {
 };
 
 const workspaceName = /^import-[a-f0-9]{64}$/;
+
+export function isWorkspace(value: unknown): value is string {
+  return typeof value === "string" && workspaceName.test(value);
+}
+
+export function importFromRoute(route: string): string | undefined {
+  const workspace = route.startsWith("imports/") ? route.slice(8) : undefined;
+  return isWorkspace(workspace) ? workspace : undefined;
+}
 
 export function episodes(
   selected: Selected[],
@@ -29,7 +39,7 @@ export function episodes(
         show: show || undefined,
       })),
     ...imports
-      .filter(({ workspace }) => workspaceName.test(workspace))
+      .filter(({ workspace }) => isWorkspace(workspace))
       .map(({ workspace, title, state }) => ({
         key: `imports/${workspace}`,
         endpoint: `imports/${workspace}`,

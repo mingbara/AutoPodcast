@@ -22,16 +22,19 @@ async function main() {
       if (message.text().includes("Content Security Policy")) unwanted.push("CSP");
     });
     // Model a catalog snapshot taken before the native preview finished processing.
-    await page.route("**/imports.json", async (route) => {
+    let stale = true;
+    await page.route(/\/imports\.json(?:\?|$)/, async (route) => {
+      if (!stale) return route.continue();
       const response = await route.fetch();
       const catalog = await response.json();
       for (const row of catalog.items) if (row.title === title) row.state = "pending";
       await route.fulfill({ response, json: catalog });
-    }, { times: 1 });
+    });
     await page.goto(url);
     await page.getByRole("link", { name: `${title} 待轉錄` }).click();
     await page.getByText("待轉錄。", { exact: false }).waitFor();
     assert.equal(await page.locator("audio").count(), 0);
+    stale = false;
     await page.getByRole("button", { name: "重新整理" }).click();
     await page.getByRole("heading", { name: "原始逐字稿" }).waitFor();
     await page.getByRole("link", { name: "回單集庫" }).click();

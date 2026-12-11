@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   get,
-  stageLabel,
   timestamp,
   waitingForSummary,
   type Episode,
@@ -40,7 +39,6 @@ async function readEpisode(
   signal: AbortSignal,
 ): Promise<Result> {
   if (item.state !== undefined) {
-    if (item.state !== "ready") return { message: stageLabel(item.state) };
     const { next } = await get<{ next: string }>(
       `${item.endpoint}/summary`,
       signal,
