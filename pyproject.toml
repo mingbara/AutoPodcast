@@ -33,6 +33,11 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/autopodcast"]
+artifacts = [
+    "/src/autopodcast/react_assets/index.html",
+    "/src/autopodcast/react_assets/assets/index.js",
+    "/src/autopodcast/react_assets/assets/index.css",
+]
 
 [tool.ruff]
 target-version = "py312"

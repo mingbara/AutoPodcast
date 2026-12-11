@@ -11,6 +11,10 @@ build/
 dist/
 *.egg-info/
 
+# Local React build output and Node dependencies
+/apps/web/node_modules/
+/src/autopodcast/react_assets/
+
 # Local agent tooling
 /.agent/
 /.agents/

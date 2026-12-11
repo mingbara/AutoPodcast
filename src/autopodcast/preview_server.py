@@ -53,6 +53,25 @@ _ASSETS = {
     },
 }
 
+_REACT_ASSETS = {
+    "react/": ("index.html", "text/html; charset=utf-8"),
+    "react/assets/index.js": ("assets/index.js", "text/javascript; charset=utf-8"),
+    "react/assets/index.css": ("assets/index.css", "text/css; charset=utf-8"),
+}
+
+
+def _react_bundle() -> dict[str, tuple[bytes, str]]:
+    root = files("autopodcast").joinpath("react_assets")
+    try:
+        return {
+            route: (root.joinpath(*name.split("/")).read_bytes(), kind)
+            for route, (name, kind) in _REACT_ASSETS.items()
+        }
+    except FileNotFoundError:
+        raise EpisodeError(
+            "React assets are missing; build the frontend before using --react"
+        ) from None
+
 
 def _media_type(audio: BinaryIO) -> str | None:
     header = audio.read(12)
@@ -104,9 +123,11 @@ class PreviewServer(ThreadingHTTPServer):
         backend: BackendFactory | None = None,
         summary_runner: Runner | None = None,
         summary_usage_events: bool = False,
+        react_ui: bool = False,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
+        self.react_assets = _react_bundle() if react_ui else {}
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
         self.recovery = None if self.inbox is None else PreviewRecovery(self.inbox)
@@ -138,7 +159,8 @@ class PreviewServer(ThreadingHTTPServer):
 
     @property
     def url(self) -> str:
-        return f"http://{self.authority}{self.prefix}"
+        entry = "react/" if self.react_assets else ""
+        return f"http://{self.authority}{self.prefix}{entry}"
 
     def process_request(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
@@ -281,6 +303,10 @@ class _Handler(BaseHTTPRequestHandler):
         if route in _ASSETS:
             name, kind = _ASSETS[route]
             self._body(files("autopodcast").joinpath("preview_assets", name).read_bytes(), kind)
+            return
+        react_asset = self.server.react_assets.get(route)
+        if react_asset is not None:
+            self._body(*react_asset)
             return
         if route == "episodes.json":
             self._body(json.dumps(self.server.catalog).encode(), "application/json")
@@ -616,6 +642,7 @@ def serve_preview(
     backend: BackendFactory | None = None,
     summary_runner: Runner | None = None,
     summary_usage_events: bool = False,
+    react_ui: bool = False,
 ) -> None:
     with PreviewServer(
         workspaces,
@@ -624,6 +651,7 @@ def serve_preview(
         backend=backend,
         summary_runner=summary_runner,
         summary_usage_events=summary_usage_events,
+        react_ui=react_ui,
     ) as server:
         ready(server.url)
         server.serve_forever()

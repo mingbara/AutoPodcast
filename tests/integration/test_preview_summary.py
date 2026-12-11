@@ -131,6 +131,7 @@ def _request(
     *,
     origin: str | None = None,
     range_header: str | None = None,
+    declared_length: int | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     conn = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
     try:
@@ -143,6 +144,7 @@ def _request(
                 "X-AutoPodcast-Import": "1",
                 "Content-Type": "application/json",
                 **({"Range": range_header} if range_header else {}),
+                **({"Content-Length": str(declared_length)} if declared_length is not None else {}),
             },
         )
         res = conn.getresponse()
@@ -369,7 +371,8 @@ def test_recover_retained_reply_with_provider_disabled(tmp_path: Path, stage: st
         fixed = json.loads(original)
         fixed["quotes"][0]["quote"] = "Synthetic evidence"
         assert _request(server, resource, fixed, origin="http://else.test")[0] == 403
-        assert _request(server, resource, b" " * (512 * 1024 + 1))[0] == 413
+        # Oversize is refused on the header; sending the payload can race the close.
+        assert _request(server, resource, b"", declared_length=512 * 1024 + 1)[0] == 413
         assert _request(server, resource, original)[0] == 422
         assert _request(server, resource, b'{"quotes":[],"quotes":[]}')[0] == 422
         assert _request(server, resource, fixed | {"task_id": "task_" + "b" * 32})[0] == 422

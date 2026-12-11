@@ -1,0 +1,162 @@
+@import "tailwindcss" source(".");
+@plugin "daisyui" {
+  themes: false;
+  include: badge, button, link;
+}
+@plugin "daisyui/theme" {
+  name: "nightstudio";
+  default: true;
+  color-scheme: dark;
+  --color-base-100: #17172a;
+  --color-base-200: #222139;
+  --color-base-300: #3c3b55;
+  --color-base-content: #f7f3fa;
+  --color-primary: #d3c4ff;
+  --color-primary-content: #17172a;
+  --color-accent: #ffcca9;
+  --color-accent-content: #17172a;
+  --radius-box: 1rem;
+  --radius-field: 0.5rem;
+  --radius-selector: 0.5rem;
+  --size-field: 0.25rem;
+  --size-selector: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+:root {
+  --quiet: #bdb7ce;
+  --body: #dfdbea;
+  --serif: "Noto Serif CJK TC", "Songti TC", PMingLiU, serif;
+  font-family:
+    "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+
+body {
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+:where(a, button, audio, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.frame {
+  width: min(100% - 2rem, 75rem);
+  margin-inline: auto;
+}
+.masthead {
+  border-bottom: 1px solid var(--color-base-300);
+}
+.brand {
+  font:
+    700 1.2rem system-ui,
+    sans-serif;
+  padding-block: 0.65rem;
+}
+.page-title {
+  font: 760 clamp(2rem, 5vw, 3.4rem)/1.24 var(--serif);
+  margin-block: 0.45em;
+}
+.return-link,
+.link {
+  color: var(--color-primary);
+}
+.notice,
+.hint,
+.annotation {
+  color: var(--quiet);
+}
+.notice {
+  margin-block: 1rem;
+}
+.episode-list {
+  border-block-start: 1px solid var(--color-base-300);
+}
+.episode-link {
+  min-height: 4.25rem;
+  padding: 0.85rem 0.5rem;
+  border-block-end: 1px solid var(--color-base-300);
+}
+.episode-link:hover,
+.episode-link:focus-visible {
+  background: var(--color-base-200);
+}
+.episode-title {
+  font: 700 clamp(1.1rem, 2.4vw, 1.45rem)/1.4 var(--serif);
+}
+.badge {
+  color: var(--quiet);
+}
+.show {
+  color: var(--color-accent);
+  font-size: 0.875rem;
+}
+.studio {
+  margin-block: 1.25rem 2.5rem;
+  padding: clamp(1rem, 4vw, 2.25rem);
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  background:
+    radial-gradient(ellipse at top right, #352b50, transparent 65%),
+    var(--color-base-200);
+}
+.signal {
+  color: var(--color-primary);
+  width: min(38%, 14rem);
+  min-width: 5rem;
+  margin: 0 0 0.75rem auto;
+}
+.reading h2 {
+  font: 740 1.55rem/1.4 var(--serif);
+}
+.hint {
+  margin-block: 0.35rem 1.05rem;
+  font-size: 0.875rem;
+}
+.group,
+.segments {
+  border-block-start: 1px solid var(--color-base-300);
+}
+.group {
+  padding-block: 1rem;
+}
+.group h3 {
+  font-weight: 700;
+  color: var(--color-primary);
+}
+.entry {
+  padding-block: 0.55rem;
+}
+.entry p,
+.segments p {
+  white-space: pre-wrap;
+  margin-block: 0.4rem;
+  color: var(--body);
+}
+.entry p.annotation {
+  color: var(--quiet);
+  font-size: 0.875rem;
+}
+.segments li {
+  border-block-end: 1px solid var(--color-base-300);
+  border-inline-start: 2px solid transparent;
+  padding: 0.6rem 0.75rem;
+}
+.segments li[aria-current="true"] {
+  background: var(--color-base-200);
+  border-inline-start-color: var(--color-accent);
+}
+@media (min-width: 64rem) {
+  .segments {
+    max-height: min(58vh, 38rem);
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .reading > :last-child {
+    position: sticky;
+    top: 1rem;
+  }
+}

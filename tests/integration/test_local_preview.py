@@ -1,5 +1,6 @@
 """Localhost HTTP acceptance using a generated, playable workspace."""
 
+import hashlib
 import io
 import json
 import os
@@ -202,6 +203,40 @@ def test_preview_reads_only_selected_episodes_and_supports_audio_ranges(
             server.shutdown()
             thread.join(timeout=3)
             assert not thread.is_alive()
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_import_playback_requires_a_validated_summary(tmp_path: Path) -> None:
+    source_root = tmp_path / "demo"
+    source_root.mkdir()
+    workspace = demo_workspace(source_root, "Saved import")
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(mode=0o700)
+    digest = hashlib.sha256((source_root / "source.wav").read_bytes()).hexdigest()
+    name = f"import-{digest}"
+    imported = workspace.rename(inbox / name)
+    validated = next(imported.glob("summary-tasks/*/validated.json"))
+    with PreviewServer([], 0, import_dir=inbox) as server:
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+
+        def code(endpoint: str) -> int:
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            try:
+                conn.request("GET", f"{server.prefix}imports/{name}/{endpoint}")
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            finally:
+                conn.close()
+
+        try:
+            assert code("data") == code("audio") == 200
+            validated.rename(validated.with_name("held.json"))
+            assert code("data") == code("audio") == 409
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
 
 
 @pytest.mark.parametrize(

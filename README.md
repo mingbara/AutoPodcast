@@ -43,13 +43,28 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 ### Local browser design preview
 
-The current preview uses native JavaScript served by Python and needs no Node toolchain to run. The planned React + TypeScript + Vite migration is documented in the [development strategy](dev_docs/DEVELOPMENT.md#react-migration); it is not implemented yet.
+The default preview uses native JavaScript served by Python and needs no Node toolchain to run. The opt-in [React library](#opt-in-react-library) is read-only; the native preview remains the place to import, transcribe, approve a summary, or recover a reply.
 
 ```bash
 podcast-ai episode preview ./data/episode-01 --port 0
 ```
 
 Open the full URL printed in the terminal. Pass additional completed workspace paths to show them in the episode list. The preview defaults to read-only and supports local WAV and MP3. It binds to `127.0.0.1` and uses an unguessable URL; treat the full URL as private. Do not expose it through a proxy or port forward. `Ctrl+C` closes the preview. It loads no remote assets, launches no ASR or Codex, and does not write notes.
+
+### Opt-in React library
+
+With Node 24.20.0 and npm 11.19.0 available, build once from the repo root (the first dependency install may need network access):
+
+```sh
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+npm --prefix apps/web run build
+```
+
+```sh
+uv run --locked --offline podcast-ai episode preview --react --import-dir ./data/imports --port 0
+```
+
+Use your existing private import directory, or pass completed workspace paths instead. The library finds saved imports without re-upload. After opening a validated episode, use its audio controls and citation buttons to jump to the original window. **重新整理** rechecks saved state; **原生預覽** opens the existing interface for unfinished work. The full URL is private and must not be shared. Node is only needed to build. Python-only wheels without the bundle still support the native preview; see the [frontend build and verification notes](dev_docs/VERIFICATION.md#react-migration-acceptance).
 
 ### Import a new audio file in the browser
 

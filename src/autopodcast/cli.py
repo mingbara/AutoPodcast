@@ -238,6 +238,10 @@ def episode_preview_command(
     codex: Annotated[
         bool, typer.Option(help="Opt in to browser Codex summaries and Standard token capture.")
     ] = False,
+    react_ui: Annotated[
+        bool,
+        typer.Option("--react", help="Open the opt-in React library and read-only episode view."),
+    ] = False,
 ) -> None:
     """Show selected episodes and optionally import and transcribe local audio."""
     try:
@@ -258,6 +262,7 @@ def episode_preview_command(
             backend=local_backend if model_dir is not None else None,
             summary_runner=LocalCodex() if codex else None,
             summary_usage_events=codex,
+            react_ui=react_ui,
         )
     except KeyboardInterrupt:
         return
