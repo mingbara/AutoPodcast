@@ -116,7 +116,7 @@
         <textarea id="recovery-previous-json" rows="6" readonly spellcheck="false"></textarea>
       </details>
       <div id="summary-complete" class="job-controls" hidden>
-        <button id="summary-open" type="button" class="job-button">查看帶引用的摘要</button>
+        <button id="summary-open" type="button" class="job-button">查看摘要</button>
         <a id="summary-note" class="job-button" download="Podcast.md">下載 Obsidian 筆記</a>
       </div>
       <section id="summary-usage" class="upload-receipt" aria-labelledby="summary-usage-heading" hidden>
@@ -176,8 +176,15 @@
     <div class="reading">
       <section class="summary" aria-labelledby="summary-title">
         <header class="reading-header">
-          <h2 id="summary-title">整集摘要</h2>
-          <p class="hint">點一下時間，就能回到原文和音訊。</p>
+          <div class="summary-heading-row">
+            <h2 id="summary-title">整集摘要</h2>
+            <label class="summary-switch">
+              <input id="summary-timestamps" type="checkbox" role="switch" class="sr-only">
+              <span class="switch-track" aria-hidden="true"></span>
+              顯示摘要時間點
+            </label>
+          </div>
+          <p id="summary-timestamps-hint" class="hint">點一下時間，就能回到原文和音訊。</p>
         </header>
         <div id="sections" class="section-list"></div>
       </section>

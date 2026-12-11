@@ -29,6 +29,8 @@ The current preview already coordinates playback, transcription, summary approva
 2. React reuses the existing inbox and local ASR endpoints for MP3/WAV import, explicit start, cooperative pause/resume and verified transcript downloads. The upload form survives hash navigation and catalog refresh failures; ASR write state lives above the episode route and is keyed by workspace. Controls recheck status before sending and after acknowledgement, poll while active, and make bounded read-only retries. A lost acknowledgement requires an explicit refresh and status check; neither reload nor navigation submits a write. An exact import-name lookup supports new receipts and deep links beyond the bounded list.
 3. Next, move Codex approval and offline recovery separately. Keep validation, request-scoped consent and protection against duplicate sends on the Python side. The native entry remains available for all operations and is required for summary writes and Markdown download until their React replacements pass browser parity.
 
+Both previews hide summary timestamp buttons by default and use one tab-scoped browser preference for the switch at the same preview address. This affects rendering only, not the transcript timeline, citation data or Markdown. If session storage is unavailable, the switch still works without persistence.
+
 This pre-Phase-3 work does not add FastAPI, account authentication or remote access. For the formal private UI, FastAPI remains the target as a separate HTTP adapter change. See [verification](VERIFICATION.md#react-migration-acceptance) for the frontend cutover gates.
 
 ## Bootstrap: first implementation change

@@ -1,7 +1,7 @@
 @import "tailwindcss" source(".");
 @plugin "daisyui" {
   themes: false;
-  include: badge, button, fileinput, input, link;
+  include: badge, button, fileinput, input, link, toggle;
 }
 @plugin "daisyui/theme" {
   name: "nightstudio";

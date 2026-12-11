@@ -92,11 +92,30 @@ export function EpisodePage({ item }: { item: Episode }) {
   );
 }
 
+// Same tab-scoped preference as the native preview, without storing episode data.
+const timestampPreference = "autopodcast-summary-timestamps";
+
 function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
   const audio = useRef<HTMLAudioElement>(null);
   const pendingSeek = useRef<number | null>(null);
   const [selected, setSelected] = useState<string>();
   const [mediaProblem, setMediaProblem] = useState(false);
+  const [showTimestamps, setShowTimestamps] = useState(() => {
+    try {
+      return sessionStorage.getItem(timestampPreference) === "on";
+    } catch {
+      return false;
+    }
+  });
+
+  function changeTimestamps(visible: boolean) {
+    setShowTimestamps(visible);
+    try {
+      sessionStorage.setItem(timestampPreference, visible ? "on" : "off");
+    } catch {
+      // The switch still works for this episode when browser storage is unavailable.
+    }
+  }
   const segments = new Map(
     data.segments.map((segment) => [segment.id, segment]),
   );
@@ -155,8 +174,24 @@ function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
       </div>
       <div className="reading grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section aria-labelledby="summary-heading" className="min-w-0">
-          <h2 id="summary-heading">摘要</h2>
-          <p className="hint">點時間會跳到對應的原音視窗，不會自動播放。</p>
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <h2 id="summary-heading">摘要</h2>
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                role="switch"
+                className="toggle toggle-primary"
+                checked={showTimestamps}
+                onChange={(event) =>
+                  changeTimestamps(event.currentTarget.checked)
+                }
+              />
+              顯示摘要時間點
+            </label>
+          </div>
+          {showTimestamps && (
+            <p className="hint">點時間會跳到對應的原音視窗，不會自動播放。</p>
+          )}
           {data.sections.map((section) => (
             <section className="group" key={section.id}>
               <h3>{sectionNames.get(section.id) ?? section.id}</h3>
@@ -172,20 +207,22 @@ function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
                   {entry.ai_context && (
                     <p className="annotation">AI 補充：{entry.ai_context}</p>
                   )}
-                  <div className="flex flex-wrap gap-2">
-                    {entry.segment_ids.map((id) => {
-                      const segment = segments.get(id);
-                      return (
-                        segment && (
-                          <TimeButton
-                            key={id}
-                            segment={segment}
-                            onClick={() => seek(segment, true)}
-                          />
-                        )
-                      );
-                    })}
-                  </div>
+                  {showTimestamps && (
+                    <div className="flex flex-wrap gap-2">
+                      {entry.segment_ids.map((id) => {
+                        const segment = segments.get(id);
+                        return (
+                          segment && (
+                            <TimeButton
+                              key={id}
+                              segment={segment}
+                              onClick={() => seek(segment, true)}
+                            />
+                          )
+                        );
+                      })}
+                    </div>
+                  )}
                 </article>
               ))}
             </section>

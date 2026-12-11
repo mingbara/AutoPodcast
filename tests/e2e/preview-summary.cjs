@@ -9,7 +9,7 @@ async function main() {
   const url = new URL(process.argv[2]);
   assert.equal(url.hostname, "127.0.0.1");
   const resume = process.argv[3] === "--view-validated";
-  const openName = "查看帶引用的摘要";
+  const openName = "查看摘要";
   const browser = await chromium.launch({executablePath: process.env.CHROME_BINARY});
   try {
     const page = await browser.newPage({viewport: {width: 420, height: 900}, acceptDownloads: true});
@@ -101,6 +101,8 @@ async function viewAndDownload(page, openName) {
   await open.or(stopped).first().waitFor({timeout: 715_000});
   assert(await open.isVisible(), "Summary stopped; do not resend");
   await open.click();
+  const timestamps = page.getByRole("switch", {name: "顯示摘要時間點"});
+  if (!await timestamps.isChecked()) await timestamps.press("Space");
   await page.locator(".entry .citation").first().waitFor();
   await page.getByRole("button", {name: "播放", exact: true}).click();
   await page.waitForFunction(() => document.querySelector("audio").currentTime > 0.1);

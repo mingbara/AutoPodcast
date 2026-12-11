@@ -12,6 +12,27 @@ const player = bindPlayer({
 }, setStatus);
 let generation = 0;
 
+// Same tab-scoped preference as the React preview, without storing episode data.
+const timestampPreference = "autopodcast-summary-timestamps";
+const timestamps = $("summary-timestamps");
+const summaryPanel = timestamps.closest(".summary");
+let showTimestamps = false;
+try {
+  showTimestamps = sessionStorage.getItem(timestampPreference) === "on";
+} catch {
+  // Default to reading without buttons if storage is unavailable.
+}
+timestamps.checked = showTimestamps;
+summaryPanel.classList.toggle("show-timestamps", showTimestamps);
+timestamps.addEventListener("change", () => {
+  summaryPanel.classList.toggle("show-timestamps", timestamps.checked);
+  try {
+    sessionStorage.setItem(timestampPreference, timestamps.checked ? "on" : "off");
+  } catch {
+    // The switch works without persistence.
+  }
+});
+
 async function json(route) {
   const response = await fetch(route, {cache: "no-store"});
   if (!response.ok) throw new Error("unavailable");

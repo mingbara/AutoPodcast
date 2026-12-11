@@ -19,6 +19,24 @@ async function main() {
     await page.locator(".episode-button").first().waitFor();
     assert.equal(await page.locator(".episode-button").count(), 2);
     assert.equal(await page.locator("h1").textContent(), "從一杯咖啡開始");
+    const timestamps = page.getByRole("switch", {name: "顯示摘要時間點"});
+    const citations = page.locator(".entry .citation");
+    await page.locator(".segment .citation").first().waitFor();
+    assert.equal(await timestamps.isChecked(), false);
+    assert.equal(await citations.filter({visible: true}).count(), 0);
+    const paragraph = page.locator(".entry p").first();
+    const original = await paragraph.textContent();
+    await timestamps.press("Space");
+    await citations.first().waitFor();
+    assert.equal(await page.locator(".switch-track").evaluate((track) => getComputedStyle(track).outlineStyle), "solid");
+    await timestamps.press("Space");
+    await citations.first().waitFor({state: "hidden"});
+    assert.equal(await paragraph.textContent(), original);
+    assert.equal(await page.locator(".segment .citation").first().isVisible(), true);
+    await timestamps.press("Space");
+    await page.reload();
+    await citations.first().waitFor();
+    assert.equal(await timestamps.isChecked(), true);
     async function playAndSeek() {
       const play = page.getByRole("button", {name: "播放", exact: true});
       await play.click();
@@ -77,6 +95,8 @@ async function main() {
       await play.click();
       assert.equal(await delayed.locator("audio").evaluate((audio) => audio.readyState), 0);
       await delayed.getByRole("button", {name: "暫停", exact: true}).click();
+      const delayedSwitch = delayed.getByRole("switch", {name: "顯示摘要時間點"});
+      if (!await delayedSwitch.isChecked()) await delayedSwitch.press("Space");
       await delayed.locator(".entry .citation").first().click();
       assert.equal(await delayed.locator(".segment.active button[aria-current=location]").textContent(), "00:20");
       assert.equal(await delayed.locator("audio").evaluate((audio) => audio.readyState), 0);

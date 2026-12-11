@@ -63,7 +63,23 @@ async function main() {
     await page.getByRole("heading", { name: title }).waitFor();
     await page.waitForFunction((name) => document.activeElement.matches("h1") && document.activeElement.textContent === name, title);
     const audio = page.locator("audio");
-    const citation = page.getByRole("region", { name: "摘要", exact: true }).getByRole("button", { name: "跳到 0:20" }).first();
+    const summary = page.getByRole("region", { name: "摘要", exact: true });
+    const timestamps = summary.getByRole("switch", { name: "顯示摘要時間點" });
+    const citation = summary.getByRole("button", { name: "跳到 0:20" }).first();
+    const transcriptTime = page.getByRole("region", { name: "原始逐字稿" }).getByRole("button", { name: "跳到 0:20" });
+    await transcriptTime.waitFor();
+    assert.equal(await timestamps.isChecked(), false);
+    assert.equal(await summary.getByRole("button").count(), 0);
+    const paragraph = summary.locator(".entry p").first();
+    const original = await paragraph.textContent();
+    await timestamps.press("Space");
+    await citation.waitFor();
+    assert.equal(await timestamps.evaluate((input) => getComputedStyle(input).outlineStyle), "solid");
+    await timestamps.press("Space");
+    await citation.waitFor({ state: "hidden" });
+    assert.equal(await paragraph.textContent(), original);
+    assert.equal(await transcriptTime.isVisible(), true);
+    await timestamps.press("Space");
     await citation.focus();
     await page.keyboard.press("Enter");
     assert.equal(await audio.evaluate((player) => player.readyState), 0);
@@ -93,6 +109,8 @@ async function main() {
       await route.continue();
     });
     await page.reload({ waitUntil: "domcontentloaded" });
+    await citation.waitFor();
+    assert.equal(await timestamps.isChecked(), true);
     await citation.click();
     await audio.evaluate((player) => {
       player.addEventListener("loadedmetadata", () => {

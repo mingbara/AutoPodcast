@@ -67,7 +67,9 @@ async function main() {
     assert.equal(await previous.inputValue(), draft);
     assert.equal(await previous.getAttribute("readonly"), "");
     assert(await submit.isHidden());
-    await page.getByRole("button", {name: "查看帶引用的摘要"}).click();
+    await page.getByRole("button", {name: "查看摘要"}).click();
+    const timestamps = page.getByRole("switch", {name: "顯示摘要時間點"});
+    if (!await timestamps.isChecked()) await timestamps.press("Space");
     const citation = page.locator(".entry .citation").first();
     await citation.click();
     assert.equal(await page.locator(".segment.active").count(), 1);
