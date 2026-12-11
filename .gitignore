@@ -14,6 +14,7 @@ dist/
 # Local agent tooling
 /.agent/
 /.agents/
+/skills-lock.json
 
 # Local configuration and generated or sensitive data
 .env

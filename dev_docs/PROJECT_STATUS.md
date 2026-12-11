@@ -26,6 +26,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Repository housekeeping — local skills lock.** Git now ignores the untracked root `skills-lock.json` alongside the local agent directories. `git check-ignore` verified the rule, and the Python and Nix dependency lockfiles remain tracked. No runtime or roadmap changes; Python and browser suites were not run.
+
+### Previous React frontend decision
+
 **React frontend selected; migration not started.** The spec and [development strategy](DEVELOPMENT.md#react-migration) now target React + TypeScript + Vite with Tailwind CSS and daisyUI. Start with an opt-in local episode library and read-only episode view on the existing Python endpoints, then migrate write flows individually. Keep the native flows available until their React replacements pass browser parity checks. FastAPI remains the target for formal Phase 3, not a prerequisite for the frontend migration. The native preview, dependency locks and runtime behavior are unchanged.
 
 Checked tracked files for references to the previous frontend stack and verified the changed documentation links and plan consistency. No Python or browser suites ran for this docs-only change. React build and browser verification remain pending implementation.
