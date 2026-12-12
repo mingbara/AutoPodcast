@@ -458,3 +458,86 @@ def test_private_publication_journal(tmp_path: Path, monkeypatch: pytest.MonkeyP
     path.write_bytes(path.read_bytes().replace(b"withdrawal", b"withdrawn"))
     with pytest.raises((JSONInputError, EpisodeError)):
         state.find(store, episode)
+
+
+def test_expired_and_rejected_publication(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from autopodcast.episodes.episode import EpisodeError
+    from autopodcast.episodes.publication import PublicationScope
+    from autopodcast.episodes.publication_state import (
+        canonical,
+        change,
+        checked_files,
+        digest,
+        find,
+        prepare,
+    )
+    from autopodcast.episodes.sync import Rejected, sync
+    from autopodcast.storage.library import verify
+
+    inbox = tmp_path / "inbox"
+    journal = tmp_path / "journal"
+    for path in (inbox, journal):
+        path.mkdir(mode=0o700)
+    workspace = demo_workspace(inbox, "Episode")
+    origin = "https://library.invalid"
+
+    def reject(destination: str, path: str, body: bytes | None) -> bytes:
+        raise Rejected("rejected")
+
+    def lose(destination: str, path: str, body: bytes | None) -> bytes:
+        raise OSError
+
+    for register in (True, False):
+        record = prepare(
+            journal, workspace, PublicationScope.SUMMARY, origin, "a" * 32, register=register
+        )
+        plan = record.current
+        episode = plan.episode
+        change(journal, episode, "approve", digest(canonical(plan)), workspace)
+        if register:
+            with pytest.raises(Rejected):
+                sync(journal, episode, origin, workspace, reject)
+            assert find(journal, episode).state == "cancelled"
+        else:
+            with pytest.raises(OSError):
+                sync(journal, episode, origin, workspace, lose)
+            with monkeypatch.context() as patch:
+                patch.setattr("time.time", lambda plan=plan: plan.expires + 1)
+                with pytest.raises(EpisodeError, match="Expired"):
+                    sync(journal, episode, origin, workspace, lose)
+            assert find(journal, episode).state == "reconcile"
+            change(journal, episode, "withdraw", digest(canonical(plan)))
+    payload = json.loads(checked_files(record, workspace)["summary"])
+    payload["locations"][0]["start_ms"] = -1
+    raw = json.dumps(payload).encode()
+    assert plan.summary
+    plan.summary.sha256 = digest(raw)
+    plan.summary.size_bytes = len(raw)
+    with pytest.raises(ValueError):
+        verify(plan, {"summary": raw})
+
+
+def test_expiry_during_journal_flush(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from autopodcast.episodes import publication_state as state
+    from autopodcast.episodes.publication import PublicationScope
+    from autopodcast.episodes.sync import Rejected, sync
+
+    inbox = tmp_path / "inbox"
+    journal = tmp_path / "journal"
+    for path in (inbox, journal):
+        path.mkdir(mode=0o700)
+    workspace = demo_workspace(inbox, "Episode")
+    origin = "https://library.invalid"
+    plan = state.prepare(
+        journal, workspace, PublicationScope.BOTH, origin, "a" * 32, register=True
+    ).current
+    state.change(journal, plan.episode, "approve", state.digest(state.canonical(plan)), workspace)
+
+    def delayed(directory: Path, record: state.Journal) -> None:
+        state.save(directory, record)
+        monkeypatch.setattr("time.time", lambda: plan.expires + 1)
+
+    monkeypatch.setattr("autopodcast.episodes.sync.save", delayed)
+    with pytest.raises(Rejected, match="Expired"):
+        sync(journal, plan.episode, origin, workspace, lambda *_: pytest.fail("sent expired data"))
+    assert state.find(journal, plan.episode).state == "cancelled"

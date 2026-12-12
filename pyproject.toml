@@ -24,7 +24,13 @@ test-data = ["pyarrow>=19,<27"]
 podcast-ai = "autopodcast.cli:main"
 
 [dependency-groups]
-database = ["sqlalchemy>=2.0,<2.1", "alembic>=1.14,<2"]
+database = [
+    "sqlalchemy>=2.0,<2.1",
+    "alembic>=1.14,<2",
+    "fastapi>=0.168.0",
+    "httpx2>=2.0.0",
+    "uvicorn>=0.56.0",
+]
 services = [
     {include-group = "database"},
     "psycopg[binary]>=3.2,<4",

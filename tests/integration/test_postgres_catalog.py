@@ -91,7 +91,14 @@ def test_migration_round_trip(postgres: sa.Engine) -> None:
         cfg = config(conn)
         command.upgrade(cfg, "head")
         command.check(cfg)
-        assert conn.scalar(sa.text("SELECT version_num FROM alembic_version")) == "0001_catalog"
+        assert (
+            conn.scalar(sa.text("SELECT version_num FROM alembic_version")) == "0002_publications"
+        )
+        command.downgrade(cfg, "0001_catalog")
+        conn.execute(episodes.insert().values(**KEY))
+        command.upgrade(cfg, "head")
+        assert conn.scalar(sa.select(episodes.c.episode_id)) == EPISODE
+        conn.execute(episodes.delete())
         command.downgrade(cfg, "base")
         assert sa.inspect(conn).get_table_names() == ["alembic_version"]
         command.upgrade(cfg, "head")
@@ -175,3 +182,134 @@ def test_duplicate_revision_rolls_back_batch(postgres: sa.Engine, table: sa.Tabl
 def test_invalid_metadata(db: sa.Connection, table: sa.Table, invalid: dict[str, object]) -> None:
     with pytest.raises(IntegrityError):
         db.execute(table.insert().values({**KEY, **VERSION, **invalid}))
+
+
+def test_private_publish_retry_and_withdrawal(
+    postgres: sa.Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import secrets
+    import time
+
+    from fastapi.testclient import TestClient
+    from test_local_preview import demo_workspace
+
+    from autopodcast.episodes.episode import EpisodeError
+    from autopodcast.episodes.publication import PublicationScope
+    from autopodcast.episodes.publication_state import canonical, change, digest, find, prepare
+    from autopodcast.episodes.sync import sync
+    from autopodcast.storage.api import Grant, create_app
+    from autopodcast.storage.catalog import publications
+    from autopodcast.storage.library import Objects, collect
+
+    inbox, store, bucket = [tmp_path / name for name in ("inbox", "state", "bucket")]
+    for directory in (inbox, store, bucket):
+        directory.mkdir(mode=0o700)
+    objects = Objects(bucket)
+    origin = "https://library.invalid"
+    workspace = demo_workspace(inbox, "Episode")
+    record = prepare(store, workspace, PublicationScope.BOTH, origin, OWNER.hex, register=True)
+    episode = record.current.episode
+    confirmation = digest(canonical(record.current))
+    publisher, reader, other = [secrets.token_urlsafe(32) for _ in range(3)]
+    expiry = int(time.time()) + 300
+    client = TestClient(
+        create_app(
+            postgres,
+            objects,
+            origin,
+            {
+                digest(publisher.encode()): Grant(OWNER, "publisher", expiry),
+                digest(reader.encode()): Grant(OWNER, "reader", expiry),
+                digest(other.encode()): Grant(OTHER, "publisher", expiry),
+            },
+        )
+    )
+    calls: list[bytes | None] = []
+    headers = {"Authorization": "Bearer " + publisher}
+
+    def transport(destination: str, path: str, body: bytes | None) -> bytes | None:
+        assert destination == origin
+        calls.append(body)
+        response = client.request("POST" if body else "GET", path, headers=headers, content=body)
+        assert response.status_code == 200, response.text
+        if len(calls) == 1:
+            raise OSError("lost acknowledgement")
+        return bytes(response.content)
+
+    with pytest.raises(EpisodeError):
+        sync(store, episode, origin, workspace, transport)
+    change(store, episode, "approve", confirmation, workspace)
+    with pytest.raises(EpisodeError):
+        sync(store, episode, "https://different.invalid", workspace, transport)
+    assert not calls
+    with pytest.raises(OSError):
+        sync(store, episode, origin, workspace, transport)
+    assert find(store, episode).state == "unknown"
+    assert sync(store, episode, origin, None, transport).state == "published"
+    body = calls[0]
+    assert body and calls[1] is None
+    url = "/v1/publish"
+    assert client.post(url, content=body).status_code == 401
+    for token in (other, reader):
+        assert (
+            client.post(url, content=body, headers={"authorization": "Bearer " + token}).status_code
+            == 403
+        )
+    assert client.post(url, headers=headers, content=body).status_code == 200
+    assert len(list(bucket.iterdir())) == 2
+    assert client.get("/objects/" + next(bucket.iterdir()).name, headers=headers).status_code == 404
+    upload = json.loads(body)
+    upload["manifest"]["labels"]["title"] = "Changed"
+    assert client.post(url, headers=headers, json=upload).status_code == 409
+    upload["manifest"]["publication"] = "b" * 32
+    assert client.post(url, headers=headers, json=upload).status_code == 409
+    upload["manifest"]["previous"] = record.current.publication
+    bad = json.loads(json.dumps(upload))
+    bad["files"]["transcript"] = "AA=="
+    assert client.post(url, headers=headers, json=bad).status_code == 409
+
+    def broken(raw: bytes) -> str:
+        raise OSError("storage failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(objects, "put", broken)
+        assert client.post(url, headers=headers, json=upload).status_code == 503
+    upload["manifest"]["transcript"]["id"] = "c" * 32
+    upload["manifest"]["source"] = "c" * 32
+
+    def rollback(*args: object, **kwargs: object) -> None:
+        raise sa.exc.SQLAlchemyError("transaction failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("autopodcast.storage.library._revision", rollback)
+        assert client.post(url, headers=headers, json=upload).status_code == 503
+    assert collect(postgres, objects) == 2
+    assert client.post(url, headers=headers, json=upload).status_code == 409
+    assert collect(postgres, objects) == 2
+    with postgres.connect() as conn:
+        assert conn.scalar(sa.select(sa.func.count()).select_from(publications)) == 1
+    change(store, episode, "withdraw", confirmation)
+    assert sync(store, episode, origin, None, transport).state == "withdrawn"
+    assert client.post(url, headers=headers, content=body).status_code == 409
+    assert collect(postgres, objects) == 2 and not list(bucket.iterdir())
+    with postgres.connect() as conn:
+        assert (
+            conn.scalar(
+                sa.select(publications.c.projection).where(publications.c.withdrawal.is_(False))
+            )
+            is None
+        )
+    tombstone = find(store, episode).acknowledged
+    upload["manifest"]["publication"] = record.current.publication
+    upload["manifest"]["previous"] = tombstone
+    assert client.post(url, headers=headers, json=upload).status_code == 409
+    assert not list(bucket.iterdir())
+    single = prepare(store, workspace, PublicationScope.SUMMARY, origin, OWNER.hex)
+    assert single.current.summary != record.current.summary
+    change(store, episode, "approve", digest(canonical(single.current)), workspace)
+    assert sync(store, episode, origin, workspace, transport).state == "published"
+    combined = prepare(store, workspace, PublicationScope.BOTH, origin, OWNER.hex)
+    assert combined.current.summary == record.current.summary
+    change(store, episode, "approve", digest(canonical(combined.current)), workspace)
+    assert sync(store, episode, origin, workspace, transport).state == "published"

@@ -62,3 +62,22 @@ summaries = _revision(
         name="summaries_source",
     ),
 )
+
+publications = sa.Table(
+    "publications",
+    metadata,
+    sa.Column("position", sa.BigInteger, sa.Identity(), primary_key=True),
+    sa.Column("owner_id", sa.Uuid, nullable=False),
+    sa.Column("episode_id", sa.Uuid, nullable=False),
+    sa.Column("operation", sa.Uuid, nullable=False),
+    sa.Column("checksum", sa.Text, nullable=False),
+    sa.Column("manifest", sa.JSON, nullable=True),
+    sa.Column("objects", sa.JSON, nullable=True),
+    sa.Column("projection", sa.JSON, nullable=True),
+    sa.Column("withdrawal", sa.Boolean, nullable=False),
+    _created_at(),
+    sa.UniqueConstraint("owner_id", "operation"),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "episode_id"], ["episodes.owner_id", "episodes.episode_id"]
+    ),
+)

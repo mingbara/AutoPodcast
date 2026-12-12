@@ -44,7 +44,7 @@ case $1 in
         "${compose[@]}" down
         PGHOSTADDR=127.0.0.1 PGPORT=1 start
         [[ $(sql 'SELECT count(*) FROM episodes') == 1 ]]
-        [[ $(sql 'SELECT version_num FROM alembic_version') == 0001_catalog ]]
+        [[ $(sql 'SELECT version_num FROM alembic_version') == 0002_publications ]]
         ;;
     *) exit 2 ;;
 esac

@@ -52,8 +52,10 @@ def show(record: Journal) -> None:
                 "summary_may_include_quotes": record.current.summary is not None,
                 "includes_audio_derived_id": True,
                 "includes_task_and_segment_ids": record.current.summary is not None,
-                "remote_may_still_be_readable": record.state in ("unknown", "withdrawal")
-                or record.acknowledged is not None,
+                "remote_may_still_be_readable": record.state
+                in ("unknown", "reconcile", "withdrawal")
+                or (record.acknowledged is not None and record.acknowledged != record.withdrawal),
+                "earlier_versions_visible_until_withdrawal": True,
                 "withdrawal_scope": "entire episode including summaries and quotations",
             }
         )
@@ -112,3 +114,20 @@ def withdraw(journal: Path, episode: str, confirm: Confirm) -> None:
     """Queue withdrawal of the whole episode including all summaries. Remote access may continue."""
     with errors():
         show(change(journal, episode, "withdraw", confirm))
+
+
+@app.command("sync")
+def sync_command(
+    journal: Path, episode: str, destination: str, workspace: Path | None = None
+) -> None:
+    """Run one approved action over HTTPS with a destination-specific publisher token."""
+    import getpass
+    import sys
+
+    from autopodcast.episodes.sync import https, sync
+
+    with errors():
+        if not sys.stdin.isatty():
+            raise EpisodeError("Publisher token requires an interactive terminal")
+        token = getpass.getpass("Publisher token for reviewed destination: ")
+        show(sync(journal, episode, destination, workspace, https(token)))

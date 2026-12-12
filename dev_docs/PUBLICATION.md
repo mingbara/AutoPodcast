@@ -25,3 +25,19 @@ uv run --locked --offline podcast-ai publication withdraw ./publication-private 
 Approval queues a plan locally. Cancel stops an unsent plan. Withdrawal requires a published or potentially delivered episode and covers the entire remote episode including all summaries and their quotations. The remote copy may remain readable until confirmation. Keep pending withdrawals even after removing local files. Downloaded copies cannot be recalled.
 
 Each private JSON file contains one destination and episode history, stable opaque revision IDs, checksums and the current action. A directory lock serializes changes. Replacement uses a flushed temporary file, atomic rename and directory sync. Ignore incomplete temporary files. On corruption, restore a known good backup and reconcile before resuming. Checksums detect accidental corruption. Protect the journal from other writers and keep it out of version control and logs.
+
+## Private service integration
+
+The isolated adapter uses PostgreSQL migration `0002_publications`, FastAPI and a private local directory as an immutable object store. It has no public bucket or file route. Use `make test-compose` and the [services gate](../README.md#postgresql-catalog-tests) with synthetic fixtures. Existing C1 rows survive upgrade. Downgrade refuses to discard publication receipts. Keep a matching catalog and object backup before migration.
+
+The [service factory](../src/autopodcast/storage/api.py) takes a SQLAlchemy engine, a dedicated owner-only object directory, the exact HTTPS origin and expiring owner grants keyed by SHA-256 of high-entropy bearer tokens. Publisher and reader grants are separate. Configure each token for a single origin and role. Terminate TLS privately, disable request logging and prevent public access to the object directory. No provider, public route, managed credentials or TLS deployment ships with this test setup.
+
+After separate deployment approval, an operator can submit one reviewed action with a destination-specific credential at the terminal. The example domain is reserved. Never enter a real token for the example.
+
+```sh
+uv run --locked --offline podcast-ai publication sync ./publication-private EPISODE https://library.invalid --workspace ./data/episode-01
+```
+
+Omit the workspace for a pending withdrawal or to reconcile a lost receipt. The operator must explicitly retry. A missing receipt permits up to three additional attempts while consent remains valid and source bytes match. Uncertain uploads are recorded before network I/O. Resolve withdrawals first, then unknown deliveries. Expired uncertain delivery requires reconciliation or explicit whole-episode withdrawal. A rejected first upload cancels the plan. Never use a fresh registration to bypass recovery. No provider jobs run during publication.
+
+The writer checks owner, scope, limits, byte hashes and available evidence, verifies private objects, then commits the publication and summary projection together. Earlier published versions remain readable until whole-episode withdrawal. Summary-only and transcript-linked versions have distinct summary IDs. Summary-only evidence is verified locally and only structurally checked remotely. On withdrawal the service clears visibility, labels and projections and keeps a tombstone. Object reclamation is separate. Run `collect` only on the matching dedicated store after verifying backup retention and the catalog. Unreferenced objects from failed writes are also eligible. Never point cleanup at a shared bucket or restored partial database.

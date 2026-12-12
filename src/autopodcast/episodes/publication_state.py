@@ -66,7 +66,14 @@ class Journal(Contract):
     revisions: list[Artifact]
     revision: Hash | None
     state: Literal[
-        "draft", "approved", "unknown", "published", "cancelled", "withdrawal", "withdrawn"
+        "draft",
+        "approved",
+        "unknown",
+        "reconcile",
+        "published",
+        "cancelled",
+        "withdrawal",
+        "withdrawn",
     ]
     acknowledged: Identifier | None
     consent: Hash | None
@@ -77,8 +84,13 @@ class Journal(Contract):
     def current(self) -> Manifest:
         return self.history[-1]
 
-    def artifact(self, sha: str, size: int, schema: Literal["1.0", "2.0"]) -> Artifact:
+    def artifact(
+        self, sha: str, size: int, schema: Literal["1.0", "2.0"], *, linked: bool = False
+    ) -> Artifact:
+        allowed = {m.summary.id for m in self.history if m.summary and bool(m.transcript) == linked}
         for item in self.revisions:
+            if schema == "2.0" and item.id not in allowed:
+                continue
             if (item.sha256, item.schema_version) == (sha, schema):
                 return item
         item = Artifact(
@@ -195,7 +207,12 @@ def prepare(
             episode = uuid4().hex
         elif len(existing) == 1 and not register:
             record = existing[0]
-            if record.audio != audio or record.state in ("approved", "unknown", "withdrawal"):
+            if record.audio != audio or record.state in (
+                "approved",
+                "unknown",
+                "reconcile",
+                "withdrawal",
+            ):
                 raise EpisodeError("Identity conflict or pending publication action")
             episode = record.current.episode
         else:
@@ -211,7 +228,11 @@ def prepare(
                 previous=record.acknowledged,
                 labels=labels,
                 transcript=None if scope == PublicationScope.SUMMARY else source,
-                summary=record.artifact(digest(summary), len(summary), "2.0") if summary else None,
+                summary=record.artifact(
+                    digest(summary), len(summary), "2.0", linked=scope == PublicationScope.BOTH
+                )
+                if summary
+                else None,
                 source=source.id,
                 source_hash=source.sha256,
                 expires=int(time.time()) + hours * 3600,
@@ -221,7 +242,6 @@ def prepare(
         record.state = "draft"
         record.consent = None
         record.attempts = 0
-        record.withdrawal = None
         save(store, record)
         return record
 
@@ -272,7 +292,10 @@ def change(
         elif (
             action == "withdraw"
             and record.state != "withdrawal"
-            and (record.state == "unknown" or record.acknowledged is not None)
+            and (
+                record.state in ("unknown", "reconcile")
+                or (record.acknowledged is not None and record.acknowledged != record.withdrawal)
+            )
         ):
             record.state = "withdrawal"
             record.withdrawal = uuid4().hex
