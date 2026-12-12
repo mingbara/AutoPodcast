@@ -63,6 +63,9 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.pyright]
+extraPaths = ["apps/backend"]
+
 [tool.mypy]
 python_version = "3.12"
 files = ["apps/backend", "tests"]

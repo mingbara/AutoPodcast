@@ -28,6 +28,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Repository maintenance — [editor imports](DEVELOPMENT.md#python-package-layout).** Added `apps/backend` to Pyright's search path after the package move. Pyright 1.1.414 reproduced six unresolved imports in `tests/unit/test_test_data.py` with only locked dependencies installed. After the change, both that environment and the project `.venv` reported zero errors and warnings. Independent review passed without findings. The VS Code session was not inspected.
+
+- `make static` passed on 119 files. Both `make test` and `make check` reported 535 passed, 1 skipped and 35 deselected. Verified 146 relative links and Markdown fences. No additional UI checks were needed for this editor configuration change.
+
 **Repository maintenance — [application layout](../README.md#repository-layout).** Consolidated Python and Alembic under `apps/backend/` alongside `apps/web/`. Moved Compose next to its wrapper and grouped Python tests under `tests/unit/` and `tests/integration/`. Packaging, fixture and dataset paths now use the new layout. CLI commands, Python import names, migration revisions, private workspaces, journal paths and the named development database volume are unchanged. This reorganization does not change release readiness.
 
 - Independent review identified stale build files in older checkouts. Both generated preview locations are ignored. Documented one-time editable installation refresh and React rebuild for existing checkouts. Independent re-review passed.

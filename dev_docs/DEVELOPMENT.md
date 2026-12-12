@@ -92,6 +92,8 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 
 ## Python package layout
 
+Open the repository root in VS Code and use `Python: Select Interpreter` to select `.venv/bin/python` after `uv sync --locked`. Pyright and Pylance use `[tool.pyright].extraPaths` in [pyproject.toml](../pyproject.toml) to resolve `autopodcast` from `apps/backend`. When moving the package, check editor imports with `pyright --pythonpath .venv/bin/python tests/unit/test_test_data.py` if the Pyright CLI is available.
+
 Keep the [two applications](../README.md#repository-layout) together under `apps/`. The root Python project builds the backend package directly from `apps/backend/autopodcast/`. Its sibling `migrations/` runs from the checkout. The Vite local build writes its three allowlisted files to the ignored `react_assets/` package directory. Only the reader uses `dist/reader/`. Compose lives beside its wrapper in `infrastructure/`. Use `make db-up` from the root to preserve the project name and socket setup.
 
 `apps/backend/autopodcast/cli.py` remains the `podcast-ai` entry point. The separate `preview_server.py` adapter serves the bundled `preview_assets/` on localhost and reads playback data through `episodes`. It defaults to read-only; `--import-dir` adds an explicitly enabled local audio import into a private directory, not the formal Phase 3 API. The subpackages are organized by responsibility:
