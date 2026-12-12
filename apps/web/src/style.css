@@ -2,7 +2,8 @@
 @plugin "daisyui" {
   themes: false;
   include:
-    badge, button, checkbox, fileinput, input, link, range, select, toggle;
+    badge, button, checkbox, fileinput, input, link, range, select, textarea,
+    toggle;
 }
 @plugin "daisyui/theme" {
   name: "nightstudio";
@@ -118,6 +119,14 @@ body {
 .summary-receipt h3 {
   color: var(--color-primary);
   font-weight: 700;
+}
+.recovery-json {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font:
+    0.9rem/1.6 ui-monospace,
+    monospace;
 }
 .summary-consent > p,
 .summary-receipt > p {

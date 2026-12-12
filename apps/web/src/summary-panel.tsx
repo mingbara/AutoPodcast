@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { EpisodePage } from "./episode-page";
 import { get, waitingForSummary, type Episode } from "./library";
+import { isReviewStage } from "./recovery-api";
+import { RecoveryPanel } from "./recovery-panel";
 import {
   actionable,
   readApproval,
@@ -111,7 +113,8 @@ export function SummaryPanel({
     !sending &&
     !current?.reconciling &&
     write?.phase !== "uncertain";
-  const review = stage?.startsWith("review_") || stage?.startsWith("invalid_");
+  const recoveryStage = isReviewStage(stage) ? stage : undefined;
+  const refreshSummary = () => setRevision((n) => n + 1);
   let info = "正在讀取摘要狀態…";
   if (current && !status) info = "暫時無法讀取摘要狀態。";
   if (done) info = "摘要已驗證，可閱讀或下載筆記。";
@@ -124,7 +127,7 @@ export function SummaryPanel({
   } else if (stage)
     info =
       stage === "review_attempt"
-        ? "先前送出結果不明，已停止。"
+        ? "先前送出結果不明，已停止。沒有可安全套用的保留回覆，不會重送。"
         : `${waitingForSummary(stage)}。`;
   if (write?.phase === "sending") info = "正在等待本機受理這次請求…";
   if (current?.reconciling)
@@ -139,7 +142,7 @@ export function SummaryPanel({
           <button
             className="btn btn-ghost min-h-11"
             type="button"
-            onClick={() => setRevision((n) => n + 1)}
+            onClick={refreshSummary}
           >
             更新摘要狀態
           </button>
@@ -160,15 +163,13 @@ export function SummaryPanel({
             send={(scope, included) => onSend(workspace, scope, included)}
           />
         )}
-        {review && (
-          <p className="hint">
-            若有保留回覆，可在
-            <a className="link" href="../">
-              原生預覽
-            </a>
-            離線復原；不會重送。
-          </p>
-        )}
+        <RecoveryPanel
+          endpoint={endpoint}
+          stage={recoveryStage}
+          chunk={status?.chunk ?? null}
+          revision={revision}
+          onRestored={refreshSummary}
+        />
         {done && (
           <a
             href={`../${endpoint}/note`}

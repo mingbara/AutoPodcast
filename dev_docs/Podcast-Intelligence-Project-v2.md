@@ -519,7 +519,7 @@ Exit gate：已授權新集自動進入 SUMMARIZING 並完成；未授權則 WAI
 - [x] 先做 React 單集庫與唯讀單集頁，沿用現有 Python HTTP 介面及 v1 播放資料；使用同一個匯入目錄重啟後，應能開啟既有單集、播放及跳轉引用，無須重新匯入。原生預覽保留到對應流程通過瀏覽器回歸測試。
 - [x] React 本機檔案匯入、開始／暫停／繼續轉錄，以及逐字稿與可用字幕下載；不改音檔限制、工作區格式或驗證規則。
 - [x] React 支援 Codex 單次確認、最近一筆用量及驗證後的 Markdown 下載；保留既有授權與驗證規則，唯讀用量及下載無須啟用 Codex。
-- [ ] 遷移離線復原；目前仍使用原生預覽。[開發策略](DEVELOPMENT.md#react-migration)說明遷移與回退方式。
+- [x] React 支援離線復原：查看引文錯誤、下載保留的原始 JSON，並驗證匯入修正副本。版本變更或匯入結果不明時，須重新檢查；不覆寫原檔、不自動重送。[開發策略](DEVELOPMENT.md#react-migration)說明工作流程與原生預覽備援。
 - [ ] 正式私有部署另做 FastAPI routing/auth；播放器、時間戳、SSE job status。
 - [ ] Summary inbox、JSON 上傳驗證、匯出狀態。
 - [ ] Private access / reverse proxy。
