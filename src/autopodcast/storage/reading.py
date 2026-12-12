@@ -12,6 +12,7 @@ from autopodcast.storage.catalog import episodes
 from autopodcast.storage.catalog import publications as events
 from autopodcast.storage.json_input import parse_json
 from autopodcast.storage.library import Objects, verify
+from autopodcast.summaries.summary import ValidatedSummary
 
 PAGE = 20
 
@@ -59,7 +60,9 @@ def versions(conn: sa.Connection, owner: UUID, episode: UUID, before: int) -> di
     }
 
 
-def checked_content(row: sa.Row[Any], objects: Objects) -> dict[str, object]:
+def checked_files(
+    row: sa.Row[Any], objects: Objects
+) -> tuple[Manifest, dict[str, bytes], ValidatedSummary | None]:
     plan = Manifest.model_validate(row.manifest)
     if (
         digest(canonical(plan)) != row.checksum
@@ -75,7 +78,11 @@ def checked_content(row: sa.Row[Any], objects: Objects) -> dict[str, object]:
     ):
         raise ValueError
     files = {name: objects.get(key) for name, key in row.objects.items()}
-    saved = verify(plan, files)
+    return plan, files, verify(plan, files)
+
+
+def checked_content(row: sa.Row[Any], objects: Objects) -> dict[str, object]:
+    plan, files, saved = checked_files(row, objects)
     if (saved.model_dump() if saved else None) != row.projection:
         raise ValueError
     segments = None

@@ -19,7 +19,7 @@
         };
       in {
         default = shell [];
-        services = shell [ pkgs.postgresql_17 ];
+        services = shell [ pkgs.postgresql_17 pkgs.openssl ];
       });
     };
 }

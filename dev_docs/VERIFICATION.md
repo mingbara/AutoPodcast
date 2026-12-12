@@ -96,6 +96,10 @@ These are the gates for [ADR-002](HYBRID_STORAGE.md). No storage service or cred
 
 After the frontend checks, run `npm --prefix apps/web run build:reader`. In the services shell with Node, Playwright and Chrome available, run `RUN_READER_BROWSER=1 uv run --locked --offline --group services pytest --force-enable-socket -m services`. Set `PLAYWRIGHT_MODULE` and `CHROME_BINARY` for provisioned installations. The opt-in path starts Uvicorn on an ephemeral loopback port and runs [the reader browser test](../tests/e2e/private-reader.cjs) after removing the synthetic publishing workspace. Supply a private `READER_SHOTS` directory to capture test layouts. The ordinary services gate tests the same API without a browser. Physical phone and private-network acceptance require an approved deployment.
 
+### Recovery gate
+
+The services shell includes OpenSSL to issue a temporary test certificate. Run the [isolated recovery drill](PRIVATE_DEPLOYMENT.md#reproduce-the-isolated-drill) after changes to startup, database permissions, backups, projections or withdrawals. The test uses a second disposable PostgreSQL cluster bound to loopback, a private socket for administration, a restricted runtime role and two databases. Record measured recovery time and synthetic sizes. Keep managed deployment, real service costs and physical device acceptance open until independently verified.
+
 ## Evidence for milestone sign-off
 
 - **ASR:** use consented Mandarin, English, code-switching, technical-term and multi-speaker clips with human-reviewed references. Record fixture ID/hash, model/revision, language settings, hardware, peak RAM/VRAM, real-time factor, CER/WER/MER and terminology precision/recall in CSV. Check a full episode for retained language and timestamp alignment. Keep raw private material out of reports.

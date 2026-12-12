@@ -3,6 +3,7 @@
 import os
 import subprocess
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -31,6 +32,12 @@ def config(connection: sa.Connection) -> Config:
 
 @pytest.fixture(scope="module")
 def postgres() -> Iterator[sa.Engine]:
+    with cluster() as engine:
+        yield engine
+
+
+@contextmanager
+def cluster(tls_port: int = 0) -> Iterator[sa.Engine]:
     # Never inherit a service file, host address or credentials from the operator.
     with pytest.MonkeyPatch.context() as patch, TemporaryDirectory(dir="/tmp") as private:
         for name in list(os.environ):
@@ -54,6 +61,37 @@ def postgres() -> Iterator[sa.Engine]:
         )
         with (data / "postgresql.conf").open("a") as settings:
             settings.write(f"\nlisten_addresses = ''\nunix_socket_directories = '{private}'\n")
+        if tls_port:
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=localhost",
+                    "-addext",
+                    "subjectAltName=DNS:localhost",
+                    "-keyout",
+                    "server.key",
+                    "-out",
+                    "server.crt",
+                ],
+                cwd=data,
+                check=True,
+                stderr=subprocess.PIPE,
+            )
+            (data / "server.key").chmod(0o600)
+            with (data / "postgresql.conf").open("a") as settings:
+                settings.write(f"listen_addresses='127.0.0.1'\nport={tls_port}\nssl=on\n")
+            hba = data / "pg_hba.conf"
+            hba.write_text(
+                "hostssl all podcast_runtime 127.0.0.1/32 scram-sha-256\n" + hba.read_text()
+            )
         ctl = ["pg_ctl", "-D", str(data), "-w", "-t", "30"]
         subprocess.run([*ctl, "-l", str(data / "postgres.log"), "start"], check=True)
         try:
@@ -61,13 +99,15 @@ def postgres() -> Iterator[sa.Engine]:
                 "postgresql+psycopg",
                 username="fixture",
                 database="postgres",
-                query={"host": private},
+                query={"host": private, "port": str(tls_port or 5432)},
             )
             engine = sa.create_engine(url, poolclass=sa.NullPool)
             try:
                 with engine.begin() as conn:
                     assert conn.scalar(sa.text("SHOW data_directory")) == str(data)
-                    assert conn.scalar(sa.text("SHOW listen_addresses")) == ""
+                    assert conn.scalar(sa.text("SHOW listen_addresses")) == (
+                        "127.0.0.1" if tls_port else ""
+                    )
                     command.upgrade(config(conn), "head")
                 yield engine
             finally:

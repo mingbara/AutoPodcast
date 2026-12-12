@@ -28,6 +28,8 @@ Each private JSON file contains one destination and episode history, stable opaq
 
 ## Private service integration
 
+See the [deployment and recovery guide](PRIVATE_DEPLOYMENT.md) for the service entry point, TLS configuration, grants and restore checks.
+
 The isolated adapter uses PostgreSQL migration `0002_publications`, FastAPI and a private local directory as an immutable object store. It has no public bucket or file route. Use `make test-compose` and the [services gate](../README.md#postgresql-catalog-tests) with synthetic fixtures. Existing C1 rows survive upgrade. Downgrade refuses to discard publication receipts. Keep a matching catalog and object backup before migration.
 
 The [service factory](../src/autopodcast/storage/api.py) takes a SQLAlchemy engine, a dedicated owner-only object directory, the exact HTTPS origin and expiring owner grants keyed by SHA-256 of high-entropy bearer tokens. Publisher and reader grants are separate. Configure each token for a single origin and role. Terminate TLS privately, disable request logging and prevent public access to the object directory. No provider, public route, managed credentials or TLS deployment ships with this test setup.

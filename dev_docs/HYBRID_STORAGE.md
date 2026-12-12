@@ -1,6 +1,6 @@
 # ADR-002　方案 C：本機處理與雲端私人單集庫
 
-**狀態：已實作 C1 隔離資料模型，尚未部署。** 本決策補充[產品規格 §3、§7、§17](Podcast-Intelligence-Project-v2.md)。雲端同步預設關閉。選定架構不授權傳輸任何資料、建立付費資源或啟動無人值守摘要。
+**狀態：C1 至 C4 已在隔離環境實作及測試。C5 已有本機還原演練，正式部署與實機驗收待核准。** 本決策補充[產品規格 §3、§7、§17](Podcast-Intelligence-Project-v2.md)。雲端同步預設關閉。選定架構不授權傳輸任何資料、建立付費資源或啟動無人值守摘要。
 
 ## 使用情境與取捨
 
@@ -96,7 +96,7 @@ C3 的[隔離實作](PUBLICATION.md#private-service-integration) 以私有目錄
 
 ## 實作順序與完成條件
 
-每列可拆成獨立提交，各自附測試及狀態更新。C1 已驗證，C2 已加入離線發布紀錄。詳細驗收見[驗證計畫](VERIFICATION.md#hybrid-storage-acceptance)。
+每列可拆成獨立提交，各自附測試及狀態更新。[C5 上線與復原手冊](PRIVATE_DEPLOYMENT.md) 記錄必要決策、費用試算、角色、撤回重播與備份還原流程。詳細驗收見[驗證計畫](VERIFICATION.md#hybrid-storage-acceptance)。
 
 | 順序 | 可交付成果 | 完成條件 |
 |---|---|---|
