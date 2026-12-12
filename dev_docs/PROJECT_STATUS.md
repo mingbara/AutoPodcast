@@ -6,7 +6,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 adds an isolated PostgreSQL schema. Next, C2 integrates existing local workspaces and file-based publication records. C3 adds private publication. C4 covers authenticated reading and catalog search. C5 covers deployment readiness. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
+**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. Next, C2 integrates existing local workspaces and file-based publication records. C3 adds private publication. C4 covers authenticated reading and catalog search. C5 covers deployment readiness. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
 ## Completed milestones
 
@@ -27,6 +27,13 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**C1 — local Docker Compose.** PostgreSQL 17.12 runs on demand with a private Unix socket and named volume. Production provider selection and restore verification remain open for C5. No cloud resources were created. The local CLI and migration revision are unchanged.
+
+- On Linux with Docker Engine 29.10.1 and Compose 5.8.1, `make db-up`, `make db-shell` and `make db-down` passed. Observed `0001_catalog` and all three application tables. Stopped the development container and retained its empty catalog.
+- `make test-compose` passed with a separate project. PostgreSQL had no TCP listener. The synthetic row survived container recreation and a second upgrade with conflicting libpq settings. The test volume was removed. The disposable PostgreSQL suite passed 20 tests with 542 deselected.
+- Independent review found that a teardown error could leave a successful test exit code. Made cleanup failure fatal, checked the failure status in Bash and documented the shared project name. Re-review cleared the change.
+- `make static` passed on 109 Python files. `make test` and `make check` each passed with 529 passed, 1 skipped and 32 deselected. Verified 99 relative documentation links and Markdown fences.
 
 **C1 — isolated PostgreSQL catalog.** [Revision 0001_catalog](../migrations/versions/0001_catalog.py) and SQLAlchemy Core metadata cover owner-scoped episodes, transcript and summary revisions, and an optional exact source. Existing workspace files and CLI behavior are unchanged. There is no production database, API, data transfer or user access policy in this change.
 

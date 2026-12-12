@@ -64,7 +64,7 @@ flowchart TD
 | CLI | Python / Typer | 處理、匯出、匯入、重試 |
 | Backend | FastAPI / Pydantic | REST API、資料驗證 |
 | Frontend | React / TypeScript / Vite；Tailwind CSS / daisyUI | 管理、閱讀、播放 |
-| Database | PostgreSQL（唯一應用程式資料庫） | 已發布單集、版本、摘要投影及查詢 |
+| Database | PostgreSQL（開發用 Docker Compose，正式用託管服務） | 已發布單集、版本、摘要投影及查詢 |
 | Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
@@ -440,9 +440,9 @@ podcast-intelligence/
 
 `sudo nixos-rebuild switch`（flake 使用對應系統配置）。此配置是起點，GPU 驅動與 Docker GPU passthrough 視實際 Nixpkgs 及 GPU 而定。
 
-方案 C 的私有服務只部署閱讀端、API、PostgreSQL 和私有物件儲存或其連線設定。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
+本機開發用 [Docker Compose](../compose.yml) 啟動 PostgreSQL，隔離測試庫另行建立。正式環境部署閱讀端及 API，透過私有連線使用託管 PostgreSQL 與私有物件儲存。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
 
-目標 compose services：frontend、api、worker-general、worker-asr、scheduler、postgres、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
+目標 compose services：frontend、api、worker-general、worker-asr、scheduler、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
 
 ```dotenv
 SUMMARY_PROVIDER=codex
@@ -520,6 +520,7 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 [混合儲存計畫](HYBRID_STORAGE.md) 採用以下順序。優先驗證 PostgreSQL 的單集及版本模型，再整合既有工作區和發布授權。C3、C4 接續整合私有發布及閱讀。RSS、排程和背景工作繼續延後。C5 為私有發布上線門檻。各原有階段仍須分別驗收。
 
 - [x] C1 在隔離 PostgreSQL 驗證單集、逐字稿與摘要版本的初始遷移、約束及回滾。
+- [x] C1 開發環境透過 Compose 啟動 PostgreSQL，重建容器後保留資料並重跑遷移。
 - [ ] C2 整合既有工作區，建立版本關聯、發布清單、獨立授權和可恢復的本機撤回紀錄。
 - [ ] C3 在隔離服務驗證私有發布、狀態核對與撤回。
 - [ ] C4 驗證已發布單集的跨裝置唯讀查閱、分頁、標題與節目搜尋及精確版本引用。

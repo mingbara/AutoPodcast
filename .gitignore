@@ -41,3 +41,6 @@ dist/
 *.sqlite-shm
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Private development PostgreSQL socket
+/.postgres-dev/

@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. PostgreSQL is the only application database in the plan. The [initial schema and migration](#postgresql-catalog-tests) run in isolation. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. A future private service will let you read selected transcripts and validated summaries on other devices. The publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
+[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. A future private service will let you read selected transcripts and validated summaries on other devices. The publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
 
 ## Setup (Linux / Nix)
 
@@ -371,6 +371,23 @@ make check
 Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark`, `services` or `dataset`.
 
 The existing default tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, ingestion, transcript validation and the file-to-JSON transcription path with a fake backend. It does not measure real ASR accuracy. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+
+### Local PostgreSQL development
+
+For server development on Linux, use a local Docker Engine with the Compose plugin supporting `up --wait`. Run from the checkout root as a non-root user with Docker access. The first run may download the pinned PostgreSQL 17 image and dependencies.
+
+```sh
+nix develop .#services
+uv sync --locked --group services
+make db-up
+make db-shell
+```
+
+In psql, run `SELECT version_num FROM alembic_version;` and `\dt` to inspect the schema. Exit with `\q`. Run `make db-down` to remove the container and keep the named volume. Repeat `make db-up` to restart and apply pending migrations. If migration fails, stop with `make db-down`, inspect the error and preserve the volume for recovery.
+
+The [wrapper](infrastructure/dev-db.sh) uses the default local Docker context and the [Compose file](compose.yml). Reserve the project `autopodcast-dev` for one checkout per daemon. Use synthetic data only. The database trusts connections through a Unix socket under the private `.postgres-dev/` directory. Keep the parent at mode 0700. There is no TCP listener or published port. The [development migration](migrations/dev_upgrade.py) ignores ambient PostgreSQL settings. Never reuse this setup for production.
+
+Run `make test-compose` in the same shell for an isolated persistence check. It creates and removes its own project and volume. The regular CLI and the following tests work without Docker.
 
 ### PostgreSQL catalog tests
 

@@ -41,3 +41,7 @@ test-integration:
 
 test-e2e:
 	uv run --locked --offline --extra asr pytest -m 'dataset and benchmark and not live'
+
+.PHONY: db-up db-down db-shell test-compose
+db-up db-down db-shell test-compose:
+	bash infrastructure/dev-db.sh $@

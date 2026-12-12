@@ -1,0 +1,29 @@
+# Local Linux development only. Use make db-up to prepare the private socket.
+name: autopodcast-dev
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    user: postgres
+    network_mode: none
+    mem_limit: 512m
+    cpus: 1
+    environment:
+      POSTGRES_DB: autopodcast_dev
+      POSTGRES_USER: autopodcast_dev
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+      POSTGRES_INITDB_ARGS: --auth-local=trust --auth-host=reject
+    command: ["postgres", "-c", "listen_addresses=", "-c", "unix_socket_directories=/var/run/postgresql,/socket"]
+    volumes:
+      - catalog:/var/lib/postgresql/data
+      - type: bind
+        source: ${DEV_SOCKET_DIR:?Run make db-up}
+        target: /socket
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -h /socket -U autopodcast_dev -d autopodcast_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  catalog:
