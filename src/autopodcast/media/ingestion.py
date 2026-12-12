@@ -57,7 +57,24 @@ def _open_verified(
                 raise IngestionError("existing stored file has incorrect content")
             try:
                 verified = _hash_source(stored, expected_size)
-                _check_source(stored, initial, verified[1])
+                current = os.fstat(stored.fileno())
+                # Removing the publisher's temporary link changes ctime.
+                # Verify again on the same descriptor after that transition.
+                if (
+                    initial.st_nlink == 2
+                    and current.st_nlink == 1
+                    and current.st_size == initial.st_size
+                    and current.st_mtime_ns == initial.st_mtime_ns
+                    and verified == (digest, expected_size)
+                ):
+                    initial = current
+                    stored.seek(0)
+                    verified = _hash_source(stored, expected_size)
+                    current = os.fstat(stored.fileno())
+                    destination = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+                    if not os.path.samestat(current, destination):
+                        raise IngestionError("stored file was replaced")
+                _check_metadata(initial, current, verified[1])
             except IngestionError:
                 raise IngestionError("existing stored file has incorrect content") from None
             if verified != (digest, expected_size):
@@ -74,7 +91,10 @@ def _verify_existing(path: Path, digest: str, expected_size: int) -> None:
 
 
 def _check_source(incoming: BinaryIO, initial: os.stat_result, size: int) -> None:
-    current = os.fstat(incoming.fileno())
+    _check_metadata(initial, os.fstat(incoming.fileno()), size)
+
+
+def _check_metadata(initial: os.stat_result, current: os.stat_result, size: int) -> None:
     if (
         size != initial.st_size
         or current.st_size != initial.st_size

@@ -255,6 +255,54 @@ def test_publish_failure_removes_temporary_file(
     assert source.read_bytes() == b"valid bytes"
 
 
+@pytest.mark.parametrize("action", ["cleanup", "corrupt", "remove", "replace"])
+def test_link_removal_during_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    source = tmp_path / "input"
+    source.write_bytes(b"original")
+    data = tmp_path / "data"
+    stored = ingest_file(source, data, max_bytes=1024).path
+    temp = stored.with_name("publisher-temp")
+    temp.hardlink_to(stored)
+    published = stored.stat()
+    original_hash = ingestion._hash_source
+    reads = 0
+
+    def finish_publication(
+        incoming: BinaryIO, max_bytes: int, output: IO[bytes] | None = None
+    ) -> tuple[str, int]:
+        nonlocal reads
+        result = original_hash(incoming, max_bytes, output)
+        if os.path.samestat(os.fstat(incoming.fileno()), published):
+            reads += 1
+            if reads == 1:
+                if action in {"remove", "replace"}:
+                    stored.unlink()
+                    if action == "replace":
+                        stored.write_bytes(b"tampered")
+                else:
+                    temp.unlink()
+                if action == "corrupt":
+                    metadata = stored.stat()
+                    stored.write_bytes(b"tampered")
+                    os.utime(stored, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+        return result
+
+    monkeypatch.setattr(ingestion, "_hash_source", finish_publication)
+    if action == "corrupt":
+        with pytest.raises(IngestionError, match="incorrect content"):
+            ingest_file(source, data, max_bytes=1024)
+        assert stored.read_bytes() == b"tampered"
+    elif action in {"remove", "replace"}:
+        with pytest.raises(IngestionError, match="incorrect content|cannot safely verify"):
+            ingest_file(source, data, max_bytes=1024)
+        assert temp.read_bytes() == b"original"
+    else:
+        assert ingest_file(source, data, max_bytes=1024).reused
+    assert reads == 2
+
+
 def test_concurrent_imports_publish_one_valid_copy(tmp_path: Path) -> None:
     source = tmp_path / "input"
     source.write_bytes(b"concurrent fixture")
