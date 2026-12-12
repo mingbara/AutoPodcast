@@ -24,7 +24,13 @@ test-data = ["pyarrow>=19,<27"]
 podcast-ai = "autopodcast.cli:main"
 
 [dependency-groups]
+database = ["sqlalchemy>=2.0,<2.1", "alembic>=1.14,<2"]
+services = [
+    {include-group = "database"},
+    "psycopg[binary]>=3.2,<4",
+]
 dev = [
+    {include-group = "database"},
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",
     "pytest-socket>=0.7,<1",
@@ -52,7 +58,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "migrations"]
 strict = true
 
 [tool.pytest.ini_options]

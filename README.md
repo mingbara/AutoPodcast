@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. PostgreSQL will be the only application database. The first milestone tests the schema and migrations in isolation. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. A future private service will let you read selected transcripts and validated summaries on other devices. The local catalog database, publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
+[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. PostgreSQL is the only application database in the plan. The [initial schema and migration](#postgresql-catalog-tests) run in isolation. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. A future private service will let you read selected transcripts and validated summaries on other devices. The publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
 
 ## Setup (Linux / Nix)
 
@@ -371,6 +371,18 @@ make check
 Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` for the default pytest suite. The default suite excludes tests marked `live`, `benchmark`, `services` or `dataset`.
 
 The existing default tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, ingestion, transcript validation and the file-to-JSON transcription path with a fake backend. It does not measure real ASR accuracy. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
+
+### PostgreSQL catalog tests
+
+From the repository root as a non-root user, use the separate Nix shell for PostgreSQL 17. Initial provisioning may download packages.
+
+```sh
+nix develop .#services
+uv sync --locked --group services
+uv run --locked --offline --group services pytest --force-enable-socket -m services
+```
+
+The [C1 tests](tests/integration/test_postgres_catalog.py) create a disposable cluster under a private temporary directory, use a Unix socket with TCP disabled and stop the cluster after the suite. They need no database URL, credentials, Docker or existing workspace. The [migration](migrations/versions/0001_catalog.py) accepts a connection through the [Alembic environment](migrations/env.py). The CLI never applies it. See the [verification plan](dev_docs/VERIFICATION.md#hybrid-storage-acceptance) for the acceptance criteria.
 
 ## Local file ingestion
 

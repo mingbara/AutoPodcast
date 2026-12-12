@@ -15,7 +15,9 @@
 
 ### Hybrid storage sequence
 
-[ADR-002](HYBRID_STORAGE.md) sets the order for the selected hybrid profile. Start with C1. Use SQLAlchemy, Alembic and a PostgreSQL driver to test episode and revision constraints in a disposable PostgreSQL instance. Keep the driver in the service dependency profile. Use synthetic fixtures only. Defer RSS, Redis, Celery, scheduling and background workers.
+[ADR-002](HYBRID_STORAGE.md) sets the order for the selected hybrid profile. C1 uses SQLAlchemy Core [metadata](../src/autopodcast/storage/catalog.py) and a [frozen initial migration](../migrations/versions/0001_catalog.py). The development group includes the database libraries for static checks and test discovery. Only the services group adds Psycopg. Neither is required by the installed local CLI. The migration runs from the source checkout with an explicit PostgreSQL connection, without ambient URL lookup or a deployment command. Use Alembic migrations to create the schema because metadata alone omits the revision update triggers.
+
+The [isolated database test](../README.md#postgresql-catalog-tests) uses a separate Nix shell and synthetic fixtures. It requires no server deployment or existing cluster. Reserve Compose for the later API and storage integration milestone. Defer RSS, Redis, Celery, scheduling and background workers.
 
 PostgreSQL is the sole application database. C2 reads existing workspaces and uses locked, atomically replaced private files for identity mappings, consent, pending publications and withdrawals. Keep these files outside the import root. Offline reads and processing retain the existing file paths and limits. No local catalog database or direct client connection to PostgreSQL is required.
 
@@ -140,4 +142,4 @@ The inbox recovery adapter requires exactly one retained reply in the current pl
 
 ## Deployment is a separate profile
 
-Introduce `infrastructure/`, Dockerfile(s) and Compose with the server milestone, before relying on server integration tests. Pin deployment images, use private networking, health checks, persistent volumes, resource limits and non-root users. The Codex worker is a restricted host service, not a reason to copy a developer's login into containers. Before production, rehearse migrations and restore DB **and files** into a clean directory, verify hashes, and document operational ownership for backups, retention, disk cleanup, auth renewal and quota waits.
+Introduce `infrastructure/`, Dockerfile(s) and Compose with the server milestone, before relying on multi-service deployment tests. Pin deployment images, use private networking, health checks, persistent volumes, resource limits and non-root users. The Codex worker is a restricted host service, not a reason to copy a developer's login into containers. Before production, rehearse migrations and restore DB **and files** into a clean directory, verify hashes, and document operational ownership for backups, retention, disk cleanup, auth renewal and quota waits.
