@@ -23,6 +23,8 @@ PostgreSQL is the sole application database. C2 reads existing workspaces and us
 
 The first [C2 command](../README.md#offline-publication-preview) inspects one explicit workspace under its shared lock. [Publication inspection](../src/autopodcast/episodes/publication.py) uses the same transcript receipt and summary evidence checks as local processing. Compute sizes and hashes from the bytes read during validation, including formatting. Recheck them before any future consent or transfer. Keep the local task identifier separate from future publication UUIDs.
 
+The [journal](PUBLICATION.md) uses one checksummed file per registered episode and destination. No automatic repair or publication follows a missing record.
+
 C3 extends the C1 database with publication records and integrates private object storage and an authenticated FastAPI adapter in isolation. C4 adds a read-only client with pagination and title and show search over published items. C5 requires a separate deployment decision. Keep service dependencies out of the default offline path. The full phase exit gates still apply. See [hybrid verification](VERIFICATION.md#hybrid-storage-acceptance).
 
 Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)

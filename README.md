@@ -388,6 +388,8 @@ For `summary` or `both`, the default is the original validated summary (`revisio
 
 The command takes a shared workspace lock. If the workspace is busy, retry after the writer finishes. A changed transcript requires a matching summary. The report is a point-in-time check and always returns `authorized: false` on success. It creates no publication records, calls no provider and sends nothing.
 
+See [private publication operations](dev_docs/PUBLICATION.md) to persist version IDs, review a destination and queue approval, cancellation or withdrawal offline.
+
 ### Local PostgreSQL development
 
 For server development on Linux, use a local Docker Engine with the Compose plugin supporting `up --wait`. Run from the checkout root as a non-root user with Docker access. The first run may download the pinned PostgreSQL 17 image and dependencies.

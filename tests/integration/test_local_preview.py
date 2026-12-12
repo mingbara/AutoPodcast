@@ -354,3 +354,107 @@ def test_publication_preview_rejects_unsafe_inputs(tmp_path: Path) -> None:
     updated["sha256"] = hashlib.sha256(transcript.read_bytes()).hexdigest()
     receipt.write_text(json.dumps(updated))
     assert runner.invoke(app, [*args, "summary"]).exit_code == 1
+
+
+def test_private_publication_journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    from autopodcast.episodes import publication_state as state
+    from autopodcast.episodes.episode import EpisodeError
+    from autopodcast.episodes.publication import PublicationScope
+    from autopodcast.storage.json_input import JSONInputError
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(mode=0o700)
+    store = tmp_path / "private"
+    store.mkdir(mode=0o700)
+    workspace = demo_workspace(inbox, "Original")
+    owner = "a" * 32
+    destination = "https://library.invalid"
+    for i in range(257):
+        (inbox / str(i)).touch()
+
+    def plan(register: bool = False) -> state.Journal:
+        return state.prepare(
+            store, workspace, PublicationScope.SUMMARY, destination, owner, register=register
+        )
+
+    with pytest.raises(EpisodeError):
+        plan()
+    nested = inbox / "nested"
+    nested.mkdir(mode=0o700)
+    with pytest.raises(EpisodeError, match="separate"):
+        state.prepare(
+            Path("/" + str(nested)),
+            workspace,
+            PublicationScope.BOTH,
+            destination,
+            owner,
+            register=True,
+        )
+    first = plan(True)
+    episode = first.current.episode
+    assert first.state == "draft"
+    assert set(state.checked_files(first, workspace)) == {"summary"}
+    workspace = workspace.rename(inbox / "moved")
+    second = plan()
+    assert second.current.episode == episode
+    assert second.current.source == first.current.source
+    assert second.current.summary == first.current.summary
+    assert second.current.publication != first.current.publication
+    with pytest.raises(EpisodeError):
+        state.change(
+            store, episode, "approve", state.digest(state.canonical(first.current)), workspace
+        )
+    confirmed = state.digest(state.canonical(second.current))
+
+    def fail(*args: object) -> None:
+        raise OSError("interrupt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail)
+        with pytest.raises(OSError):
+            state.change(store, episode, "approve", confirmed, workspace)
+    assert state.find(store, episode) == second
+    with monkeypatch.context() as patch:
+        patch.setattr("time.time", lambda: second.current.expires + 1)
+        with pytest.raises(EpisodeError, match="expired"):
+            state.change(store, episode, "approve", confirmed, workspace)
+    record = state.change(store, episode, "approve", confirmed, workspace)
+    assert state.find(store, episode).consent == confirmed
+    with pytest.raises(EpisodeError):
+        plan()
+    duplicate = shutil.copytree(workspace, inbox / "copied")
+    with pytest.raises(EpisodeError, match="Duplicate"):
+        state.checked_files(record, workspace)
+    shutil.rmtree(duplicate)
+    summary = next(workspace.glob("summary-tasks/*/validated.json"))
+    summary.write_bytes(summary.read_bytes() + b" ")
+    with pytest.raises(EpisodeError, match="changed"):
+        state.checked_files(record, workspace)
+    state.change(store, episode, "cancel", confirmed)
+    third = plan()
+    assert third.current.summary != second.current.summary
+    assert third.history[0].source == third.current.source
+    assert third.consent is None
+    with monkeypatch.context() as patch:
+        patch.setattr(state, "LIMIT", (store / (episode + ".json")).stat().st_size + 1)
+        with pytest.raises(EpisodeError, match="full"):
+            state.save(store, third)
+    other = demo_workspace(inbox, "Same audio")
+    match = state.prepare(
+        store, other, PublicationScope.TRANSCRIPT, destination, owner, register=True
+    )
+    assert match.audio == first.audio and match.current.episode != episode
+    assert set(state.checked_files(match, other)) == {"transcript"}
+    third.state = "published"
+    third.acknowledged = third.current.publication
+    state.save(store, third)
+    shutil.rmtree(workspace)
+    pending = state.change(store, episode, "withdraw", state.digest(state.canonical(third.current)))
+    assert pending.state == "withdrawal"
+    assert state.find(store, episode) == pending
+    path = store / (episode + ".json")
+    path.write_bytes(path.read_bytes().replace(b"withdrawal", b"withdrawn"))
+    with pytest.raises((JSONInputError, EpisodeError)):
+        state.find(store, episode)

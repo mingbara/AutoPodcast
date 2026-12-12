@@ -338,7 +338,7 @@ DISCOVERED -> QUEUED -> DOWNLOADING -> PREPROCESSING
 
 ## 9. REST API 與 CLI 契約
 
-C2 已提供 [`episode publication-preview`](../README.md#offline-publication-preview)。必選 `--scope transcript|summary|both`，包含摘要時可用 `--revision` 指定已驗證修訂版。輸出只含本機識別與檔案中繼資料，標示摘要可能含直接引文。此步不建立授權，也不連線。
+C2 已提供 [`episode publication-preview`](../README.md#offline-publication-preview)。必選 `--scope transcript|summary|both`，包含摘要時可用 `--revision` 指定已驗證修訂版。輸出只含本機識別與檔案中繼資料，標示摘要可能含直接引文。此步不建立授權，也不連線。另以 [publication 指令](PUBLICATION.md) 建立私有版本紀錄，明確核准、取消或排入整集撤回。
 
 下表為長期功能清單。方案 C 首版遠端閱讀角色只可查閱已發布的單集、版本、逐字稿及摘要，不開放遠端音訊、原始工作區、匯入、處理或重試。發布裝置另有受限的發布、查詢結果與撤回權限。
 
@@ -523,7 +523,7 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 
 - [x] C1 在隔離 PostgreSQL 驗證單集、逐字稿與摘要版本的初始遷移、約束及回滾。
 - [x] C1 開發環境透過 Compose 啟動 PostgreSQL，重建容器後保留資料並重跑遷移。
-- [ ] C2 整合既有工作區，建立版本關聯、發布清單、獨立授權和可恢復的本機撤回紀錄。
+- [x] C2 整合既有工作區，建立版本關聯、發布清單、獨立授權和可恢復的本機撤回紀錄。
 - [ ] C3 在隔離服務驗證私有發布、狀態核對與撤回。
 - [ ] C4 驗證已發布單集的跨裝置唯讀查閱、分頁、標題與節目搜尋及精確版本引用。
 - [ ] C5 完成費用、保留政策、權限、備份與還原驗收，再核准私有部署。

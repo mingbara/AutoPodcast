@@ -44,3 +44,5 @@ dist/
 
 # Private development PostgreSQL socket
 /.postgres-dev/
+
+/publication-private/

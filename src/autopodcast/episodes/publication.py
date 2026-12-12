@@ -25,6 +25,13 @@ class PublicationScope(StrEnum):
 def publication_preview(
     workspace: Path, scope: PublicationScope, revision: str | None = None
 ) -> dict[str, object]:
+    return inspect_files(workspace, scope, revision)[0]
+
+
+def inspect_files(
+    workspace: Path, scope: PublicationScope, revision: str | None
+) -> tuple[dict[str, object], str, dict[str, bytes]]:
+    payloads: dict[str, bytes] = {}
     if scope == PublicationScope.TRANSCRIPT and revision is not None:
         raise EpisodeError("A summary revision requires summary or both scope")
     with _workspace_lock(_path(workspace), shared=True) as fd:
@@ -34,6 +41,7 @@ def publication_preview(
         with open_stored_audio(path, identity.audio_sha256, identity.audio_bytes):
             source, receipt, raw = _finished_transcript_bytes(path, identity)
         files: dict[str, dict[str, object]] = {}
+        payloads["transcript"] = raw
         if scope != PublicationScope.SUMMARY:
             files["transcript"] = {
                 "schema_version": "1.0",
@@ -45,6 +53,7 @@ def publication_preview(
             if manifest.language != identity.language or manifest.transcript_hash != receipt.sha256:
                 raise EpisodeError("Saved summary task does not match the episode")
             result, payload = _selected_summary_file(task, manifest, transcript, revision)
+            payloads["summary"] = payload
             files["summary"] = {
                 "schema_version": result.summary.schema_version,
                 "revision": revision,
@@ -54,11 +63,15 @@ def publication_preview(
                 "may_include_verbatim_quotes": True,
                 "includes_segment_ids": True,
             }
-        return {
-            "version": 1,
-            "local_task_id": identity.task_id,
-            "labels": labels.model_dump(),
-            "scope": scope,
-            "files": files,
-            "authorized": False,
-        }
+        return (
+            {
+                "version": 1,
+                "local_task_id": identity.task_id,
+                "labels": labels.model_dump(),
+                "scope": scope,
+                "files": files,
+                "authorized": False,
+            },
+            identity.audio_sha256,
+            payloads,
+        )
