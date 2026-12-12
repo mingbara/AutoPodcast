@@ -6,7 +6,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. Next, C2 integrates existing local workspaces and file-based publication records. C3 adds private publication. C4 covers authenticated reading and catalog search. C5 covers deployment readiness. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
+**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 has started with [offline file inspection](../README.md#offline-publication-preview). Next, bind workspace identities to persistent episode and revision IDs outside the import directory. Consent and withdrawal records remain open. C3 adds private publication. C4 covers authenticated reading and catalog search. C5 covers deployment readiness. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
 ## Completed milestones
 
@@ -27,6 +27,12 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**C2 — offline publication preview, partial.** The CLI reads a selected v1 workspace under a shared lock. It reports exact sizes and hashes for a transcript, a validated summary or both. Saved summary edits require an explicit revision ID. Audio stays local. The output grants no consent and contains no transcript segments or summary body. Workspace formats and the PostgreSQL schema are unchanged.
+
+- Independent agent review found no actionable issues. The two targeted offline integration tests passed with eight deselected. They cover all scopes, explicit revision selection, unchanged workspace bytes, directory rename, busy and linked workspaces, linked and invalid summaries and rejection of stale citations after replacing transcript bytes. The success test forbids subprocesses and pytest disables sockets.
+- `make static` passed on 110 Python files. `make test` and `make check` each passed with 531 passed, 1 skipped and 32 deselected. Verified CLI help, Markdown fences and 104 relative links. Service checks were outside this offline change.
+- The remaining C2 gate covers identity conflicts across workspaces, persistent version history, destination and consent checks, atomic recovery and pending withdrawals. No managed service or cloud transfer was used.
 
 **C1 — local Docker Compose.** PostgreSQL 17.12 runs on demand with a private Unix socket and named volume. Production provider selection and restore verification remain open for C5. No cloud resources were created. The local CLI and migration revision are unchanged.
 

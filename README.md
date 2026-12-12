@@ -372,6 +372,22 @@ Use `make static` for Ruff formatting, Ruff linting and mypy. Use `make test` fo
 
 The existing default tests use synthetic fixtures and make no cloud calls. Python sockets are disabled by default; this does not block subprocess networking. The suite covers environment and CLI smoke tests, ingestion, transcript validation and the file-to-JSON transcription path with a fake backend. It does not measure real ASR accuracy. `live` tests are skipped unless both `--run-live` and `--cloud-consent` are supplied; these flags do not replace verifying authorization for the specific fixture and provider. Live or service tests also require `--force-enable-socket`. See [verification plan](dev_docs/VERIFICATION.md).
 
+### Offline publication preview
+
+Inspect one private v1 workspace without Docker, PostgreSQL or cloud credentials. Choose a scope explicitly.
+
+```sh
+uv run --locked --offline podcast-ai episode publication-preview ./data/episode-01 --scope both
+uv run --locked --offline podcast-ai episode publication-preview ./data/episode-01 --scope transcript
+uv run --locked --offline podcast-ai episode publication-preview ./data/episode-01 --scope summary
+```
+
+The JSON report lists local labels, task ID, file sizes, format versions and SHA-256 hashes of the exact saved bytes. Keep it private. The command checks the stored audio and transcript receipt in all scopes. Audio is always excluded. Transcript-only inspection works before a summary exists.
+
+For `summary` or `both`, the default is the original validated summary (`revision: null`). Append `--revision <saved-revision-id>` to check a specific saved edit against its original evidence. Summary files include the source transcript hash, segment IDs and timing information and may quote the transcript verbatim. Summary-only inspection verifies the local transcript while omitting it from the selected files.
+
+The command takes a shared workspace lock. If the workspace is busy, retry after the writer finishes. A changed transcript requires a matching summary. The report is a point-in-time check and always returns `authorized: false` on success. It creates no publication records, calls no provider and sends nothing.
+
 ### Local PostgreSQL development
 
 For server development on Linux, use a local Docker Engine with the Compose plugin supporting `up --wait`. Run from the checkout root as a non-root user with Docker access. The first run may download the pinned PostgreSQL 17 image and dependencies.

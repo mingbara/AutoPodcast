@@ -21,6 +21,7 @@ from autopodcast.episodes.episode import (
 )
 from autopodcast.episodes.episode import Model as EpisodeModel
 from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.episodes.publication import PublicationScope, publication_preview
 from autopodcast.exports.obsidian import export_note
 from autopodcast.media.audio import AudioError
 from autopodcast.media.ingestion import IngestionError, ingest_file
@@ -207,6 +208,22 @@ def _episode_metadata_fail(exc: EpisodeError | JSONInputError | SummaryError | O
     reason = "Cannot read or write episode files" if isinstance(exc, OSError) else str(exc)
     typer.echo(f"Episode metadata failed: {reason}", err=True)
     raise typer.Exit(code=1) from None
+
+
+@episode_app.command("publication-preview")
+def publication_preview_command(
+    workspace: Workspace,
+    scope: Annotated[PublicationScope, typer.Option(help="Files to inspect locally.")],
+    revision: Annotated[str | None, typer.Option(help="Saved summary revision ID.")] = None,
+) -> None:
+    """Check candidate files offline. This never approves or sends data."""
+    try:
+        report = publication_preview(workspace, scope, revision)
+    except (EpisodeError, JSONInputError, SummaryError, IngestionError, OSError) as exc:
+        reason = "Cannot read episode files" if isinstance(exc, OSError) else str(exc)
+        typer.echo(f"Publication preview failed: {reason}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(json.dumps(report))
 
 
 @episode_app.command("status")

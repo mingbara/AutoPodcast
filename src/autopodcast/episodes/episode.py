@@ -190,6 +190,13 @@ def _transcript(
 def _read_finished_transcript(
     path: Path, identity: EpisodeIdentity
 ) -> tuple[Path, TranscriptReceipt]:
+    source, receipt, _ = _finished_transcript_bytes(path, identity)
+    return source, receipt
+
+
+def _finished_transcript_bytes(
+    path: Path, identity: EpisodeIdentity
+) -> tuple[Path, TranscriptReceipt, bytes]:
     stage = path / "transcription"
     if not os.path.lexists(stage):
         raise EpisodeError("Transcription is unfinished; run episode resume first")
@@ -203,7 +210,7 @@ def _read_finished_transcript(
     transcript = parse_json(Transcript, raw)
     if transcript.episode_id != f"sha256:{identity.audio_sha256}":
         raise EpisodeError("Saved transcript belongs to a different episode")
-    return source, receipt
+    return source, receipt, raw
 
 
 def _read_identity(path: Path) -> EpisodeIdentity:

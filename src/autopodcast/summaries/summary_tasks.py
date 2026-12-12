@@ -182,13 +182,20 @@ def _load_task(
 
 
 def _read_validated(path: Path, manifest: Manifest, transcript: Transcript) -> ValidatedSummary:
-    saved = _parse(ValidatedSummary, _read(path, _VALIDATED_LIMIT))
+    return _validated_file(path, manifest, transcript)[0]
+
+
+def _validated_file(
+    path: Path, manifest: Manifest, transcript: Transcript
+) -> tuple[ValidatedSummary, bytes]:
+    raw = _read(path, _VALIDATED_LIMIT)
+    saved = _parse(ValidatedSummary, raw)
     if len(_json(saved.summary.model_dump())) > _RESPONSE_LIMIT + 1:
         raise SummaryError("Stored summary exceeds the response limit")
     checked = resolve(manifest, saved.summary, transcript)
     if saved.locations != checked.locations:
         raise SummaryError("Stored evidence locations do not match original transcript")
-    return checked
+    return checked, raw
 
 
 def _check_revision_evidence(base: ValidatedSummary, revised: ValidatedSummary) -> None:
@@ -215,12 +222,12 @@ def _read_revision(
     manifest: Manifest,
     transcript: Transcript,
     base: ValidatedSummary,
-) -> ValidatedSummary:
-    revised = _read_validated(directory / f"{revision}.json", manifest, transcript)
+) -> tuple[ValidatedSummary, bytes]:
+    revised, raw = _validated_file(directory / f"{revision}.json", manifest, transcript)
     _check_revision_evidence(base, revised)
     if _revision_id(base, _json(revised.model_dump())) != revision:
         raise SummaryError("Revision ID does not match the saved revision and original summary")
-    return revised
+    return revised, raw
 
 
 class RevisionEntry(TypedDict):
@@ -274,12 +281,20 @@ def load_export_source(
     task_id: str, transcript_path: Path, data_dir: Path, *, revision: str | None = None
 ) -> tuple[Transcript, ValidatedSummary]:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
-    base = _read_validated(task / "validated.json", manifest, transcript)
+    selected, _ = _selected_summary_file(task, manifest, transcript, revision)
+    return transcript, selected
+
+
+def _selected_summary_file(
+    task: Path, manifest: Manifest, transcript: Transcript, revision: str | None
+) -> tuple[ValidatedSummary, bytes]:
+    """Return the exact bytes checked against the transcript and original evidence."""
+    base, raw = _validated_file(task / "validated.json", manifest, transcript)
     if revision is None:
-        return transcript, base
+        return base, raw
     if not re.fullmatch(r"[0-9a-f]{64}", revision):
         raise SummaryError("Invalid summary revision ID")
-    return transcript, _read_revision(_revision_dir(task), revision, manifest, transcript, base)
+    return _read_revision(_revision_dir(task), revision, manifest, transcript, base)
 
 
 def prepare_revision(

@@ -338,6 +338,8 @@ DISCOVERED -> QUEUED -> DOWNLOADING -> PREPROCESSING
 
 ## 9. REST API 與 CLI 契約
 
+C2 已提供 [`episode publication-preview`](../README.md#offline-publication-preview)。必選 `--scope transcript|summary|both`，包含摘要時可用 `--revision` 指定已驗證修訂版。輸出只含本機識別與檔案中繼資料，標示摘要可能含直接引文。此步不建立授權，也不連線。
+
 下表為長期功能清單。方案 C 首版遠端閱讀角色只可查閱已發布的單集、版本、逐字稿及摘要，不開放遠端音訊、原始工作區、匯入、處理或重試。發布裝置另有受限的發布、查詢結果與撤回權限。
 
 | Method | Endpoint | 說明 |

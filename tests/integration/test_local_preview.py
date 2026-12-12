@@ -1,5 +1,6 @@
 """Localhost HTTP acceptance using a generated, playable workspace."""
 
+import fcntl
 import hashlib
 import io
 import json
@@ -11,11 +12,14 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from autopodcast.cli import app
 from autopodcast.episodes.episode import advance_episode, create_workspace
 from autopodcast.preview_server import PreviewServer, _media_type, _range
 from autopodcast.speech.asr import ASRSegment
 from autopodcast.summaries.map_reduce import map_import, reduce_import, reduce_prepare
+from autopodcast.summaries.summary_tasks import import_revision
 
 
 class DemoASR:
@@ -257,3 +261,96 @@ def test_mp3_signature_rejects_adts_and_id3_without_a_frame() -> None:
     assert _media_type(io.BytesIO(b"\xff\xfb\x90\x00")) == "audio/mpeg"
     assert _media_type(io.BytesIO(b"\xff\xf1\x50\x80")) is None
     assert _media_type(io.BytesIO(b"ID3\x04\x00\x00\x00\x00\x00\x00")) is None
+
+
+def test_offline_publication_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = demo_workspace(tmp_path, "Private title")
+    task_id = json.loads((workspace / "episode.json").read_bytes())["task_id"]
+    transcript = workspace / "transcription/transcript.json"
+    original = workspace / "summary-tasks" / task_id / "validated.json"
+    response = tmp_path / "response.json"
+    draft = json.loads(response.read_bytes())
+    draft["tldr"][0]["text"] = "Private edit"
+    response.write_text(json.dumps(draft))
+    revision, revised, _ = import_revision(task_id, response, transcript, workspace)
+
+    def forbid(*args: object, **kwargs: object) -> None:
+        pytest.fail("Publication preview started a subprocess")
+
+    monkeypatch.setattr(subprocess, "Popen", forbid)
+
+    def snapshot() -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    args = ["episode", "publication-preview", str(workspace), "--scope"]
+    runner = CliRunner()
+    both = runner.invoke(app, [*args, "both"])
+    assert both.exit_code == 0, both.output
+    report = json.loads(both.output)
+    assert report["authorized"] is False
+    assert report["labels"]["title"] == "Private title"
+    assert report["local_task_id"] == task_id
+    files = report["files"]
+    assert set(files) == {"transcript", "summary"}
+    for kind, path in (("transcript", transcript), ("summary", original)):
+        assert files[kind]["sha256"] == hashlib.sha256(before[path]).hexdigest()
+        assert files[kind]["size_bytes"] == len(before[path])
+    assert files["summary"]["source_transcript_sha256"] == files["transcript"]["sha256"]
+    assert files["summary"]["may_include_verbatim_quotes"] is True
+    assert files["summary"]["revision"] is None
+    assert "咖啡" not in json.dumps(report, ensure_ascii=False)
+    assert str(workspace) not in both.output
+
+    selected = runner.invoke(app, [*args, "summary", "--revision", revision])
+    assert selected.exit_code == 0, selected.output
+    summary = json.loads(selected.output)["files"]
+    assert set(summary) == {"summary"}
+    assert summary["summary"]["revision"] == revision
+    assert summary["summary"]["sha256"] == hashlib.sha256(before[revised]).hexdigest()
+    assert summary["summary"]["source_transcript_sha256"] == files["transcript"]["sha256"]
+    assert "Private edit" not in selected.output
+    assert snapshot() == before
+
+    renamed = workspace.rename(tmp_path / "renamed")
+    args[2] = str(renamed)
+    assert runner.invoke(app, [*args, "both"]).output == both.output
+    assert runner.invoke(app, [*args, "transcript", "--revision", revision]).exit_code == 1
+    assert runner.invoke(app, [*args, "summary", "--revision", "../bad"]).exit_code == 1
+
+
+def test_publication_preview_rejects_unsafe_inputs(tmp_path: Path) -> None:
+    workspace = demo_workspace(tmp_path, "Private title")
+    args = ["episode", "publication-preview", str(workspace), "--scope"]
+    runner = CliRunner()
+    linked = tmp_path / "linked"
+    linked.symlink_to(workspace)
+    assert runner.invoke(app, [*args[:2], str(linked), "--scope", "both"]).exit_code == 1
+    fd = os.open(workspace, os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert "already in use" in runner.invoke(app, [*args, "both"]).output
+    finally:
+        os.close(fd)
+    original = next((workspace / "summary-tasks").glob("*/validated.json"))
+    saved = original.rename(tmp_path / "original")
+    result = runner.invoke(app, [*args, "transcript"])
+    assert result.exit_code == 0
+    assert set(json.loads(result.output)["files"]) == {"transcript"}
+    assert runner.invoke(app, [*args, "summary"]).exit_code == 1
+    original.symlink_to(saved)
+    assert runner.invoke(app, [*args, "both"]).exit_code == 1
+    original.unlink()
+    data = json.loads(saved.read_bytes())
+    data["locations"][0]["segment_id"] = "unknown"
+    original.write_text(json.dumps(data))
+    assert runner.invoke(app, [*args, "summary"]).exit_code == 1
+    saved.replace(original)
+    transcript = workspace / "transcription/transcript.json"
+    transcript.write_bytes(transcript.read_bytes() + b" ")
+    assert runner.invoke(app, [*args, "transcript"]).exit_code == 1
+    receipt = transcript.with_name("receipt.json")
+    updated = json.loads(receipt.read_bytes())
+    updated["sha256"] = hashlib.sha256(transcript.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(updated))
+    assert runner.invoke(app, [*args, "summary"]).exit_code == 1
