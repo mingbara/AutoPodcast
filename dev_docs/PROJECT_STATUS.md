@@ -28,6 +28,14 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Repository maintenance — [Pyright in the offline gate](DEVELOPMENT.md#python-package-layout).** Both Nix shells provide Pyright 1.1.407 through the existing nixpkgs lock. `make static` runs it after mypy, so the existing CI command `make check` checks Python imports and types across the backend and tests. Only the browser fixture scripts get the additional integration-test import path. No product milestone or deployment status changed.
+
+- Fixed existing type diagnostics, including missing summary plan fields, publication request handling and preview media access. Added regression coverage for source discovery without editable installation, incomplete plans and Pyright failure propagation.
+- `make static` passed on 119 files. Pyright 1.1.407 and 1.1.414 reported zero errors and warnings. In an isolated probe Pyright rejected an unresolved import and stopped `make static` on unsafe optional-key access after Ruff and mypy passed.
+- Independent review found conflicting Node setup guidance. Clarified that Nix provides Pyright's runtime and `make test` runs independently. The first suite run found four stale Makefile expectations. Updated them and verified all seven Makefile cases. Both fixes passed independent re-review.
+- Final `make test` and `make check` each passed with 538 passed, 1 skipped and 35 deselected. Verified 147 relative links and Markdown fences.
+- Disposable PostgreSQL tests passed 23 cases and cached dataset tests passed 4. No frontend code changed. Remote CI and the VS Code session were not run.
+
 **Repository maintenance — [editor imports](DEVELOPMENT.md#python-package-layout).** Added `apps/backend` to Pyright's search path after the package move. Pyright 1.1.414 reproduced six unresolved imports in `tests/unit/test_test_data.py` with only locked dependencies installed. After the change, both that environment and the project `.venv` reported zero errors and warnings. Independent review passed without findings. The VS Code session was not inspected.
 
 - `make static` passed on 119 files. Both `make test` and `make check` reported 535 passed, 1 skipped and 35 deselected. Verified 146 relative links and Markdown fences. No additional UI checks were needed for this editor configuration change.

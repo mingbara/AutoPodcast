@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from autopodcast.storage.catalog import episodes, summaries, transcripts
 
@@ -320,7 +320,7 @@ def test_private_publish_retry_and_withdrawal(
     upload["manifest"]["source"] = "c" * 32
 
     def rollback(*args: object, **kwargs: object) -> None:
-        raise sa.exc.SQLAlchemyError("transaction failed")
+        raise SQLAlchemyError("transaction failed")
 
     with monkeypatch.context() as patch:
         patch.setattr("autopodcast.storage.library._revision", rollback)

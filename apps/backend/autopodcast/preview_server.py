@@ -225,7 +225,9 @@ class PreviewServer(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    server: PreviewServer
+    @property
+    def preview_server(self) -> PreviewServer:
+        return cast(PreviewServer, self.server)
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -294,11 +296,11 @@ class _Handler(BaseHTTPRequestHandler):
             left -= len(data)
 
     def _route(self) -> str | None:
-        if self.headers.get_all("Host") != [self.server.authority] or not self.path.startswith(
-            self.server.prefix
-        ):
+        if self.headers.get_all("Host") != [
+            self.preview_server.authority
+        ] or not self.path.startswith(self.preview_server.prefix):
             return None
-        return self.path[len(self.server.prefix) :]
+        return self.path[len(self.preview_server.prefix) :]
 
     def do_GET(self) -> None:
         route = self._route()
@@ -309,32 +311,32 @@ class _Handler(BaseHTTPRequestHandler):
             name, kind = _ASSETS[route]
             self._body(files("autopodcast").joinpath("preview_assets", name).read_bytes(), kind)
             return
-        react_asset = self.server.react_assets.get(route)
+        react_asset = self.preview_server.react_assets.get(route)
         if react_asset is not None:
             self._body(*react_asset)
             return
         if route == "episodes.json":
-            self._body(json.dumps(self.server.catalog).encode(), "application/json")
+            self._body(json.dumps(self.preview_server.catalog).encode(), "application/json")
             return
         if route == "import.json":
-            enabled = self.server.inbox is not None
+            enabled = self.preview_server.inbox is not None
             config = {"enabled": enabled, "max_bytes": MAX_IMPORT_BYTES if enabled else None}
             self._body(json.dumps(config).encode(), "application/json")
             return
         inbox_list = re.fullmatch(rf"imports\.json(?:\?workspace=({IMPORT_NAME}))?", route)
-        if inbox_list and self.server.jobs is not None:
+        if inbox_list and self.preview_server.jobs is not None:
             try:
-                catalog = self.server.jobs.catalog(inbox_list[1])
+                catalog = self.preview_server.jobs.catalog(inbox_list[1])
             except (ImportFailure, OSError):
                 self._error(HTTPStatus.CONFLICT)
             else:
                 self._body(json.dumps(catalog).encode(), "application/json")
             return
         artifact = re.fullmatch(rf"imports/({IMPORT_NAME})/(json|srt|vtt)", route)
-        if artifact and self.server.jobs is not None:
+        if artifact and self.preview_server.jobs is not None:
             kind = cast(Literal["json", "srt", "vtt"], artifact[2])
             try:
-                data = self.server.jobs.artifact(artifact[1], kind)
+                data = self.preview_server.jobs.artifact(artifact[1], kind)
             except FileNotFoundError:
                 self._error(HTTPStatus.NOT_FOUND)
             except (*_ERRORS, ImportFailure):
@@ -348,11 +350,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._recovery_get(retained[1], retained[2])
             return
         inbox_episode = re.fullmatch(rf"imports/({IMPORT_NAME})/(summary|note|data|audio)", route)
-        if inbox_episode and self.server.summaries is not None:
+        if inbox_episode and self.preview_server.summaries is not None:
             self._import_result(inbox_episode[1], inbox_episode[2])
             return
         match = re.fullmatch(r"episode/([0-9]{1,2})/(data|audio)", route)
-        if match is None or int(match[1]) >= len(self.server.workspaces):
+        if match is None or int(match[1]) >= len(self.preview_server.workspaces):
             self._error(HTTPStatus.NOT_FOUND)
             return
         # Only a numeric slot into explicitly selected workspaces crosses HTTP.
@@ -363,7 +365,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self.close_connection = True
         route = self._route()
-        if route is None or (route == "import" and self.server.inbox is None):
+        if route is None or (route == "import" and self.preview_server.inbox is None):
             self._error(HTTPStatus.NOT_FOUND)
         elif route == "import":
             self._import()
@@ -381,18 +383,18 @@ class _Handler(BaseHTTPRequestHandler):
             action = re.fullmatch(rf"imports/({IMPORT_NAME})/(start|pause)", route)
             if action is None:
                 self._error(HTTPStatus.NOT_IMPLEMENTED)
-            elif self.server.jobs is None:
+            elif self.preview_server.jobs is None:
                 self._error(HTTPStatus.NOT_FOUND)
             else:
                 self._job_action(action[1], action[2])
 
     def _write_allowed(self) -> bool:
         return self.headers.get_all("Origin") == [
-            f"http://{self.server.authority}"
+            f"http://{self.preview_server.authority}"
         ] and self.headers.get_all("X-AutoPodcast-Import") == ["1"]
 
     def _recovery_get(self, name: str, version: str | None) -> None:
-        service = self.server.recovery
+        service = self.preview_server.recovery
         if service is None:
             self._error(HTTPStatus.NOT_FOUND)
             return
@@ -415,7 +417,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
 
     def _restore_reply(self, name: str, version: str) -> None:
-        service = self.server.recovery
+        service = self.preview_server.recovery
         if service is None:
             self._error(HTTPStatus.NOT_FOUND)
             return
@@ -455,7 +457,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
 
     def _summary_action(self, name: str, action: str) -> None:
-        service = self.server.summaries
+        service = self.preview_server.summaries
         if service is None:
             self._error(HTTPStatus.NOT_FOUND)
             return
@@ -510,9 +512,10 @@ class _Handler(BaseHTTPRequestHandler):
         return bytes(buffer)
 
     def _import_result(self, name: str, kind: str) -> None:
-        service = self.server.summaries
-        assert service is not None and self.server.inbox is not None
+        service = self.preview_server.summaries
+        assert service is not None and self.preview_server.inbox is not None
         with ExitStack() as stack:
+            media = None
             try:
                 if kind == "summary":
                     data = json.dumps(service.status(name)).encode()
@@ -520,17 +523,18 @@ class _Handler(BaseHTTPRequestHandler):
                     data = service.note(name)
                 else:
                     path, identity = stack.enter_context(
-                        self.server.inbox.open_episode(name, shared=True)
+                        self.preview_server.inbox.open_episode(name, shared=True)
                     )
-                    preview, audio = stack.enter_context(_open_locked_preview(path, identity))
-                    data = preview.model_dump_json().encode() if kind == "data" else b""
+                    media = stack.enter_context(_open_locked_preview(path, identity))
+                    data = media[0].model_dump_json().encode() if kind == "data" else b""
             except FileNotFoundError:
                 self._error(HTTPStatus.NOT_FOUND)
                 return
             except (*_ERRORS, ImportFailure):
                 self._error(HTTPStatus.CONFLICT)
                 return
-            if kind == "audio":
+            if kind == "audio" and media is not None:
+                preview, audio = media
                 self._audio(audio, preview.audio.size_bytes)
             elif kind == "note":
                 self._body(data, "text/plain; charset=utf-8", filename="Podcast.md")
@@ -538,7 +542,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._body(data, "application/json")
 
     def _job_action(self, name: str, action: str) -> None:
-        jobs = self.server.jobs
+        jobs = self.preview_server.jobs
         assert jobs is not None
         if not self._write_allowed():
             self._error(HTTPStatus.FORBIDDEN)
@@ -564,7 +568,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._body(b"{}", "application/json", HTTPStatus.ACCEPTED)
 
     def _import(self) -> None:
-        inbox = self.server.inbox
+        inbox = self.preview_server.inbox
         assert inbox is not None
         if not self._write_allowed():
             self._error(HTTPStatus.FORBIDDEN)
@@ -595,7 +599,7 @@ class _Handler(BaseHTTPRequestHandler):
 
         try:
             title = decode_title(titles[0]) if titles else None
-            with self.server.importing(self.connection):
+            with self.preview_server.importing(self.connection):
                 receipt = inbox.receive(int(lengths[0]), read_chunk, _media_type, title=title)
         except ImportFailure as exc:
             self._error(exc.status)
@@ -620,8 +624,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _open(self, index: int, kind: str) -> None:
         # Keep failures before headers separate from mid-stream disconnects.
-        workspace = self.server.workspaces[index]
-        expected, episode_id = self.server.identity[index]
+        workspace = self.preview_server.workspaces[index]
+        expected, episode_id = self.preview_server.identity[index]
         with ExitStack() as stack:
             try:
                 preview, audio = stack.enter_context(

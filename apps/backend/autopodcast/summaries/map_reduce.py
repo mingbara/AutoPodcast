@@ -220,6 +220,13 @@ class ResumePlan(TypedDict):
     response_count: NotRequired[int]
 
 
+def require_plan_field(plan: ResumePlan, field: Literal["chunk", "path"]) -> str:
+    value = plan.get(field)
+    if not value:
+        raise SummaryError(f"Missing {field} for summary step {plan['next']}")
+    return value
+
+
 def resume_plan(task_id: str, transcript_path: Path, data_dir: Path) -> ResumePlan:
     """Derive one offline next step; retained responses are never read or auto-imported."""
     return _resume_plan(*_load_task(task_id, transcript_path, data_dir))

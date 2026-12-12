@@ -8,7 +8,8 @@ from typer.testing import CliRunner
 
 from autopodcast.cli import app
 from autopodcast.storage.artifacts import rename_new_directory
-from autopodcast.summaries.map_reduce import _reduce_files
+from autopodcast.summaries.map_reduce import _reduce_files, require_plan_field
+from autopodcast.summaries.summary import SummaryError
 from autopodcast.summaries.summary_tasks import _load_task
 from autopodcast.summaries.summary_tasks import _read as original_read
 
@@ -17,6 +18,11 @@ def call(*args: str, ok: bool = True) -> str:
     result = CliRunner().invoke(app, ["summary", *args])
     assert result.exit_code == (0 if ok else 1), (result.output, result.exception)
     return result.output
+
+
+def test_incomplete_resume_plan_rejects_missing_chunk() -> None:
+    with pytest.raises(SummaryError, match="Missing chunk"):
+        require_plan_field({"task_id": "example", "next": "map", "total_chunks": 1}, "chunk")
 
 
 def test_map_reduce_partial_resume_and_evidence(

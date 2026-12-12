@@ -34,7 +34,13 @@ from autopodcast.storage.json_input import (
     parse_json,
     read_bounded,
 )
-from autopodcast.summaries.map_reduce import ResumePlan, map_prepare, reduce_prepare, resume_plan
+from autopodcast.summaries.map_reduce import (
+    ResumePlan,
+    map_prepare,
+    reduce_prepare,
+    require_plan_field,
+    resume_plan,
+)
 from autopodcast.summaries.summary import Contract, Hash, Language, SummaryError, TaskID
 from autopodcast.summaries.summary_tasks import _load_task, _prepare_task
 
@@ -239,7 +245,7 @@ def episode_summary_target(workspace: Path) -> Iterator[tuple[str, Path, Path]]:
 
 def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
     """Describe a local repair handoff without opening a response or writing a draft."""
-    response = Path(plan["path"])
+    response = Path(require_plan_field(plan, "path"))
     draft = str(response.with_name(f"recovery-{response.name}"))
     prefix = ["podcast-ai", "summary"]
     result: dict[str, object] = {"draft": draft}
@@ -248,7 +254,7 @@ def _recovery_commands(workspace: Path, plan: ResumePlan) -> dict[str, object]:
         result["notice"] = "Save a corrected private draft; keep the original reply unchanged."
         return result
     if plan["next"] == "review_map":
-        target = [str(workspace), plan["chunk"]]
+        target = [str(workspace), require_plan_field(plan, "chunk")]
         result["repair_argv"] = [
             *prefix,
             "map-repair",
@@ -458,7 +464,9 @@ def _advance_locked(
     next_step = plan["next"]
     summary: dict[str, object] = dict(plan)
     if prepare_next and next_step == "map":
-        summary["package"] = str(map_prepare(task.task_id, transcript, path, plan["chunk"]))
+        summary["package"] = str(
+            map_prepare(task.task_id, transcript, path, require_plan_field(plan, "chunk"))
+        )
     elif prepare_next and next_step == "reduce":
         summary["package"] = str(reduce_prepare(task.task_id, transcript, path))
     elif next_step in ("review_map", "review_reduce", "review_direct"):

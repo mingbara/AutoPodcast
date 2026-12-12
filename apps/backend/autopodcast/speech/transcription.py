@@ -141,7 +141,7 @@ def transcribe_stored_audio(
                 def model_id(self) -> str:
                     return backend.model_id
 
-                def transcribe(self, samples: bytes) -> Sequence[ASRSegment]:
+                def transcribe(self, pcm: bytes) -> Sequence[ASRSegment]:
                     return [ASRSegment(s.start_ms, s.end_ms, s.raw_text) for s in cached_segments]
 
             part = transcribe_pcm(

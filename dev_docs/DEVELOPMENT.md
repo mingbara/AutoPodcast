@@ -6,7 +6,7 @@
 
 | Roadmap phase | Language, packages, or services to introduce | Exit evidence |
 |---|---|---|
-| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
+| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, Pyright, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
 | Phase 1: local-file CLI | Typer, Pydantic. Local files for workspace metadata, checkpoints and artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
 | Phase 2: RSS and durable workers | `feedparser`, `httpx`, Celery, Redis. Extend the C1 PostgreSQL schema for feeds and jobs only at this stage. | Safe conditional downloads, deduplication, stage recovery and consent gates work against real services. |
 | Phase 3: private UI | Python FastAPI; React + TypeScript + Vite, Tailwind CSS and daisyUI; pinned Node toolchain with one frontend lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
@@ -27,7 +27,7 @@ The [journal](PUBLICATION.md) uses one checksummed file per registered episode a
 
 C3 adds [publication receipts](../apps/backend/migrations/versions/0002_publications.py), a private filesystem object adapter and authenticated FastAPI routes. The database development group includes FastAPI, Uvicorn and HTTPX2 for service tests. The optional CLI sync command uses the standard HTTPS client. C4 builds the [read-only React client](PUBLICATION.md#read-only-library) separately from the local preview. Keep the two asset roots and their allowlists separate. C5 adds an [isolated TLS recovery drill](PRIVATE_DEPLOYMENT.md#reproduce-the-isolated-drill). Deployment requires a separate decision. Keep service dependencies out of the default offline path. The full phase exit gates still apply. See [hybrid verification](VERIFICATION.md#hybrid-storage-acceptance).
 
-Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
+Use the Node runtime bundled by Nix for Pyright. Do not require a separate Node installation, frontend dependencies, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
 ## UI/UX development
 
@@ -53,8 +53,8 @@ This pre-Phase-3 work does not add FastAPI, account authentication or remote acc
 ## Bootstrap: first implementation change
 
 1. Inventory the target NixOS release, CPU/GPU, RAM/VRAM and available disk. Select a Python minor supported by the ASR wheels/native libraries on that machine. Validate a short real transcription on CPU INT8 before fixing the version. GPU support is a separate measured profile; verify driver and CTranslate2 compatibility rather than assuming CUDA.
-2. Create `flake.nix` and commit `flake.lock`. Nix owns Python, uv, Git, FFmpeg/ffprobe and native libraries. Pin Codex in the worker environment after confirming availability and flags; do not auto-upgrade it at startup. Do not install packages into system Python.
-3. Add `pyproject.toml` and commit `uv.lock`. Define the Python range, CLI entry point, core dependencies and a default dev group. Keep heavy Python ASR dependencies in an `asr` extra. Declare Ruff, mypy and pytest settings centrally. Refresh pins deliberately; include purpose, compatibility results and updated locks in the same review.
+2. Create `flake.nix` and commit `flake.lock`. Nix owns Python, uv, Pyright, Git, FFmpeg/ffprobe and native libraries. Pin Codex in the worker environment after confirming availability and flags; do not auto-upgrade it at startup. Do not install packages into system Python.
+3. Add `pyproject.toml` and commit `uv.lock`. Define the Python range, CLI entry point, core dependencies and a default dev group. Keep heavy Python ASR dependencies in an `asr` extra. Declare Ruff, mypy, Pyright and pytest settings centrally. Refresh pins deliberately; include purpose, compatibility results and updated locks in the same review.
 4. Add the smallest importable package, a CLI smoke test, offline fixture(s), and CI running the commands below. Add `.gitignore`, `.env.example`, and a root `README.md` with the tested setup. Do not create empty API routes, web apps, or queue services to satisfy a directory diagram.
 5. Verify from a fresh checkout and writable empty data directory. Record OS, Python, FFmpeg and ASR versions in the benchmark report. If a non-Nix workflow is documented, it must use the same Python minor and uv lock plus an explicit FFmpeg prerequisite.
 
@@ -72,7 +72,7 @@ uv sync --locked --extra sherpa
 uv sync --locked --extra asr
 ```
 
-Initial dependency provisioning may require the network. The shared `make check` target runs Ruff, mypy and the default pytest suite offline in both local development and CI. The Nix dev shell provides GNU Make through its standard environment. Pytest rejects unknown markers.
+Initial dependency provisioning may require the network. The shared `make check` target runs Ruff, mypy, Pyright and the default pytest suite offline in both local development and CI. The Nix dev shell provides GNU Make through its standard environment. Pytest rejects unknown markers.
 
 ## Configuration boundaries
 
@@ -92,7 +92,9 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 
 ## Python package layout
 
-Open the repository root in VS Code and use `Python: Select Interpreter` to select `.venv/bin/python` after `uv sync --locked`. Pyright and Pylance use `[tool.pyright].extraPaths` in [pyproject.toml](../pyproject.toml) to resolve `autopodcast` from `apps/backend`. When moving the package, check editor imports with `pyright --pythonpath .venv/bin/python tests/unit/test_test_data.py` if the Pyright CLI is available.
+Open the repository root in VS Code and use `Python: Select Interpreter` to select `.venv/bin/python` after `uv sync --locked`. Pyright and Pylance use `[tool.pyright].extraPaths` in [pyproject.toml](../pyproject.toml) to resolve `autopodcast` from `apps/backend`. Run `uv run --locked --offline pyright tests/unit/test_test_data.py` for a focused check. The additional search path for shared integration fixtures applies only to `tests/e2e`.
+
+The Nix shells provide Pyright from the existing nixpkgs lock. This keeps the checker and its Node runtime out of the Python package and avoids npm downloads during checks. Use `uv run` so Pyright sees the same interpreter and dependencies as mypy. After moving the source tree, verify the search roots independently of the editable installation, which can mask a missing editor path.
 
 Keep the [two applications](../README.md#repository-layout) together under `apps/`. The root Python project builds the backend package directly from `apps/backend/autopodcast/`. Its sibling `migrations/` runs from the checkout. The Vite local build writes its three allowlisted files to the ignored `react_assets/` package directory. Only the reader uses `dist/reader/`. Compose lives beside its wrapper in `infrastructure/`. Use `make db-up` from the root to preserve the project name and socket setup.
 

@@ -214,7 +214,7 @@ def test_cleanup_io_failure_does_not_wait_for_live_decoder(
     ffmpeg.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(2)\n", encoding="utf-8")
     ffmpeg.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    real_popen = subprocess.Popen
+    real_popen = subprocess.Popen[bytes]
     started: list[subprocess.Popen[bytes]] = []
 
     def start(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
@@ -583,7 +583,7 @@ def test_timeout_kills_group_after_leader_exits(
     )
     ffmpeg.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    real_popen = subprocess.Popen
+    real_popen = subprocess.Popen[bytes]
     real_killpg = os.killpg
     observed: list[bool] = []
     poller = select.poll()

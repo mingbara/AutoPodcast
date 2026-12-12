@@ -2,9 +2,11 @@
 
 import io
 import subprocess
+import tomllib
 import wave
 from collections.abc import Iterator
 from contextlib import contextmanager
+from importlib.machinery import PathFinder
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,14 @@ from autopodcast.datasets.test_data import (
 
 REVISION = "a" * 40
 SHARD = "main/test-00000-of-00001.parquet"
+
+
+def test_pyright_resolves_backend_without_editable_install() -> None:
+    config = tomllib.loads((PROJECT / "pyproject.toml").read_text())
+    roots = [str(PROJECT / path) for path in config["tool"]["pyright"]["extraPaths"]]
+    package = PathFinder.find_spec("autopodcast", roots)
+    assert package is not None
+    assert package.origin == str(PROJECT / "apps/backend/autopodcast/__init__.py")
 
 
 def wav(frames: int = 100, amplitude: int = 0) -> bytes:

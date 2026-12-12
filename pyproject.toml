@@ -64,7 +64,13 @@ exclude = ["*.md"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pyright]
+include = ["apps/backend", "tests"]
+pythonVersion = "3.12"
 extraPaths = ["apps/backend"]
+
+[[tool.pyright.executionEnvironments]]
+root = "tests/e2e"
+extraPaths = ["apps/backend", "tests/integration"]
 
 [tool.mypy]
 python_version = "3.12"

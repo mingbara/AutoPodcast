@@ -95,6 +95,8 @@ def sync(
         plan = record.current
         if plan.destination != destination:
             raise EpisodeError("Destination differs from the reviewed plan")
+        body: bytes | None = None
+        consent = record.consent
         if record.state == "withdrawal" and record.withdrawal:
             action = Withdrawal(
                 operation=record.withdrawal,
@@ -107,16 +109,18 @@ def sync(
             body = canonical(action)
             expected = Receipt(operation=action.operation, checksum=digest(body), state="withdrawn")
             path = "/v1/withdraw"
-        elif record.state in ("approved", "unknown") and record.consent == digest(canonical(plan)):
+        elif (
+            record.state in ("approved", "unknown")
+            and consent is not None
+            and consent == digest(canonical(plan))
+        ):
             if any(
                 r.state == "withdrawal"
                 or (record.state == "approved" and r.state in ("unknown", "reconcile"))
                 for r in records(store)
             ):
                 raise EpisodeError("Resolve withdrawals and unknown results first")
-            expected = Receipt(
-                operation=plan.publication, checksum=record.consent, state="published"
-            )
+            expected = Receipt(operation=plan.publication, checksum=consent, state="published")
             path = "/v1/publish"
         else:
             raise EpisodeError("No authorized pending action")
@@ -132,7 +136,7 @@ def sync(
         if reply is None:
             if record.attempts >= 4:
                 raise EpisodeError("Retry limit reached. Reconcile with service")
-            if expected.state == "published":
+            if body is None:
                 if workspace is None:
                     raise EpisodeError("Supply the reviewed workspace")
                 files = checked_files(record, workspace)

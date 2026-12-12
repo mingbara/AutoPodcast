@@ -34,7 +34,7 @@ from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.exports.obsidian import _render
 from autopodcast.preview_import import ImportFailure, ImportInbox
 from autopodcast.storage.json_input import JSONInputError
-from autopodcast.summaries.map_reduce import ResumePlan
+from autopodcast.summaries.map_reduce import ResumePlan, require_plan_field
 from autopodcast.summaries.summary import Contract, SummaryError
 from autopodcast.summaries.summary_tasks import load_export_source
 
@@ -98,7 +98,7 @@ def _dispatch(
     if plan["next"] == "map":
         run_map(
             identity.task_id,
-            plan["chunk"],
+            require_plan_field(plan, "chunk"),
             source,
             path,
             settings,

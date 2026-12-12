@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from test_local_preview import demo_workspace
 from test_postgres_catalog import cluster
 
@@ -94,10 +95,10 @@ def test_restore_with_later_withdrawal(tmp_path: Path) -> None:
             connect(config)
         with admin.begin() as conn:
             conn.exec_driver_sql("REVOKE UPDATE(checksum) ON publications FROM podcast_runtime")
-        with pytest.raises(sa.exc.OperationalError):
+        with pytest.raises(OperationalError):
             connect(config.model_copy(update={"host": "127.0.0.1"}))
         runtime = connect(config)
-        with runtime.connect() as conn, pytest.raises(sa.exc.ProgrammingError):
+        with runtime.connect() as conn, pytest.raises(ProgrammingError):
             conn.execute(sa.text("UPDATE alembic_version SET version_num='bad'"))
         published = []
         for i in range(2):

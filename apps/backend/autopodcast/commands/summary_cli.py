@@ -34,6 +34,7 @@ from autopodcast.summaries.map_reduce import (
     reduce_import,
     reduce_prepare,
     reduce_repair,
+    require_plan_field,
     resume_plan,
 )
 from autopodcast.summaries.reduce_tree import tree_import, tree_prepare
@@ -248,7 +249,9 @@ def resume_command(
             note, reused = export_note(task_id, transcript, data_dir, export_dir)
             result.update(note=str(note), reused_note=reused)
         elif next_step == "map" and prepare_next:
-            result["package"] = str(map_prepare(task_id, transcript, data_dir, plan["chunk"]))
+            result["package"] = str(
+                map_prepare(task_id, transcript, data_dir, require_plan_field(plan, "chunk"))
+            )
         elif next_step == "reduce" and prepare_next:
             result["package"] = str(reduce_prepare(task_id, transcript, data_dir))
     except (OSError, SummaryError) as exc:
@@ -738,7 +741,7 @@ def summarize_next_command(
             plan = supervised_plan(*target, allow_direct=_CODEX_DIRECT_ENABLED)
             step = plan["next"]
             if step == "export" and export_dir is not None:
-                _finish_summary_import(*target, Path(plan["path"]), export_dir)
+                _finish_summary_import(*target, Path(require_plan_field(plan, "path")), export_dir)
             elif step not in ("direct", "map", "reduce"):
                 if step == "review_attempt":
                     typer.echo(f"No request sent. {_REVIEW_ATTEMPT}", err=True)
@@ -754,7 +757,7 @@ def summarize_next_command(
                 if step == "direct":
                     _send_direct(target, settings, included_only, export_dir)
                 elif step == "map":
-                    _send_map(target, plan["chunk"], settings, included_only)
+                    _send_map(target, require_plan_field(plan, "chunk"), settings, included_only)
                 elif export_dir is None:
                     raise CodexError("Provide --export-dir before a reduce request")
                 else:

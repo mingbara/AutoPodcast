@@ -9,6 +9,7 @@ static:
 	uv run --locked --offline ruff format --check .
 	uv run --locked --offline ruff check .
 	uv run --locked --offline mypy
+	uv run --locked --offline pyright
 
 .PHONY: test-data test-data-long test-data-verify test-data-status test-data-review test-data-clean
 .PHONY: test-unit test-offline test-integration test-e2e

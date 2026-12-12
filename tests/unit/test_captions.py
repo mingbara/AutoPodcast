@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -53,9 +54,10 @@ def test_srt_preserves_ampersand_as_literal_text(transcript: Transcript) -> None
         r"C:\Users",
     ],
 )
-def test_ass_override_is_rejected(transcript: Transcript, render: object, text: str) -> None:
+def test_ass_override_is_rejected(
+    transcript: Transcript, render: Callable[[Transcript], str], text: str
+) -> None:
     transcript.segments[0].raw_text = text
-    assert callable(render)
     with pytest.raises(ValueError, match="markup"):
         render(transcript)
 
@@ -212,11 +214,10 @@ def test_ffmpeg_renders_literal_ampersand_not_entity(
 
 @pytest.mark.parametrize(("render", "format_name"), [(render_srt, "srt"), (render_vtt, "webvtt")])
 def test_ffprobe_reads_generated_cue_times(
-    transcript: Transcript, tmp_path: Path, render: object, format_name: str
+    transcript: Transcript, tmp_path: Path, render: Callable[[Transcript], str], format_name: str
 ) -> None:
     # Avoid markup-specific player behavior when checking the container parser.
     transcript.segments[0].raw_text = "世界"
-    assert callable(render)
     path = tmp_path / f"fixture.{format_name}"
     path.write_text(render(transcript), encoding="utf-8")
     result = subprocess.run(

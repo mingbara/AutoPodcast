@@ -195,7 +195,7 @@ def test_summary_flow_requires_fresh_scope_and_exports(
             assert receipt["stage"] == stage.split(":")[0] and receipt["model"] == "gpt-6-luna"
             assert receipt["speed"] == speed
             assert len(list((fake.task / "codex-usage").glob("*.json"))) == index
-            consent = {"approval": receipt["approval"], "included_only": True}
+            consent: dict[str, object] = {"approval": receipt["approval"], "included_only": True}
             assert (
                 _request(server, route + "send-summary", consent | {"included_only": False})[0]
                 == 409

@@ -62,14 +62,13 @@ class PreviewRecovery:
             _check_summary_task(path, identity, source)
             plan = supervised_plan(identity.task_id, source, path, allow_direct=True)
             stage = plan["next"]
-            if stage not in ("review_direct", "review_map", "review_reduce") or not plan.get(
-                "path"
-            ):
+            retained_path = plan.get("path")
+            if stage not in ("review_direct", "review_map", "review_reduce") or not retained_path:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             if plan.get("response_count") != 1:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             task = path / "summary-tasks" / identity.task_id
-            original_path = Path(plan["path"])
+            original_path = Path(retained_path)
             if original_path.parent != task:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             original = read_bounded(original_path, REPLY_LIMIT)

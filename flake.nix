@@ -10,7 +10,7 @@
     in {
       devShells = forAllSystems (pkgs: let
         shell = extraPackages: pkgs.mkShell {
-          packages = with pkgs; [ python312 uv ffmpeg git ] ++ extraPackages;
+          packages = with pkgs; [ python312 uv ffmpeg git pyright ] ++ extraPackages;
           # uv must use the interpreter pinned by this shell, not download one.
           UV_PYTHON = "${pkgs.python312}/bin/python3.12";
           UV_PYTHON_DOWNLOADS = "never";

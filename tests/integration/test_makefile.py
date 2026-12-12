@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MAKE = ["make", "--silent", "--no-print-directory", "-C", str(ROOT)]
 FORMAT = "<run><--locked><--offline><ruff><format><--check><.>"
 LINT = "<run><--locked><--offline><ruff><check><.>"
-TYPE_CHECK = "<run><--locked><--offline><mypy>"
+MYPY = "<run><--locked><--offline><mypy>"
+PYRIGHT = "<run><--locked><--offline><pyright>"
+STATIC = [FORMAT, LINT, MYPY, PYRIGHT]
 TEST = (
     "<run><--locked><--offline><pytest><-m>"
     "<not live and not benchmark and not services and not dataset>"
@@ -38,9 +40,9 @@ def check_env(tmp_path: Path) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        ([], [FORMAT, LINT, TYPE_CHECK, TEST]),
-        (["--jobs=4", "check"], [FORMAT, LINT, TYPE_CHECK, TEST]),
-        (["static"], [FORMAT, LINT, TYPE_CHECK]),
+        ([], [*STATIC, TEST]),
+        (["--jobs=4", "check"], [*STATIC, TEST]),
+        (["static"], STATIC),
         (["test"], [TEST]),
     ],
 )
@@ -56,7 +58,7 @@ def test_make_targets(
 
 @pytest.mark.parametrize(
     ("tool", "expected"),
-    [("mypy", [FORMAT, LINT, TYPE_CHECK]), ("pytest", [FORMAT, LINT, TYPE_CHECK, TEST])],
+    [("mypy", [FORMAT, LINT, MYPY]), ("pyright", STATIC), ("pytest", [*STATIC, TEST])],
 )
 def test_make_check_propagates_failures(
     tmp_path: Path, check_env: dict[str, str], tool: str, expected: list[str]

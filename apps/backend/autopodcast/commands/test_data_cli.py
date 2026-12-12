@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
-from pydantic import TypeAdapter, ValidationError
+from pydantic import RootModel, ValidationError
 
 from autopodcast.datasets.dataset_http import DatasetError
 from autopodcast.datasets.dataset_sync import read_lock, sync
@@ -151,8 +151,8 @@ def test_data(
             if (update_lock or dry_run) and not tracked_path.is_file() and revision is not None
             else read_lock(tracked_path)
         )
-        pinned = TypeAdapter(Revision).validate_python(
-            revision or (lock.revision if lock else None)
+        pinned = (
+            RootModel[Revision].model_validate(revision or (lock.revision if lock else None)).root
         )
         standard = selection == default and (lock is None or pinned == lock.revision)
         if update_lock and (

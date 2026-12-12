@@ -507,14 +507,14 @@ def test_expired_and_rejected_publication(tmp_path: Path, monkeypatch: pytest.Mo
                     sync(journal, episode, origin, workspace, lose)
             assert find(journal, episode).state == "reconcile"
             change(journal, episode, "withdraw", digest(canonical(plan)))
-    payload = json.loads(checked_files(record, workspace)["summary"])
-    payload["locations"][0]["start_ms"] = -1
-    raw = json.dumps(payload).encode()
-    assert plan.summary
-    plan.summary.sha256 = digest(raw)
-    plan.summary.size_bytes = len(raw)
-    with pytest.raises(ValueError):
-        verify(plan, {"summary": raw})
+            payload = json.loads(checked_files(record, workspace)["summary"])
+            payload["locations"][0]["start_ms"] = -1
+            raw = json.dumps(payload).encode()
+            assert plan.summary
+            plan.summary.sha256 = digest(raw)
+            plan.summary.size_bytes = len(raw)
+            with pytest.raises(ValueError):
+                verify(plan, {"summary": raw})
 
 
 def test_expiry_during_journal_flush(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

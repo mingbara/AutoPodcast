@@ -11,6 +11,7 @@ import sqlalchemy as sa
 import uvicorn
 from fastapi import FastAPI
 from pydantic import Field, SecretStr
+from sqlalchemy.exc import SQLAlchemyError
 
 from autopodcast.episodes.episode import _path
 from autopodcast.episodes.publication_state import Destination, Identifier
@@ -222,7 +223,7 @@ def main() -> None:
             )
         finally:
             engine.dispose()
-    except (ValueError, OSError, sa.exc.SQLAlchemyError):
+    except (ValueError, OSError, SQLAlchemyError):
         raise SystemExit(
             "Private service unavailable. Check configuration and catalog access"
         ) from None
