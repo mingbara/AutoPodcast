@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from sqlalchemy.exc import IntegrityError
 
 from autopodcast.storage.catalog import episodes, summaries, transcripts
@@ -313,3 +314,139 @@ def test_private_publish_retry_and_withdrawal(
     assert combined.current.summary == record.current.summary
     change(store, episode, "approve", digest(canonical(combined.current)), workspace)
     assert sync(store, episode, origin, workspace, transport).state == "published"
+
+
+def test_remote_reader(
+    postgres: sa.Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import secrets
+    import shutil
+    import time
+
+    from fastapi.testclient import TestClient
+    from test_local_preview import demo_workspace
+
+    from autopodcast.episodes.publication import PublicationScope
+    from autopodcast.episodes.publication_state import checked_files, digest, prepare
+    from autopodcast.episodes.sync import Upload, Withdrawal
+    from autopodcast.storage.api import Grant, create_app
+    from autopodcast.storage.catalog import publications
+    from autopodcast.storage.library import Objects, apply
+
+    owner = UUID(int=33)
+    origin = "https://reader.invalid"
+    store, inbox, bucket = [tmp_path / name for name in ("store", "inbox", "bucket")]
+    for directory in (store, inbox, bucket):
+        directory.mkdir(mode=0o700)
+    objects = Objects(bucket)
+    token, foreign, expired = [secrets.token_urlsafe(32) for _ in range(3)]
+    expiry = int(time.time()) + 180
+    app = create_app(
+        postgres,
+        objects,
+        origin,
+        {
+            digest(token.encode()): Grant(owner, "reader", expiry),
+            digest(foreign.encode()): Grant(OTHER, "reader", expiry),
+            digest(expired.encode()): Grant(owner, "reader", 1),
+        },
+        Path("dist/reader"),
+    )
+    client = TestClient(app)
+    workspace = demo_workspace(inbox, "<script>咖啡與風味</script>")
+    record = prepare(store, workspace, PublicationScope.BOTH, origin, owner.hex, register=True)
+    plan = record.current
+    files = {k: base64.b64encode(v).decode() for k, v in checked_files(record, workspace).items()}
+    first = plan.model_copy(update={"transcript": None, "publication": "d" * 32})
+    apply(postgres, objects, Upload(manifest=first, files={"summary": files["summary"]}))
+    assert plan.summary
+    plan.summary.id = "e" * 32
+    plan.previous = first.publication
+    apply(postgres, objects, Upload(manifest=plan, files=files))
+    second = plan.model_copy(deep=True)
+    second.publication = "f" * 32
+    second.episode = "a" * 32
+    second.previous = None
+    second.summary = None
+    second.labels.title = "另一集"
+    apply(postgres, objects, Upload(manifest=second, files={"transcript": files["transcript"]}))
+    shutil.rmtree(inbox)
+    base = "/v1/library"
+    episode = base + "/" + plan.episode
+    detail = episode + "/" + plan.publication
+    headers = {"authorization": "Bearer " + token}
+    assert client.get(base).status_code == 401
+    assert client.get(base, headers={"authorization": "Bearer " + expired}).status_code == 403
+    assert client.get(detail, headers={"authorization": "Bearer " + foreign}).status_code == 404
+    assert client.get(base, headers=headers, params={"q": "%"}).json()["items"] == []
+    assert len(client.get(base, headers=headers, params={"q": "週末"}).json()["items"]) == 2
+    monkeypatch.setattr("autopodcast.storage.reading.PAGE", 1)
+    page = client.get(base, headers=headers).json()
+    following = client.get(base, headers=headers, params={"after": page["next"]}).json()
+    assert {page["items"][0]["id"], following["items"][0]["id"]} == {plan.episode, second.episode}
+    assert following["next"] is None
+    assert client.get(episode, headers=headers).json()["next"]
+    monkeypatch.setattr("autopodcast.storage.reading.PAGE", 20)
+    result = client.get(detail, headers=headers)
+    assert result.status_code == 200 and "no-store" in result.headers["cache-control"]
+    assert result.json()["sections"] and result.json()["segments"]
+    assert "sha256" not in result.text
+    assert client.get(episode + "/" + first.publication, headers=headers).json()["segments"] is None
+    if os.environ.get("RUN_READER_BROWSER") == "1":
+        _browser(app, token)
+    with postgres.begin() as conn:
+        stmt = publications.update().filter_by(owner_id=owner, operation=UUID(plan.publication))
+        conn.execute(stmt.values(projection={}))
+    assert client.get(detail, headers=headers).status_code == 503
+    with postgres.begin() as conn:
+        conn.execute(stmt.values(objects=sa.null()))
+    assert client.get(detail, headers=headers).status_code == 503
+    apply(
+        postgres,
+        objects,
+        Withdrawal(
+            owner=owner.hex,
+            destination=origin,
+            episode=plan.episode,
+            previous=plan.publication,
+            pending=plan.publication,
+            operation="1" * 32,
+        ),
+    )
+    assert client.get(detail, headers=headers).status_code == 404
+    assert client.get(episode, headers=headers).status_code == 404
+    assert client.get(base, headers=headers, params={"q": "咖啡"}).json()["items"] == []
+
+
+def _browser(app: FastAPI, token: str) -> None:
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        worker.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.05)
+            assert server.started
+            subprocess.run(
+                [
+                    "node",
+                    "tests/e2e/private-reader.cjs",
+                    f"http://127.0.0.1:{listener.getsockname()[1]}/",
+                ],
+                check=True,
+                input=token.encode(),
+                timeout=75,
+            )
+        finally:
+            server.should_exit = True
+            worker.join(5)

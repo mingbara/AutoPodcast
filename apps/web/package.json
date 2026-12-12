@@ -12,6 +12,7 @@
     "format": "prettier --write .",
     "check": "prettier --check . && eslint . && tsc --noEmit",
     "test": "node --test tests/*.test.ts",
+    "build:reader": "vite build --config reader.config.ts",
     "build": "vite build"
   },
   "dependencies": {

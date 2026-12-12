@@ -331,3 +331,33 @@ body {
     top: 1rem;
   }
 }
+
+.reader .btn {
+  min-height: 2.75rem;
+}
+.reader input,
+.reader select {
+  border-color: var(--quiet);
+}
+.reader-text {
+  line-height: 1.95;
+}
+.reader-text section {
+  max-width: 42rem;
+}
+.reader-text h2 {
+  font: 700 1.4rem/1.5 var(--serif);
+  margin: 2rem 0 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--color-base-300);
+}
+.reader button:not(:disabled) {
+  cursor: pointer;
+}
+@media (min-width: 60rem) {
+  .reader-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 4rem;
+  }
+}
