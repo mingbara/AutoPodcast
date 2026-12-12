@@ -26,6 +26,15 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Local React preview — combined offline acceptance.** Verified the code in `04a003c` with the [React migration checks](VERIFICATION.md#react-migration-acceptance). This documentation update leaves behavior unchanged. Native JavaScript remains the default under spec §10.
+
+- Node 24.20.0 and npm 11.19.0 passed offline clean installation, format, lint, TypeScript, unit tests and Vite build. The default runner reported five passing files. An additional `node --test --test-isolation=none apps/web/tests/*.test.ts` run reported all 13 cases passing.
+- Installed the built wheel in an isolated locked environment. Chrome 159.0.8154.58 passed `preview-react.cjs` twice across a restart on the same synthetic inbox, including the native fallback, cited seeks, playback and layouts from 320 to 1440 CSS px. Reviewed the player at 320 and 1280 px and verified pointer and keyboard seeking under forced colors.
+- `preview-react-jobs.cjs` passed import, duplicate rejection, pause/resume and downloads. Fake ASR left one workspace, two window files and no usage directory. `preview-react-summary.cjs` passed simulated direct and map/reduce flows and a second run with the provider disabled. `preview-react-recovery.cjs` passed offline repair. The original response and both usage receipts remained byte-identical.
+- These checks used synthetic fixtures. Physical mobile devices, screen readers, real-episode quality, live Codex, vault sync and formal private deployment remain unverified by this run.
+
+### Previous concurrent ingestion fix
+
 **Phase 1 — concurrent local ingestion.** A deterministic regression reproduced a false corruption report when removing the publisher's temporary hard link changed the stored inode's ctime during verification. A matching first hash, unchanged size and mtime and a two-to-one link transition now trigger one more read on the same descriptor. Source checks and storage formats are unchanged. Independent review reproduced a missing digest path after the wrong link was removed. The fix checks the destination identity without following symlinks. Re-review cleared it.
 
 All 21 ingestion tests passed, including cleanup, same-size corruption with restored mtime, removal and replacement. A separate 1,000-pair two-thread synthetic run produced one publisher and one reuse with one intact file per pair. `make static` passed. Both `make test` and `make check` passed with 520 passed, one skipped and 12 deselected each. Private trusted storage is still required. No real episode or provider was used.
