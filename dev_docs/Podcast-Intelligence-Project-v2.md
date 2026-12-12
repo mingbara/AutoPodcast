@@ -302,9 +302,9 @@ class CodexProvider:
 
 ## 7. 資料庫設計
 
-C1 的[初始遷移](../migrations/versions/0001_catalog.py) 僅建立三張應用程式資料表。`episodes` 以擁有者及單集 UUID 為主鍵。`transcripts` 和 `summaries` 各加版本 UUID，保存雜湊、大小、格式版本與建立時間。摘要可以單獨發布。若指定逐字稿來源，複合外鍵要求它屬於同一擁有者和單集。版本不可直接更新。這些約束在隔離 PostgreSQL 驗證，現有 CLI 仍讀取本機檔案。
+C1 的[初始遷移](../apps/backend/migrations/versions/0001_catalog.py) 僅建立三張應用程式資料表。`episodes` 以擁有者及單集 UUID 為主鍵。`transcripts` 和 `summaries` 各加版本 UUID，保存雜湊、大小、格式版本與建立時間。摘要可以單獨發布。若指定逐字稿來源，複合外鍵要求它屬於同一擁有者和單集。版本不可直接更新。這些約束在隔離 PostgreSQL 驗證，現有 CLI 仍讀取本機檔案。
 
-C3 的 [0002_publications](../migrations/versions/0002_publications.py) 增加發布與撤回收據、版本清單、私有物件對應與可重建的摘要投影。測試使用私有檔案目錄。正式託管環境仍待 C5 驗證。
+C3 的 [0002_publications](../apps/backend/migrations/versions/0002_publications.py) 增加發布與撤回收據、版本清單、私有物件對應與可重建的摘要投影。測試使用私有檔案目錄。正式託管環境仍待 C5 驗證。
 
 下表是各階段的邏輯資料模型，不要求把所有欄位複製到雲端。[ADR-002](HYBRID_STORAGE.md) 定義本機與雲端的資料邊界。本機直接讀取工作區。發布身分、授權、待同步與撤回狀態另存於私有檔案。雲端 PostgreSQL 只保存獲准的單集資訊、版本、物件對應、摘要投影、發布與撤回紀錄。逐字稿分段全文索引延後。
 
@@ -410,25 +410,21 @@ BGE-M3 本地 embedding + pgvector；以 segment 群組作為檢索單位，保�
 ## 13. Repository 結構
 
 ```text
-podcast-intelligence/
-  apps/api/app/{core,models,schemas,repositories,routes,tasks}/
-  apps/api/app/services/{ingestion,audio,asr,summary,search,export}/
-  apps/web/src/{pages,components,services}/
-  packages/contracts/
-  prompts/{map,reduce,cleanup,rag}.md
-  migrations/
+AutoPodcast/
+  apps/
+    backend/
+      autopodcast/          # CLI、處理流程、本機預覽伺服器及 API
+      migrations/           # Alembic 遷移與開發資料庫升級
+    web/                    # 本機預覽、私人閱讀端與前端測試
+  config/                   # 測試資料集設定與鎖檔
+  infrastructure/           # Compose、資料庫啟動指令與角色權限
   tests/{unit,integration,e2e,fixtures}/
-  infrastructure/{nixos,docker}/
-  scripts/
-  data/                     # gitignored
-  compose.yml
-  .env.example
-  README.md
+  dev_docs/                 # 規格、驗收和維運文件
+  data/                     # 私有工作區，排除於 Git
+  dist/                     # 建置產物，排除於 Git
 ```
 
-上圖為後續服務部署的目標結構。Phase 1 仍使用單一 `src/autopodcast/` Python 套件；按職責劃分的子套件見[開發策略](DEVELOPMENT.md#python-package-layout)。`podcast-ai` 命令與既有工作區格式不因原始碼整理而改變。
-
-依 SOLID / DRY / KISS / YAGNI，以 provider interface 隔離外部依賴；MVP 不必建立全部空目錄。
+根目錄保留 Makefile、Python 與 Nix 設定及鎖檔。後端共用單一 `autopodcast` 套件，按職責劃分的子套件見[開發策略](DEVELOPMENT.md#python-package-layout)。既有工作區及授權紀錄保留原路徑，`podcast-ai` 指令與匯入名稱維持相容。
 
 ## 14. NixOS / Deployment
 
@@ -444,7 +440,7 @@ podcast-intelligence/
 
 `sudo nixos-rebuild switch`（flake 使用對應系統配置）。此配置是起點，GPU 驅動與 Docker GPU passthrough 視實際 Nixpkgs 及 GPU 而定。
 
-本機開發用 [Docker Compose](../compose.yml) 啟動 PostgreSQL，隔離測試庫另行建立。正式環境部署閱讀端及 API，透過私有連線使用託管 PostgreSQL 與私有物件儲存。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
+本機開發用 [Docker Compose](../infrastructure/compose.yml) 啟動 PostgreSQL，隔離測試庫另行建立。正式環境部署閱讀端及 API，透過私有連線使用託管 PostgreSQL 與私有物件儲存。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
 
 目標 compose services：frontend、api、worker-general、worker-asr、scheduler、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
 

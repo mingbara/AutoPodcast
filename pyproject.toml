@@ -44,14 +44,15 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/autopodcast"]
+packages = ["apps/backend/autopodcast"]
 artifacts = [
-    "/src/autopodcast/react_assets/index.html",
-    "/src/autopodcast/react_assets/assets/index.js",
-    "/src/autopodcast/react_assets/assets/index.css",
+    "/apps/backend/autopodcast/react_assets/index.html",
+    "/apps/backend/autopodcast/react_assets/assets/index.js",
+    "/apps/backend/autopodcast/react_assets/assets/index.css",
 ]
 
 [tool.ruff]
+src = ["apps/backend"]
 target-version = "py312"
 line-length = 100
 
@@ -64,7 +65,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src", "tests", "migrations"]
+files = ["apps/backend", "tests"]
 strict = true
 
 [tool.pytest.ini_options]

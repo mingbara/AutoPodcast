@@ -37,7 +37,7 @@ def test_counts_and_credit_reference() -> None:
 
 
 def test_cli_usage_pages_retain_counts_and_do_not_leak_invalid_receipts(tmp_path: Path) -> None:
-    transcript = Path(__file__).parent / "fixtures" / "transcript-v1.json"
+    transcript = Path(__file__).parents[1] / "fixtures" / "transcript-v1.json"
     task = prepare(transcript, tmp_path, "en")
     observed = UsageAttempt(task.path, "map", "c001", "gpt-6-luna", "medium", "standard")
     observed.finish(succeeded=True, tokens=completed_usage(event()))

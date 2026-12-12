@@ -5,7 +5,7 @@ export default defineConfig({
   base: "./",
   plugins: [tailwindcss()],
   build: {
-    outDir: "../../src/autopodcast/react_assets",
+    outDir: "../backend/autopodcast/react_assets",
     emptyOutDir: true,
     // The Python server serves only these exact paths, not a directory tree.
     modulePreload: false,

@@ -286,7 +286,7 @@ def test_map_reduce_partial_resume_and_evidence(
 
 def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_path: Path) -> None:
     source = tmp_path / "transcript.json"
-    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source.write_bytes((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     data = tmp_path / "data"
     task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
     root = Path(task["package"])
@@ -302,7 +302,7 @@ def test_map_status_requires_matching_transcript_and_real_results_directory(tmp_
 
 
 def test_map_repair_requires_unique_excerpt_and_separate_import(tmp_path: Path) -> None:
-    fixture = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    fixture = json.loads((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     fixture["segments"][0]["raw_text"] = "唯一引文 shared"
     fixture["segments"].append(
         {
@@ -387,7 +387,7 @@ def test_oversized_structures_rejected_before_model_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "transcript.json"
-    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source.write_bytes((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     data = tmp_path / "data"
     task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
     call(
@@ -432,7 +432,7 @@ def test_atomic_package_rename_does_not_replace_empty_existing_directory(tmp_pat
 
 def test_map_chunks_cannot_escape(tmp_path: Path) -> None:
     source = tmp_path / "transcript.json"
-    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source.write_bytes((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     data = tmp_path / "data"
     task = json.loads(call("prepare", str(source), "--data-dir", str(data)))
     output = call(

@@ -4,6 +4,23 @@ A local-first podcast intelligence system. An experimental Linux CLI can ingest 
 
 [Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. The [read-only React library](dev_docs/PUBLICATION.md#read-only-library) supports search, version selection and citations. The [private publication service](dev_docs/PUBLICATION.md#private-service-integration) runs with isolated test storage. The [deployment and recovery guide](dev_docs/PRIVATE_DEPLOYMENT.md) describes the isolated restore drill and remaining production gates. No hosted deployment has been approved. Codex approval does not authorize storage uploads.
 
+## Repository layout
+
+Run `uv`, `make` and the documented npm commands from the repository root. After updating an existing checkout, run `nix develop` and `uv sync --locked --inexact` once to refresh the editable Python install while keeping optional packages. If you previously built the React preview, run `npm --prefix apps/web run build` once to place its assets in the new package directory.
+
+| Directory | Contents |
+|---|---|
+| [apps/backend/autopodcast](apps/backend/autopodcast) | Python CLI, processing, local preview server and private API |
+| [apps/backend/migrations](apps/backend/migrations) | Alembic migrations and the development upgrade script |
+| [apps/web](apps/web) | React source for local preview and private reading |
+| [infrastructure](infrastructure) | Development Compose, database wrapper and runtime grants |
+| [tests](tests) | Python unit and integration tests, browser checks and synthetic fixtures |
+| [config](config) | Tracked dataset defaults and lock file |
+| [dev_docs](dev_docs) | Architecture, verification and operations |
+| `data/` | Private workspaces and imports, excluded from Git |
+
+Keep `data/`, `.test-data/` and `publication-private/` separate. Existing workspaces, journal paths and the development database volume stay in place. Generated reader files go to `dist/reader/`. The local preview build goes into the Python package for wheel distribution.
+
 ## Setup (Linux / Nix)
 
 Requires Nix with `nix-command` and `flakes` enabled, plus access to Nix and Python package sources for initial installation. The flake defines x86_64-linux and aarch64-linux shells; only x86_64-linux has been tested so far. In a fresh checkout:
@@ -104,7 +121,7 @@ The JSON result reports `transcript`, `workspace` (also the `--data-dir` for sum
 
 ## Local transcription (experimental)
 
-On x86_64 Linux, the CLI supports two pinned CPU models with sherpa-onnx 1.13.8: the X-ASR zh-en `punct-int8` 2026-06-03 export (`--model x-asr`, default) and the multilingual Whisper small INT8 ONNX export pinned in [`whisper_asr.py`](src/autopodcast/speech/whisper_asr.py) (`--model whisper-small`). X-ASR remains provisional, not a completed production model-selection or full-episode quality gate. The optional runtime and model files must already be provisioned; neither the CLI nor inference downloads weights. Obtain permission before downloading packages or models. To install the locked extra when package downloads are authorized:
+On x86_64 Linux, the CLI supports two pinned CPU models with sherpa-onnx 1.13.8: the X-ASR zh-en `punct-int8` 2026-06-03 export (`--model x-asr`, default) and the multilingual Whisper small INT8 ONNX export pinned in [`whisper_asr.py`](apps/backend/autopodcast/speech/whisper_asr.py) (`--model whisper-small`). X-ASR remains provisional, not a completed production model-selection or full-episode quality gate. The optional runtime and model files must already be provisioned; neither the CLI nor inference downloads weights. Obtain permission before downloading packages or models. To install the locked extra when package downloads are authorized:
 
 ```sh
 uv sync --locked --extra sherpa
@@ -114,7 +131,7 @@ A fresh `uv sync --locked --offline --extra sherpa` additionally requires the lo
 
 To check an already provisioned model and runtime without using podcast audio, run `uv run --locked --offline --extra sherpa podcast-ai asr-check --model-dir /path/to/model`. Add `--model whisper-small` to check the alternate model. The command verifies the selected model's hashes and the pinned runtime, then runs inference on one second of generated silence. It writes no transcript and reports no recognized text. A pass checks startup and inference, not accuracy, media decoding, or egress isolation; use OS network restrictions for an offline check.
 
-Provide the model directory and a **new** JSON output path in a trusted private directory. Before loading the model, the adapter verifies the SHA-256 of the selected model's files (including the joiner for [X-ASR](src/autopodcast/speech/xasr.py)); a missing, different or symlinked file is rejected without fallback. This assumes the model directory cannot be changed concurrently. The output parent directory must exist, and the filesystem must support hard links. For example, on a system with user systemd available, disable networking for the entire CLI process and its FFmpeg child:
+Provide the model directory and a **new** JSON output path in a trusted private directory. Before loading the model, the adapter verifies the SHA-256 of the selected model's files (including the joiner for [X-ASR](apps/backend/autopodcast/speech/xasr.py)); a missing, different or symlinked file is rejected without fallback. This assumes the model directory cannot be changed concurrently. The output parent directory must exist, and the filesystem must support hard links. For example, on a system with user systemd available, disable networking for the entire CLI process and its FFmpeg child:
 
 ```sh
 mkdir -p -m 700 ./data
@@ -403,7 +420,7 @@ make db-shell
 
 In psql, run `SELECT version_num FROM alembic_version;` and `\dt` to inspect the schema. Exit with `\q`. Run `make db-down` to remove the container and keep the named volume. Repeat `make db-up` to restart and apply pending migrations. If migration fails, stop with `make db-down`, inspect the error and preserve the volume for recovery.
 
-The [wrapper](infrastructure/dev-db.sh) uses the default local Docker context and the [Compose file](compose.yml). Reserve the project `autopodcast-dev` for one checkout per daemon. Use synthetic data only. The database trusts connections through a Unix socket under the private `.postgres-dev/` directory. Keep the parent at mode 0700. There is no TCP listener or published port. The [development migration](migrations/dev_upgrade.py) ignores ambient PostgreSQL settings. Never reuse this setup for production.
+The [wrapper](infrastructure/dev-db.sh) uses the default local Docker context and the [Compose file](infrastructure/compose.yml). Reserve the project `autopodcast-dev` for one checkout per daemon. Use synthetic data only. The database trusts connections through a Unix socket under the private `.postgres-dev/` directory. Keep the parent at mode 0700. There is no TCP listener or published port. The [development migration](apps/backend/migrations/dev_upgrade.py) ignores ambient PostgreSQL settings. Never reuse this setup for production.
 
 Run `make test-compose` in the same shell for an isolated persistence check. It creates and removes its own project and volume. The regular CLI and the following tests work without Docker.
 
@@ -417,7 +434,7 @@ uv sync --locked --group services
 uv run --locked --offline --group services pytest --force-enable-socket -m services
 ```
 
-The [catalog tests](tests/integration/test_postgres_catalog.py) create a disposable cluster under a private temporary directory, use a Unix socket with TCP disabled and stop the cluster after the suite. They need no database URL, credentials, Docker or existing workspace. The separate [recovery test](tests/integration/test_service_recovery.py) uses a disposable TLS PostgreSQL server on loopback with a temporary certificate. The [migration](migrations/versions/0001_catalog.py) accepts a connection through the [Alembic environment](migrations/env.py). The CLI never applies it. See the [verification plan](dev_docs/VERIFICATION.md#hybrid-storage-acceptance) for the acceptance criteria.
+The [catalog tests](tests/integration/test_postgres_catalog.py) create a disposable cluster under a private temporary directory, use a Unix socket with TCP disabled and stop the cluster after the suite. They need no database URL, credentials, Docker or existing workspace. The separate [recovery test](tests/integration/test_service_recovery.py) uses a disposable TLS PostgreSQL server on loopback with a temporary certificate. The [migration](apps/backend/migrations/versions/0001_catalog.py) accepts a connection through the [Alembic environment](apps/backend/migrations/env.py). The CLI never applies it. See the [verification plan](dev_docs/VERIFICATION.md#hybrid-storage-acceptance) for the acceptance criteria.
 
 ## Local file ingestion
 

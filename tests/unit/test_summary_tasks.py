@@ -55,7 +55,9 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Task:
 
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     src = tmp_path / "transcript.json"
-    transcript = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    transcript = json.loads(
+        (Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes()
+    )
     transcript["segments"][0].update(
         raw_text="我們聊 Cafe\u0301   AI。", cleaned_text="not evidence"
     )
@@ -221,7 +223,7 @@ def test_legacy_manifest_is_rejected_without_rewriting(task: Task) -> None:
     ],
 )
 def test_prepare_rejects_unpaired_surrogates(tmp_path: Path, field: str, value: object) -> None:
-    source = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source = json.loads((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     source["segments"][0][field] = value
     src = tmp_path / "source.json"
     src.write_bytes(json.dumps(source, ensure_ascii=True).encode("ascii"))
@@ -242,7 +244,7 @@ def test_import_rejects_unpaired_surrogates(task: Task) -> None:
 
 
 def test_prepare_retains_escaped_astral_character_and_literal_escape(tmp_path: Path) -> None:
-    source = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source = json.loads((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     text = "🎙️ and literal " + r"\ud800"
     source["segments"][0]["raw_text"] = text
     src = tmp_path / "source.json"

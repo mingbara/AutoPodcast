@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MAKE = ["make", "--silent", "--no-print-directory", "-C", str(ROOT)]
 FORMAT = "<run><--locked><--offline><ruff><format><--check><.>"
 LINT = "<run><--locked><--offline><ruff><check><.>"

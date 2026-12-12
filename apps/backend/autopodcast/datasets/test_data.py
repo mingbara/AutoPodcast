@@ -20,7 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from autopodcast.datasets.dataset_http import DatasetError
 
-PROJECT = Path(__file__).resolve().parents[3]
+# The editable package lives under apps/backend. Test data belongs to the checkout.
+_PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+PROJECT = (
+    _PACKAGE_ROOT.parent.parent
+    if _PACKAGE_ROOT.parts[-2:] == ("apps", "backend")
+    else _PACKAGE_ROOT.parent
+)
 Language = Literal["mixed", "zh", "en"]
 Split = Literal["test", "validation", "train"]
 Review = Literal["pending_review", "approved", "rejected"]

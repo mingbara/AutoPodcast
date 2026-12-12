@@ -28,7 +28,7 @@ from autopodcast.summaries.summary_tasks import prepare
 @pytest.fixture
 def task(tmp_path: Path) -> tuple[Path, Path, str]:
     source = tmp_path / "transcript.json"
-    source.write_bytes((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    source.write_bytes((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     data = tmp_path / "data"
     result = prepare(source, data, "zh-TW")
     return source, data, result.task_id
@@ -405,7 +405,7 @@ def test_result_created_during_confirmation_prevents_launch(task: tuple[Path, Pa
 
 def test_metadata_heavy_chunk_can_reach_runner(tmp_path: Path) -> None:
     source = tmp_path / "transcript.json"
-    fixture = json.loads((Path(__file__).parent / "fixtures/transcript-v1.json").read_bytes())
+    fixture = json.loads((Path(__file__).parents[1] / "fixtures/transcript-v1.json").read_bytes())
     first = fixture["segments"][0]
     fixture["segments"] = [
         dict(first, id=f"s{i:04d}", raw_text="AI Agent" if i == 1 else "", start_ms=i, end_ms=i + 1)

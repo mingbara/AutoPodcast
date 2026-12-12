@@ -15,17 +15,17 @@
 
 ### Hybrid storage sequence
 
-[ADR-002](HYBRID_STORAGE.md) sets the order for the selected hybrid profile. C1 uses SQLAlchemy Core [metadata](../src/autopodcast/storage/catalog.py) and a [frozen initial migration](../migrations/versions/0001_catalog.py). The development group includes the database libraries for static checks and test discovery. Only the services group adds Psycopg. Neither is required by the installed local CLI. The migration runs from the source checkout with an explicit PostgreSQL connection, without ambient URL lookup or a deployment command. Use Alembic migrations to create the schema because metadata alone omits the revision update triggers.
+[ADR-002](HYBRID_STORAGE.md) sets the order for the selected hybrid profile. C1 uses SQLAlchemy Core [metadata](../apps/backend/autopodcast/storage/catalog.py) and a [frozen initial migration](../apps/backend/migrations/versions/0001_catalog.py). The development group includes the database libraries for static checks and test discovery. Only the services group adds Psycopg. Neither is required by the installed local CLI. The migration runs from the source checkout with an explicit PostgreSQL connection, without ambient URL lookup or a deployment command. Use Alembic migrations to create the schema because metadata alone omits the revision update triggers.
 
 The [isolated database test](../README.md#postgresql-catalog-tests) uses a separate Nix shell and synthetic fixtures. It requires no server deployment or existing cluster. For persistent server development use the [local Compose workflow](../README.md#local-postgresql-development). The development entry point passes an explicit socket connection to Alembic. Keep it separate from production credentials. Defer RSS, Redis, Celery, scheduling and background workers.
 
 PostgreSQL is the sole application database. C2 reads existing workspaces and uses locked, atomically replaced private files for identity mappings, consent, pending publications and withdrawals. Keep these files outside the import root. Offline reads and processing retain the existing file paths and limits. No local catalog database or direct client connection to PostgreSQL is required.
 
-The first [C2 command](../README.md#offline-publication-preview) inspects one explicit workspace under its shared lock. [Publication inspection](../src/autopodcast/episodes/publication.py) uses the same transcript receipt and summary evidence checks as local processing. Compute sizes and hashes from the bytes read during validation, including formatting. Recheck them before any future consent or transfer. Keep the local task identifier separate from future publication UUIDs.
+The first [C2 command](../README.md#offline-publication-preview) inspects one explicit workspace under its shared lock. [Publication inspection](../apps/backend/autopodcast/episodes/publication.py) uses the same transcript receipt and summary evidence checks as local processing. Compute sizes and hashes from the bytes read during validation, including formatting. Recheck them before any future consent or transfer. Keep the local task identifier separate from future publication UUIDs.
 
 The [journal](PUBLICATION.md) uses one checksummed file per registered episode and destination. No automatic repair or publication follows a missing record.
 
-C3 adds [publication receipts](../migrations/versions/0002_publications.py), a private filesystem object adapter and authenticated FastAPI routes. The database development group includes FastAPI, Uvicorn and HTTPX2 for service tests. The optional CLI sync command uses the standard HTTPS client. C4 builds the [read-only React client](PUBLICATION.md#read-only-library) separately from the local preview. Keep the two asset roots and their allowlists separate. C5 adds an [isolated TLS recovery drill](PRIVATE_DEPLOYMENT.md#reproduce-the-isolated-drill). Deployment requires a separate decision. Keep service dependencies out of the default offline path. The full phase exit gates still apply. See [hybrid verification](VERIFICATION.md#hybrid-storage-acceptance).
+C3 adds [publication receipts](../apps/backend/migrations/versions/0002_publications.py), a private filesystem object adapter and authenticated FastAPI routes. The database development group includes FastAPI, Uvicorn and HTTPX2 for service tests. The optional CLI sync command uses the standard HTTPS client. C4 builds the [read-only React client](PUBLICATION.md#read-only-library) separately from the local preview. Keep the two asset roots and their allowlists separate. C5 adds an [isolated TLS recovery drill](PRIVATE_DEPLOYMENT.md#reproduce-the-isolated-drill). Deployment requires a separate decision. Keep service dependencies out of the default offline path. The full phase exit gates still apply. See [hybrid verification](VERIFICATION.md#hybrid-storage-acceptance).
 
 Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
@@ -92,11 +92,13 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 
 ## Python package layout
 
-`src/autopodcast/cli.py` remains the `podcast-ai` entry point. The separate `preview_server.py` adapter serves the bundled `preview_assets/` on localhost and reads playback data through `episodes`. It defaults to read-only; `--import-dir` adds an explicitly enabled local audio import into a private directory, not the formal Phase 3 API. The subpackages are organized by responsibility:
+Keep the [two applications](../README.md#repository-layout) together under `apps/`. The root Python project builds the backend package directly from `apps/backend/autopodcast/`. Its sibling `migrations/` runs from the checkout. The Vite local build writes its three allowlisted files to the ignored `react_assets/` package directory. Only the reader uses `dist/reader/`. Compose lives beside its wrapper in `infrastructure/`. Use `make db-up` from the root to preserve the project name and socket setup.
+
+`apps/backend/autopodcast/cli.py` remains the `podcast-ai` entry point. The separate `preview_server.py` adapter serves the bundled `preview_assets/` on localhost and reads playback data through `episodes`. It defaults to read-only; `--import-dir` adds an explicitly enabled local audio import into a private directory, not the formal Phase 3 API. The subpackages are organized by responsibility:
 
 | Package | Owns |
 |---|---|
-| `commands` | Typer groups for summary and test-data commands |
+| `commands` | Typer groups for summary, publication and test-data commands |
 | `episodes` | Local workspace lifecycle, labels, and read-only preview data |
 | `media` | Local file ingestion and FFmpeg decoding |
 | `speech` | Transcript contract, ASR, checkpoints, and subtitle rendering |
@@ -104,13 +106,13 @@ Ignore `.env`, `.venv/`, caches, databases, model weights, audio, generated tran
 | `codex` | Supervised provider adapter, subprocess limits, and local usage receipts |
 | `exports` | Obsidian note export and export receipts |
 | `datasets` | Speech fixture management, synchronization, and evaluation |
-| `storage` | Shared atomic file publication and bounded JSON reading |
+| `storage` | Atomic files, bounded JSON, PostgreSQL catalog, private service and reader API |
 
 Use the new subpackage paths for imports. The previously documented Python imports (`audio`, `asr`, `captions`, `transcript`) and existing string-based test patch targets resolve to the same module objects via thin aliases. Other old flat imports must move to their owning subpackage. CLI commands and on-disk formats are unchanged.
 
 ### Local preview frontend
 
-The browser loads native JavaScript modules from `src/autopodcast/preview_assets/` without a framework, bundler, or runtime dependency:
+The browser loads native JavaScript modules from `apps/backend/autopodcast/preview_assets/` without a framework, bundler, or runtime dependency:
 
 | Module | Owns |
 |---|---|
@@ -146,4 +148,4 @@ The inbox recovery adapter requires exactly one retained reply in the current pl
 
 ## Deployment is a separate profile
 
-C1 includes PostgreSQL alone in [Compose](../compose.yml). Add API images at the server milestone. Production uses managed PostgreSQL with verified TLS and separate runtime and migration roles. C5 covers provider approval, private connectivity, costs and restore drills. Pin deployment images, use private networking, health checks, persistent volumes, resource limits and non-root users. The Codex worker is a restricted host service, not a reason to copy a developer's login into containers. Before production, rehearse migrations and restore DB **and files** into a clean directory, verify hashes, and document operational ownership for backups, retention, disk cleanup, auth renewal and quota waits.
+C1 includes PostgreSQL alone in [Compose](../infrastructure/compose.yml). Add API images at the server milestone. Production uses managed PostgreSQL with verified TLS and separate runtime and migration roles. C5 covers provider approval, private connectivity, costs and restore drills. Pin deployment images, use private networking, health checks, persistent volumes, resource limits and non-root users. The Codex worker is a restricted host service, not a reason to copy a developer's login into containers. Before production, rehearse migrations and restore DB **and files** into a clean directory, verify hashes, and document operational ownership for backups, retention, disk cleanup, auth renewal and quota waits.

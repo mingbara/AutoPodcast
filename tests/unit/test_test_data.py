@@ -66,6 +66,11 @@ def setup(tmp_path: Path) -> tuple[Store, Source, Selection, DownloadSettings, C
     )
 
 
+def test_dataset_root_stays_at_checkout() -> None:
+    assert PROJECT == Path(__file__).resolve().parents[2]
+    assert (PROJECT / "config/datasets.lock.json").is_file()
+
+
 def test_config_and_invalid_lock(tmp_path: Path) -> None:
     config = load_config(PROJECT)
     assert config.download.max_download_mb == 250

@@ -9,7 +9,7 @@ if [[ $1 == test-compose ]]; then
     project=${project,,}
 fi
 export DEV_SOCKET_DIR=$private/socket
-compose=(docker --context default compose --env-file /dev/null -f compose.yml -p "$project")
+compose=(docker --context default compose --env-file /dev/null -f infrastructure/compose.yml -p "$project")
 
 start() {
     # Only the checkout owner can traverse the parent. The container UID differs.
@@ -24,7 +24,7 @@ start() {
     fi
     [[ ! -L $DEV_SOCKET_DIR ]]
     "${compose[@]}" up -d --wait --wait-timeout 60
-    uv run --locked --offline --group services python migrations/dev_upgrade.py
+    uv run --locked --offline --group services python apps/backend/migrations/dev_upgrade.py
 }
 
 sql() {

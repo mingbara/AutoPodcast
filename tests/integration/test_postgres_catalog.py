@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from autopodcast.storage.catalog import episodes, summaries, transcripts
 
 pytestmark = pytest.mark.services
-MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+MIGRATIONS = Path(__file__).resolve().parents[2] / "apps/backend/migrations"
 OWNER, OTHER, EPISODE, SECOND, REV, NEXT = (UUID(int=i) for i in range(1, 7))
 KEY = {"owner_id": OWNER, "episode_id": EPISODE}
 VERSION = dict(revision_id=REV, sha256="a" * 64, size_bytes=42, schema_version="1.0")

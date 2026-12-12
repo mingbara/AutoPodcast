@@ -13,7 +13,7 @@ from autopodcast.speech.transcript import Transcript
 
 @pytest.fixture
 def transcript_data() -> dict[str, Any]:
-    path = Path(__file__).parent / "fixtures" / "transcript-v1.json"
+    path = Path(__file__).parents[1] / "fixtures" / "transcript-v1.json"
     return json.loads(path.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
 
