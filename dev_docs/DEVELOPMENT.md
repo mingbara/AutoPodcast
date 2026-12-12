@@ -4,7 +4,7 @@
 
 ## Milestones and dependency budget
 
-| Deliver in order | Language, packages, or services to introduce | Exit evidence |
+| Roadmap phase | Language, packages, or services to introduce | Exit evidence |
 |---|---|---|
 | Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
 | Phase 1: local-file CLI | Typer, Pydantic, SQLite via SQLAlchemy, Alembic for schema changes. Local filesystem for large artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
@@ -12,6 +12,12 @@
 | Phase 3: private UI | Python FastAPI; React + TypeScript + Vite, Tailwind CSS and daisyUI; pinned Node toolchain with one frontend lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
 | Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
 | Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
+
+### Hybrid storage sequence
+
+[ADR-002](HYBRID_STORAGE.md) sets the order for the selected hybrid profile. Start with C1 using SQLAlchemy and Alembic for a local SQLite catalog in a private application directory outside the import root. Keep the current file checkpoints unchanged. Prototype rescanning and compare inventory before switching list reads. Separate durable publication records from the disposable index in C2. Keep the existing workspace reader available for rollback.
+
+C3 introduces PostgreSQL, private object storage and an authenticated FastAPI adapter together in isolation. C4 adds a read-only client. These slices may precede RSS, Redis and Celery. C5 requires a separate deployment decision. Keep service dependencies out of the default offline path. The full phase exit gates still apply. See [hybrid verification](VERIFICATION.md#hybrid-storage-acceptance).
 
 Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 

@@ -6,6 +6,8 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
+**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** Start C1 with a rebuildable local SQLite inventory and comparison report. Preserve existing workspace reads until parity is measured. Later stages add versioned consent, private publication of selected transcripts and validated summaries, then read-only access from other devices. No storage provider, budget, deployment or transfer has been authorized.
+
 ## Completed milestones
 
 - **Development bootstrap** (`7aa414f`): pinned Nix shell and Python dependencies, FFmpeg/ffprobe, Ruff, mypy, pytest, CI workflow, CLI `version` command and synthetic audio smoke test. Setup and contribution rules are documented.
@@ -25,6 +27,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**Hybrid architecture decision (documentation only).** Aligned the roadmap, development sequence and [future verification gates](VERIFICATION.md#hybrid-storage-acceptance). Checked relative links, the existing workspace identity fields, the 256-entry preview scan limit and the distinction between storage consent and supervised Codex calls. No runtime changes, database migrations, service deployments or uploads. No automated application tests ran. C1–C5 and the existing phase exit gates remain open.
+
+### Previous React CLI default
 
 **Local preview documentation.** Updated `AGENTS.md` and `dev_docs/DEVELOPMENT.md` to describe the existing React frontend and native fallback. Checked the frontend path, package manifest and spec §10. No code changed or tests ran. Formal private deployment remains open.
 

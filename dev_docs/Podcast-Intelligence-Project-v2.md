@@ -6,7 +6,7 @@
 
 建立個人使用的 Podcast 知識管理系統，從 RSS 或本地音訊取得內容，使用本地 ASR 辨識中英混合語音，透過現有 ChatGPT 訂閱生成摘要，保存可追溯的逐字稿及 Obsidian 筆記。不得預設產生額外 AI API 費用。
 
-MVP：本地音訊與 RSS 匯入、逐字稿、Codex CLI 自動摘要、JSON 驗證、Markdown 匯出、任務紀錄。第二階段：Web UI、自動排程、講者辨識。第三階段：跨集搜尋、RAG、選用本地模型。
+MVP 聚焦本地音訊匯入、逐字稿、Codex CLI 摘要、JSON 驗證、Markdown 匯出與任務紀錄。後續依 §17 分階段加入混合儲存與跨裝置查閱。RSS、自動排程、講者辨識、跨集搜尋及 RAG 分別驗收。
 
 非目標：繞過付費 Podcast、逆向 ChatGPT 私有 API、共享帳號憑證、無限制雲端推理、公開多人 SaaS。
 
@@ -21,9 +21,13 @@ MVP：本地音訊與 RSS 匯入、逐字稿、Codex CLI 自動摘要、JSON 驗
 | ollama | 本地 HTTP API | 選用 | 硬體與電力成本 |
 | openai_api | 官方 API | 停用 | 獨立計費，須明確授權 |
 
+本節的雲端授權只涵蓋指定摘要請求。§3 的私人儲存發布必須另行授權。
+
 禁止逆向 API、提取 session token、繞過額度、自動購買 credits 或自動切換付費 API。預設 `ALLOW_PAID_API=false`、`ALLOW_CLOUD_EXPORT=false`；使用者確認雲端傳輸後可針對指定 RSS 或集數持久授權。未授權則等待，不傳送資料。額度不足保留 checkpoint，等待恢復。Codex 不可用時提供人工交接或使用者選定的 Ollama 備援，不靜默切換。
 
 ## 3. 系統架構
+
+已選定[方案 C（ADR-002）](HYBRID_STORAGE.md)。以下是目標架構。首版由單一本機發布端向私有雲端發布指定成品，其他裝置唯讀。現有 localhost 預覽不對外開放。RSS、背景工作與 RAG 另行交付。
 
 ```mermaid
 flowchart TD
@@ -41,10 +45,15 @@ flowchart TD
   G --> K[Optional Ollama / paid API]
   K --> L[Schema and evidence validation]
   J --> L
-  L --> M[PostgreSQL + file storage]
-  M --> N[FastAPI] --> R[React Dashboard]
+  E --> M[本機工作區]
+  L --> M
+  M --> X[SQLite 單集索引]
   M --> O[Obsidian Export]
-  M --> P[Optional pgvector RAG]
+  M --> U[獨立發布授權]
+  U --> N[私有 FastAPI]
+  N --> S[PostgreSQL 與私有物件儲存]
+  R[已登入的 React 閱讀端] --> N
+  S --> P[Optional pgvector RAG]
 ```
 
 採 Modular Monolith：單一 Python codebase，API、scheduler 和 workers 分開執行。MVP CLI 不需要 Redis、Web 或向量資料庫；進階版本才引入。
@@ -54,7 +63,8 @@ flowchart TD
 | CLI | Python / Typer | 處理、匯出、匯入、重試 |
 | Backend | FastAPI / Pydantic | REST API、資料驗證 |
 | Frontend | React / TypeScript / Vite；Tailwind CSS / daisyUI | 管理、閱讀、播放 |
-| Database | SQLite（CLI）或 PostgreSQL（Server） | metadata、任務、版本 |
+| Database | 本機 SQLite、雲端 PostgreSQL | 本機單集索引、雲端已發布版本與摘要投影 |
+| Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
 | ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
@@ -291,6 +301,8 @@ class CodexProvider:
 
 ## 7. 資料庫設計
 
+下表是各階段的邏輯資料模型，不要求把所有欄位複製到雲端。[ADR-002](HYBRID_STORAGE.md) 定義本機與雲端的資料邊界。首版本機 SQLite 索引可重建，發布身分與授權另行持久保存。雲端 PostgreSQL 只保存獲准的單集資訊、版本、物件對應、摘要投影、發布與撤回紀錄。逐字稿分段全文索引延後。
+
 | Table | 主要欄位與限制 |
 |---|---|
 | podcasts | id, title, rss_url UNIQUE, etag, last_modified, enabled |
@@ -306,7 +318,7 @@ class CodexProvider:
 | exports | id, summary_id FK, target, path, content_hash, status |
 | embeddings | transcript_id FK, chunk_id, segment_ids, model_version, vector |
 
-保存 UTC timestamps；顯示使用者時區。SQLAlchemy + Alembic 管理 migration。音訊及大檔使用 filesystem，資料庫保存 metadata、hash 與路徑。刪除 episode 須有明確 cascade / GC 策略，不誤刪共享音訊。
+保存 UTC timestamps；顯示使用者時區。SQLAlchemy + Alembic 管理 migration。本機音訊及大檔使用 filesystem，雲端成品使用私有物件儲存。資料庫保存對應範圍的 metadata、hash 與路徑或物件鍵。刪除 episode 須有明確 cascade / GC 策略，不誤刪共享音訊。
 
 ## 8. 任務狀態與恢復
 
@@ -322,6 +334,8 @@ DISCOVERED -> QUEUED -> DOWNLOADING -> PREPROCESSING
 任何階段可 FAILED_RETRYABLE、FAILED_PERMANENT、CANCELLED；人工狀態另有 WAITING_FOR_QUOTA、INVALID_RESPONSE。下載、ASR、摘要、匯出獨立 checkpoint，重試不重做已成功且 hash 相同的階段。Celery 以 stage + input hash + config version 做 idempotency key；工作 lease、heartbeat、timeout 防止卡死。指數退避加 jitter，最多 3 次自動重試；格式錯誤不盲目重試。人工上傳等待無限期或使用者取消。GPU worker concurrency=1，ASR 和 LLM 不同時載入，除非 benchmark 證明可行。
 
 ## 9. REST API 與 CLI 契約
+
+下表為長期功能清單。方案 C 首版遠端閱讀角色只可查閱已發布的單集、版本、逐字稿及摘要，不開放遠端音訊、原始工作區、匯入、處理或重試。發布裝置另有受限的發布、查詢結果與撤回權限。
 
 | Method | Endpoint | 說明 |
 |---|---|---|
@@ -423,7 +437,9 @@ podcast-intelligence/
 
 `sudo nixos-rebuild switch`（flake 使用對應系統配置）。此配置是起點，GPU 驅動與 Docker GPU passthrough 視實際 Nixpkgs 及 GPU 而定。
 
-目標 compose services：frontend、api、worker-general、worker-asr、scheduler、postgres、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。開發前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
+方案 C 的私有服務只部署閱讀端、API、PostgreSQL 和私有物件儲存或其連線設定。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
+
+目標 compose services：frontend、api、worker-general、worker-asr、scheduler、postgres、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
 
 ```dotenv
 SUMMARY_PROVIDER=codex
@@ -496,6 +512,16 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 
 Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
 
+### 方案 C 分階段交付（ADR-002）
+
+[混合儲存計畫](HYBRID_STORAGE.md) 採用以下順序。C1、C2 屬於本機持久化工作。C3、C4 提前交付部分 Phase 2 資料庫及 Phase 3 私有閱讀功能，不以 RSS 或常駐工作者為前置條件。C5 為私有發布上線門檻。各原有階段仍須分別驗收。
+
+- [ ] C1 建立可重建的本機單集索引，支援既有工作區與分頁。
+- [ ] C2 建立版本關聯、發布清單、獨立授權和撤回紀錄。
+- [ ] C3 在隔離服務驗證私有發布、狀態核對與撤回。
+- [ ] C4 驗證跨裝置唯讀查閱及精確版本引用。
+- [ ] C5 完成費用、保留政策、權限、備份與還原驗收，再核准私有部署。
+
 ### Future feature — manual audio URL import
 
 - [ ] 直接匯入使用者手動提供的單集 HTTPS 音檔網址。已列入計畫，暫不實作；目前仍由使用者提供本機音檔。
@@ -555,6 +581,8 @@ Exit gate：搜尋及引用正確、重啟後恢復任務、備份可還原。
 | 不存在 segment / quote | 驗證失敗或需人工覆核 |
 | 缺 chunk | partial，不標示完成 |
 | Codex 登入失效 | WAITING_FOR_AUTH，重新登入後續跑 |
+| 私有儲存未授權 | 不向儲存服務傳送任何資料，含中繼資料與雜湊 |
+| 私有發布中斷、撤回或還原 | 不顯示部分版本，不重複發布，不復活已撤回內容。詳見[驗收矩陣](VERIFICATION.md#hybrid-storage-acceptance) |
 | Codex 雲端授權未開啟 | 不啟動 CLI，不傳送逐字稿 |
 | Codex timeout / kill | 終止程序群組，保留已完成 chunk |
 | Codex 額度不足 | 等待，不啟用付費 API |
@@ -578,7 +606,7 @@ Exit gate：搜尋及引用正確、重啟後恢復任務、備份可還原。
 | RSS 來源無音訊 | 手動上傳，明示限制 |
 | 本地磁碟/資料遺失 | quota、backup、restore test |
 
-尚未確認：實際 GPU/RAM、Podcast 來源、初始集數、是否需要完全無人值守、是否允許逐字稿上傳 ChatGPT、Obsidian Vault 實際掛載位置。本文以個人私有 Server、零額外 API 費用為假設；技術棧可調整，尚未執行安裝或部署。
+尚未確認：實際 GPU/RAM、Podcast 來源、初始集數、是否需要完全無人值守、是否允許逐字稿上傳 ChatGPT、Obsidian Vault 實際掛載位置。已選擇本機處理與私人雲端查閱。額外 AI API 預設停用，雲端基礎設施費用另行核准。供應商、區域和保留政策待定。
 
 ## 20. 參考文件
 

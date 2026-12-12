@@ -2,6 +2,8 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
+[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. Processing stays on the local computer. A future private service will let you read selected transcripts and validated summaries on other devices. The local catalog database, publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
+
 ## Setup (Linux / Nix)
 
 Requires Nix with `nix-command` and `flakes` enabled, plus access to Nix and Python package sources for initial installation. The flake defines x86_64-linux and aarch64-linux shells; only x86_64-linux has been tested so far. In a fresh checkout:
