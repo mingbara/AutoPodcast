@@ -26,6 +26,8 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**Local preview documentation.** Updated `AGENTS.md` and `dev_docs/DEVELOPMENT.md` to describe the existing React frontend and native fallback. Checked the frontend path, package manifest and spec §10. No code changed or tests ran. Formal private deployment remains open.
+
 **Local preview — React CLI default.** The CLI opens React with all three nonempty assets, otherwise native JavaScript for a missing or empty bundle. `--native` skips bundle loading and `--react` requires the bundle. Combining both fails before startup. Python callers retain their native default. The HTTP boundary, disk formats and opt-in controls for upload, transcription and cloud sends are unchanged.
 
 - Independent review identified two documentation gaps. The README now distinguishes the library from the native transcription list and the verification plan explicitly selects `--native` for native regressions. Re-review cleared both.

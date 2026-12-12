@@ -28,7 +28,7 @@ Before starting any UI/UX design, frontend implementation, component development
 - `.agents/skills/frontend-design/SKILL.md`
 - `.agents/skills/ui-ux-pro-max/SKILL.md`
 
-The planned web stack is React + TypeScript + Vite. These standards apply to it:
+The local preview frontend in `apps/web/` uses React, TypeScript and Vite. Follow these standards when working on it.
 
 - Prefer semantic HTML and daisyUI components.
 - Use Tailwind CSS for layout and customization.

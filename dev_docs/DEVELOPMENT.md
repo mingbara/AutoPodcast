@@ -19,7 +19,7 @@ Do not require Node, Redis, Postgres, containers, GPU drivers, model weights, or
 
 Before UI design, implementation, refactoring, or review, read all three skills listed in the project-wide [UI/UX development rules](../AGENTS.md#uiux-development-rules). Keep a local copy of each skill under `.agents/skills/` in each checkout where you work on the UI. Git ignores `.agents/`.
 
-Apply the skills' semantic HTML, accessibility, responsive design, and verification guidance to both the native JavaScript preview and the planned React frontend. Use daisyUI for common controls and Tailwind CSS for layout in React; use Base UI only when native controls and straightforward React logic are insufficient. These choices do not add dependencies to the existing preview.
+Apply the skills' semantic HTML, accessibility, responsive design, and verification guidance to both the React frontend in `apps/web/` and the native JavaScript fallback. In React, use daisyUI for common controls and Tailwind CSS for layout. Use Base UI only when native controls and straightforward React logic are insufficient. Keep the native preview free of React dependencies.
 
 ### React migration
 
