@@ -43,7 +43,7 @@ uv run --locked --offline podcast-ai episode resume ./data/episode-01 --prepare-
 
 ### Local browser design preview
 
-The default preview uses native JavaScript served by Python and needs no Node toolchain to run. The opt-in [React library](#opt-in-react-library) also supports local import, transcription, supervised summaries, usage receipts, and Markdown download. Both previews support offline recovery of an eligible retained reply.
+The preview opens the [React library](#react-library) when its HTML, JavaScript and CSS files are present and nonempty. If any are missing or empty, it opens the native JavaScript preview. Use `--native` to skip React entirely or `--react` to require the bundle. The two options are mutually exclusive. Both interfaces support local import, transcription, supervised summaries, usage receipts, Markdown download and offline recovery. Neither requires Node at runtime.
 
 ```bash
 podcast-ai episode preview ./data/episode-01 --port 0
@@ -51,7 +51,7 @@ podcast-ai episode preview ./data/episode-01 --port 0
 
 Open the full URL printed in the terminal. Pass additional completed workspace paths to show them in the episode list. The preview defaults to read-only and supports local WAV and MP3. It binds to `127.0.0.1` and uses an unguessable URL; treat the full URL as private. Do not expose it through a proxy or port forward. `Ctrl+C` closes the preview. It loads no remote assets, launches no ASR or Codex, and does not write notes.
 
-### Opt-in React library
+### React library
 
 With Node 24.20.0 and npm 11.19.0 available, build once from the repo root (the first dependency install may need network access):
 
@@ -61,7 +61,7 @@ npm --prefix apps/web run build
 ```
 
 ```sh
-uv run --locked --offline podcast-ai episode preview --react --import-dir ./data/imports --port 0
+uv run --locked --offline podcast-ai episode preview --import-dir ./data/imports --port 0
 ```
 
 Use your existing private import directory, or pass completed workspace paths for playback without enabling upload. With `--import-dir`, choose **匯入本機** to save a WAV or MP3 without starting transcription. To enable **開始轉錄** and **繼續轉錄**, add `--model-dir /path/to/provisioned-xasr-model` and use the installed `sherpa` extra as in the command below. **暫停轉錄** waits for the current audio window. Once the transcript is saved, open **查看逐字稿** to read it and see which subtitle downloads are available, or use **下載 JSON** directly. The library finds saved imports without re-upload. **重新整理** rechecks saved state; it does not resend operations.
@@ -86,7 +86,7 @@ uv run --locked --offline --extra sherpa podcast-ai episode preview \
   --import-dir ./data/imports --model-dir /path/to/provisioned-xasr-model --port 0
 ```
 
-The **本機轉錄** list shows existing imports after restart, so re-upload is unnecessary. Choose **開始轉錄**, then **暫停轉錄** or **繼續轉錄** as needed. Pause takes effect at a decode window boundary; saved windows can be reused. The preview runs one active transcription at a time, with no durable background queue or percentage estimate. **查看逐字稿** and download links appear when local files are saved (only successfully written subtitle formats are offered). Browser transcription is for trusted local media; it reuses the existing decoder and does not add an OS sandbox. The stop request and normal server shutdown wait for the current local call to return.
+After restart, open an existing import in the React library or find it in the native **本機轉錄** list. You do not need to upload it again. Choose **開始轉錄**, then **暫停轉錄** or **繼續轉錄** as needed. Pause takes effect at a decode window boundary; saved windows can be reused. The preview runs one active transcription at a time, with no durable background queue or percentage estimate. **查看逐字稿** and download links appear when local files are saved (only successfully written subtitle formats are offered). Browser transcription is for trusted local media; it reuses the existing decoder and does not add an OS sandbox. The stop request and normal server shutdown wait for the current local call to return.
 
 Imported workspaces use X-ASR and summary language `zh-TW`. Open **摘要與筆記** after transcription. If the workspace already has a validated summary, this opens it with audio citations and offers the Obsidian-compatible Markdown download directly in the browser. Downloads do not write to a vault.
 

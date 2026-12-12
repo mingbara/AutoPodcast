@@ -240,11 +240,17 @@ def episode_preview_command(
     ] = False,
     react_ui: Annotated[
         bool,
-        typer.Option("--react", help="Open the opt-in React library and read-only episode view."),
+        typer.Option("--react", help="Require the React library and fail if assets are missing."),
+    ] = False,
+    native_ui: Annotated[
+        bool,
+        typer.Option("--native", help="Open the native JavaScript preview without React."),
     ] = False,
 ) -> None:
-    """Show selected episodes and optionally import and transcribe local audio."""
+    """Preview episodes using React when bundled, otherwise native JavaScript."""
     try:
+        if react_ui and native_ui:
+            raise EpisodeError("Choose either --react or --native")
         if codex and import_dir is None:
             raise EpisodeError("Browser Codex requires --import-dir")
         if model_dir is not None and (import_dir is None or not model_dir.is_dir()):
@@ -262,7 +268,7 @@ def episode_preview_command(
             backend=local_backend if model_dir is not None else None,
             summary_runner=LocalCodex() if codex else None,
             summary_usage_events=codex,
-            react_ui=react_ui,
+            react_ui=react_ui if react_ui or native_ui else None,
         )
     except KeyboardInterrupt:
         return

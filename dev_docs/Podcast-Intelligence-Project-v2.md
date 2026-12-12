@@ -359,7 +359,7 @@ podcast-ai jobs retry job_001
 
 ## 10. Web UI
 
-正式 Web UI 採 React + TypeScript + Vite，優先用原生 HTML 語意與 daisyUI 元件，版面用 Tailwind CSS；只有複雜互動確有需要時才引入 Base UI。localhost 預覽預設仍是原生 JavaScript；可用 `--react` 開啟單集庫；沿用 `--import-dir` 與 `--model-dir` 分別啟用本機匯入與轉錄。React 靜態檔需先建置，但兩種預覽執行時都不需 Node。遷移順序見 [Phase 3](#phase-3--web-ui)。
+正式 Web UI 採 React + TypeScript + Vite，優先用原生 HTML 語意與 daisyUI 元件，版面用 Tailwind CSS；只有複雜互動確有需要時才引入 Base UI。localhost 預覽 CLI 在 React 的 HTML、JavaScript 和 CSS 三個檔案齊全且非空時預設開啟 React 單集庫。若有缺檔或空檔，改用原生 JavaScript。可用 `--native` 直接開啟原生預覽，或用 `--react` 要求 React 資產齊全，兩者不可並用。沿用 `--import-dir` 與 `--model-dir` 分別啟用本機匯入與轉錄。React 靜態檔需先建置，但兩種預覽執行時都不需 Node。遷移順序見 [Phase 3](#phase-3--web-ui)。
 
 Dashboard：待處理、失敗、等待授權／登入／額度、完成集數；不以虛構百分比呈現無法測量的進度。Library：訂閱、集數、語言、日期、搜尋。Episode detail：音訊播放器、逐字稿、章節、摘要、版本及引用跳轉。Summary inbox：Codex 自動處理狀態、重新登入提示、額度等待、手動備援下載 package、複製 prompt、上傳 JSON、查看驗證錯誤、重新提交。Settings：模型、語言、匯出路徑、資源限制、雲端授權。Logs：stage、最近錯誤及 retry；不得顯示 secret。
 

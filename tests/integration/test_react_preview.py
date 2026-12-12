@@ -1,4 +1,4 @@
-"""React assets are opt-in and share the existing private HTTP boundary."""
+"""Preview entry selection and the shared private HTTP boundary."""
 
 from http.client import HTTPConnection
 from pathlib import Path
@@ -24,8 +24,54 @@ def test_unbuilt_react_preview_explains_startup_failure(
 
 
 @pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize(
+    ("flags", "bundle", "expected"),
+    [
+        ([], "complete", "react"),
+        ([], "absent", "native"),
+        ([], "partial", "native"),
+        ([], "empty", "native"),
+        (["--native"], "complete", "native"),
+        (["--react"], "complete", "react"),
+        (["--react"], "partial", "missing"),
+        (["--react"], "empty", "missing"),
+        (["--react", "--native"], "complete", "conflict"),
+    ],
+)
+def test_cli_selects_preview_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], bundle: str, expected: str
+) -> None:
+    root = tmp_path / "react_assets"
+    if bundle != "absent":
+        (root / "assets").mkdir(parents=True)
+        (root / "index.html").write_bytes(b"html")
+        (root / "assets/index.js").write_bytes(b"js")
+        if bundle != "partial":
+            (root / "assets/index.css").write_bytes(b"" if bundle == "empty" else b"css")
+    monkeypatch.setattr(preview_server, "files", lambda _: tmp_path)
+    starts: list[bool] = []
+
+    def capture(server: preview_server.PreviewServer) -> None:
+        starts.append(bool(server.react_assets))
+
+    monkeypatch.setattr(preview_server.PreviewServer, "serve_forever", capture)
+    result = CliRunner().invoke(
+        app, ["episode", "preview", "--port", "0", "--import-dir", str(tmp_path), *flags]
+    )
+    if expected in {"missing", "conflict"}:
+        assert result.exit_code == 1 and not starts and "Open http" not in result.output
+        assert (
+            "Choose either" if expected == "conflict" else "React assets are missing"
+        ) in result.stderr
+    else:
+        assert result.exit_code == 0, result.output
+        assert starts == [expected == "react"]
+        assert ("/react/" in result.stdout) == (expected == "react")
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
 @pytest.mark.parametrize("react_ui", [True, False])
-def test_react_routes_are_exact_and_disabled_by_default(
+def test_explicit_preview_modes_keep_exact_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, react_ui: bool
 ) -> None:
     resources = tmp_path / "package"

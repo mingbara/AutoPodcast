@@ -60,17 +60,22 @@ _REACT_ASSETS = {
 }
 
 
-def _react_bundle() -> dict[str, tuple[bytes, str]]:
+def _react_bundle(*, required: bool) -> dict[str, tuple[bytes, str]]:
     root = files("autopodcast").joinpath("react_assets")
     try:
-        return {
+        assets = {
             route: (root.joinpath(*name.split("/")).read_bytes(), kind)
             for route, (name, kind) in _REACT_ASSETS.items()
         }
     except FileNotFoundError:
+        assets = {}
+    if assets and all(content for content, _ in assets.values()):
+        return assets
+    if required:
         raise EpisodeError(
-            "React assets are missing; build the frontend before using --react"
-        ) from None
+            "React assets are missing or empty. Build the frontend before using --react"
+        )
+    return {}
 
 
 def _media_type(audio: BinaryIO) -> str | None:
@@ -123,11 +128,11 @@ class PreviewServer(ThreadingHTTPServer):
         backend: BackendFactory | None = None,
         summary_runner: Runner | None = None,
         summary_usage_events: bool = False,
-        react_ui: bool = False,
+        react_ui: bool | None = False,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
             raise EpisodeError("Select up to 12 completed workspaces or provide --import-dir")
-        self.react_assets = _react_bundle() if react_ui else {}
+        self.react_assets = {} if react_ui is False else _react_bundle(required=react_ui is True)
         self.inbox = None if import_dir is None else ImportInbox(import_dir)
         self.jobs = None if self.inbox is None else PreviewJobs(self.inbox, backend)
         self.recovery = None if self.inbox is None else PreviewRecovery(self.inbox)
@@ -642,7 +647,7 @@ def serve_preview(
     backend: BackendFactory | None = None,
     summary_runner: Runner | None = None,
     summary_usage_events: bool = False,
-    react_ui: bool = False,
+    react_ui: bool | None = False,
 ) -> None:
     with PreviewServer(
         workspaces,
