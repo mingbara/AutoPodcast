@@ -47,7 +47,8 @@ flowchart TD
   J --> L
   E --> M[本機工作區]
   L --> M
-  M --> X[SQLite 單集索引]
+  M --> X[本機 CLI 與預覽]
+  U <--> T[本機發布與撤回紀錄檔]
   M --> O[Obsidian Export]
   M --> U[獨立發布授權]
   U --> N[私有 FastAPI]
@@ -63,7 +64,7 @@ flowchart TD
 | CLI | Python / Typer | 處理、匯出、匯入、重試 |
 | Backend | FastAPI / Pydantic | REST API、資料驗證 |
 | Frontend | React / TypeScript / Vite；Tailwind CSS / daisyUI | 管理、閱讀、播放 |
-| Database | 本機 SQLite、雲端 PostgreSQL | 本機單集索引、雲端已發布版本與摘要投影 |
+| Database | PostgreSQL（唯一應用程式資料庫） | 已發布單集、版本、摘要投影及查詢 |
 | Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
 | Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
@@ -301,7 +302,7 @@ class CodexProvider:
 
 ## 7. 資料庫設計
 
-下表是各階段的邏輯資料模型，不要求把所有欄位複製到雲端。[ADR-002](HYBRID_STORAGE.md) 定義本機與雲端的資料邊界。首版本機 SQLite 索引可重建，發布身分與授權另行持久保存。雲端 PostgreSQL 只保存獲准的單集資訊、版本、物件對應、摘要投影、發布與撤回紀錄。逐字稿分段全文索引延後。
+下表是各階段的邏輯資料模型，不要求把所有欄位複製到雲端。[ADR-002](HYBRID_STORAGE.md) 定義本機與雲端的資料邊界。本機直接讀取工作區。發布身分、授權、待同步與撤回狀態另存於私有檔案。雲端 PostgreSQL 只保存獲准的單集資訊、版本、物件對應、摘要投影、發布與撤回紀錄。逐字稿分段全文索引延後。
 
 | Table | 主要欄位與限制 |
 |---|---|
@@ -514,13 +515,12 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 
 ### 方案 C 分階段交付（ADR-002）
 
-[混合儲存計畫](HYBRID_STORAGE.md) 採用以下順序。優先驗證 PostgreSQL 的單集及版本模型，再建立本機索引和發布授權。C3、C4 接續整合私有發布及閱讀。RSS、排程和背景工作繼續延後。C5 為私有發布上線門檻。各原有階段仍須分別驗收。
+[混合儲存計畫](HYBRID_STORAGE.md) 採用以下順序。優先驗證 PostgreSQL 的單集及版本模型，再整合既有工作區和發布授權。C3、C4 接續整合私有發布及閱讀。RSS、排程和背景工作繼續延後。C5 為私有發布上線門檻。各原有階段仍須分別驗收。
 
-- [ ] C1a 在隔離 PostgreSQL 驗證單集、逐字稿與摘要版本的初始遷移、約束及回滾。
-- [ ] C1b 建立可重建的本機單集索引，支援既有工作區與分頁。
-- [ ] C2 建立版本關聯、發布清單、獨立授權和撤回紀錄。
+- [ ] C1 在隔離 PostgreSQL 驗證單集、逐字稿與摘要版本的初始遷移、約束及回滾。
+- [ ] C2 整合既有工作區，建立版本關聯、發布清單、獨立授權和可恢復的本機撤回紀錄。
 - [ ] C3 在隔離服務驗證私有發布、狀態核對與撤回。
-- [ ] C4 驗證跨裝置唯讀查閱及精確版本引用。
+- [ ] C4 驗證已發布單集的跨裝置唯讀查閱、分頁、標題與節目搜尋及精確版本引用。
 - [ ] C5 完成費用、保留政策、權限、備份與還原驗收，再核准私有部署。
 
 ### Future feature — manual audio URL import
@@ -532,7 +532,7 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 
 依目前優先順序，RSS 與背景處理保留為未來工作。
 
-- [ ] 沿用 C1a 的 PostgreSQL 基礎，新增 RSS 訂閱與背景任務專用資料表、遷移及存取邏輯。
+- [ ] 沿用 C1 的 PostgreSQL 基礎，新增 RSS 訂閱與背景任務專用資料表、遷移及存取邏輯。
 - [ ] RSS parser、GUID 去重、安全下載。
 - [ ] Celery/Redis、scheduler、重試、checkpoint。
 - [ ] 故障注入、磁碟限制、job logs。

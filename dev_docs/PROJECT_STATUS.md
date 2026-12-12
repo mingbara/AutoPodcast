@@ -6,7 +6,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** Start C1a with PostgreSQL episode and revision constraints and migration tests in isolation. Follow with the C1b rebuildable local SQLite inventory and comparison report. RSS, scheduling and background workers remain deferred. Preserve existing workspace reads until parity is measured. Later stages add versioned consent, private publication of selected transcripts and validated summaries, then read-only access from other devices. No storage provider, budget, deployment or transfer has been authorized.
+**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 tests PostgreSQL as the sole application database with synthetic episode and revision data. C2 integrates existing local workspaces and file-based publication records. C3 adds private publication. C4 covers authenticated reading and catalog search. C5 covers deployment readiness. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
 ## Completed milestones
 
@@ -28,7 +28,11 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
-**PostgreSQL priority update (documentation only).** Checked C1a and C1b ordering across ADR-002, the roadmap, development guide, verification plan and README. Verified relative links and the existing services marker. No code, migrations or infrastructure changed. Application and PostgreSQL tests were not run. Both milestones remain open.
+**Single application database decision (documentation only).** Retired the planned SQLite catalog. Local processing and offline reads retain their existing file-based behavior and preview scan limit. Checked both architecture diagrams, C1–C5 ordering, relative links and the preview limit against source. Application and database tests were not run. No software, migrations or infrastructure changed. All five stages remain open.
+
+### Previous PostgreSQL priority decision (superseded)
+
+**PostgreSQL priority update (documentation only).** Checked C1a and C1b ordering across ADR-002, the roadmap, development guide, verification plan and README. Verified relative links and the existing services marker. No code, migrations or infrastructure changed. Application and PostgreSQL tests were not run. The two-part milestone was later replaced by C1 above.
 
 ### Previous hybrid architecture decision
 
