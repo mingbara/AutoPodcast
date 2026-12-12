@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. Processing stays on the local computer. A future private service will let you read selected transcripts and validated summaries on other devices. The local catalog database, publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
+[Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the selected next architecture. The next milestone is an isolated PostgreSQL schema and migration test, followed by the offline SQLite catalog. RSS and background workers remain deferred. Local processing will continue to work without a database server. A future private service will let you read selected transcripts and validated summaries on other devices. The local catalog database, publication service and remote reader are **not implemented**. Codex approval does not authorize storage uploads.
 
 ## Setup (Linux / Nix)
 
