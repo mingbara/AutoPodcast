@@ -1,0 +1,149 @@
+"""One supervised Gateway request under the existing episode workspace lock."""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from time import monotonic_ns
+
+import httpx2
+
+from autopodcast.episodes.episode import episode_summary_target
+from autopodcast.episodes.summary_plan import supervised_plan
+from autopodcast.providers.base import SummaryRequest
+from autopodcast.providers.gateway import (
+    GatewayError,
+    GatewayProvider,
+    GatewayResponse,
+    GatewayScope,
+    GatewaySettings,
+)
+from autopodcast.providers.gateway_usage import MODEL_PATTERN, GatewayReceipt, Stage
+from autopodcast.providers.requests import direct_request, map_request, reduce_request
+from autopodcast.storage.artifacts import publish_new_file, replace_local_file
+from autopodcast.summaries.direct import direct_import, prepare_direct_snapshot
+from autopodcast.summaries.map_reduce import (
+    map_import,
+    prepare_map_snapshot,
+    prepare_reduce_snapshot,
+    reduce_import,
+)
+from autopodcast.summaries.summary import SummaryError
+from autopodcast.summaries.summary_tasks import _safe_dir
+
+type Target = tuple[str, Path, Path]
+
+
+@dataclass(frozen=True)
+class GatewayApproval:
+    task_id: str
+    stage: Stage
+    chunk: str | None
+    scope: GatewayScope
+
+
+def _snapshot(
+    target: Target, stage: Stage, chunk: str | None
+) -> tuple[SummaryRequest, dict[str, bytes]]:
+    if stage == "direct":
+        _, files = prepare_direct_snapshot(*target)
+        return direct_request(files), files
+    if stage == "reduce":
+        _, files = prepare_reduce_snapshot(*target)
+        return reduce_request(files), files
+    if chunk is None:
+        raise SummaryError("Missing map chunk")
+    _, files = prepare_map_snapshot(*target, chunk, create=True)
+    return map_request(
+        files["manifest.json"],
+        files["transcript.jsonl"],
+        files["prompt.md"],
+        files["summary.schema.json"],
+    ), files
+
+
+def _finish(
+    task: Path,
+    receipt: GatewayReceipt,
+    started: int,
+    result: GatewayResponse | None,
+    key: str,
+) -> None:
+    model = result.reported_model if result else None
+    if not model or key in model or not re.fullmatch(MODEL_PATTERN, model):
+        model = None
+    finished = receipt.model_copy(
+        update={
+            "state": "response_received" if result else "delivery_unknown",
+            "duration_ms": (monotonic_ns() - started) // 1_000_000,
+            "reported_model": model,
+            "tokens": result.tokens if result else None,
+        }
+    )
+    directory = task / "gateway-usage"
+    _safe_dir(directory)
+    replace_local_file(directory / receipt.filename, finished.model_dump_json().encode())
+
+
+def run_gateway_next(
+    workspace: Path,
+    settings: GatewaySettings,
+    transport: httpx2.BaseTransport,
+    *,
+    confirm: Callable[[GatewayApproval], bool],
+) -> Path:
+    """Select and validate one step. The caller must verify billing and route eligibility."""
+    with episode_summary_target(workspace) as target:
+        plan = supervised_plan(*target, allow_direct=True)
+        stage = plan["next"]
+        if stage not in ("direct", "map", "reduce"):
+            raise SummaryError(f"Gateway dispatch blocked: {stage}")
+        chunk = plan.get("chunk")
+        task = target[2] / "summary-tasks" / target[0]
+        request, files = _snapshot(target, stage, chunk)
+        receipt: GatewayReceipt | None = None
+        started = 0
+
+        def approve(scope: GatewayScope) -> bool:
+            nonlocal receipt, started
+            if confirm(GatewayApproval(target[0], stage, chunk, scope)) is not True:
+                return False
+            if (
+                supervised_plan(*target, allow_direct=True) != plan
+                or _snapshot(target, stage, chunk)[1] != files
+            ):
+                raise SummaryError("Summary inputs changed during Gateway confirmation")
+            record = GatewayReceipt(
+                task_id=target[0],
+                stage=stage,
+                chunk=chunk,
+                requested_model=scope.model,
+                response_format=scope.response_format,
+                body_sha256=scope.body_sha256,
+            )
+            directory = task / "gateway-usage"
+            directory.mkdir(mode=0o700, exist_ok=True)
+            _safe_dir(directory)
+            publish_new_file(directory / record.filename, record.model_dump_json().encode())
+            receipt = record
+            started = monotonic_ns()
+            return True
+
+        provider = GatewayProvider(transport, confirm=approve)
+        try:
+            result = provider.execute(request.prompt, request.schema, settings)
+        except GatewayError:
+            if receipt is not None:
+                _finish(task, receipt, started, None, settings.api_key)
+            raise
+        assert receipt is not None
+        suffix = f"-{chunk}" if chunk else ""
+        saved = task / f"gateway-{stage}-response{suffix}.json"
+        publish_new_file(saved, result.response)
+        _finish(task, receipt, started, result, settings.api_key)
+        if stage == "direct":
+            return direct_import(*target, saved, sent_files=files)
+        if stage == "reduce":
+            return reduce_import(*target, saved, sent_files=files)
+        assert chunk is not None
+        return map_import(*target, chunk, saved)

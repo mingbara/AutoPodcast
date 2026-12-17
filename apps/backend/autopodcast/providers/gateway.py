@@ -7,19 +7,20 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from hashlib import sha256
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Literal
 
 import httpx2
 from pydantic import BaseModel, Field, RootModel
 
 from autopodcast.providers.base import ProviderError, SummaryResponse
+from autopodcast.providers.gateway_usage import MODEL_PATTERN
+from autopodcast.providers.gateway_usage import Format as Format
+from autopodcast.providers.gateway_usage import GatewayUsage as GatewayUsage
 from autopodcast.storage.json_input import JSONInputError, parse_json
 
 _REQUEST_LIMIT = 20 * 1024 * 1024
 _ENVELOPE_LIMIT = 4 * 1024 * 1024
 _CONTENT_LIMIT = 512 * 1024
-Format = Literal["json_schema", "json_object", "text"]
-Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
 
 
 class GatewayError(ProviderError):
@@ -37,7 +38,8 @@ class GatewaySettings:
     def endpoint(self) -> httpx2.URL:
         if (
             not re.fullmatch(r"[!-~]{1,4096}", self.api_key)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", self.model)
+            or not re.fullmatch(MODEL_PATTERN, self.model)
+            or self.api_key in self.model
             or self.response_format not in ("json_schema", "json_object", "text")
             or type(self.timeout_seconds) is not int
             or not 1 <= self.timeout_seconds <= 3600
@@ -78,12 +80,6 @@ class GatewayScope:
     response_format: Format
     body_sha256: str
     size_bytes: int
-
-
-class GatewayUsage(BaseModel, frozen=True):
-    prompt_tokens: Count | None = None
-    completion_tokens: Count | None = None
-    total_tokens: Count | None = None
 
 
 @dataclass(frozen=True)

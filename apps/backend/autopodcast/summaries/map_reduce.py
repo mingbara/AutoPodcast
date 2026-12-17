@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
+from autopodcast.providers.gateway_usage import gateway_pending
 from autopodcast.speech.transcript import Transcript
 from autopodcast.storage.artifacts import publish_new_directory, publish_new_file
 from autopodcast.summaries.direct import DIRECT_RESPONSE_NAME
@@ -78,12 +79,12 @@ def _map_manifest(manifest: Manifest, chunk: str) -> Manifest:
 
 
 def map_prepare(task_id: str, transcript_path: Path, data_dir: Path, chunk: str) -> Path:
-    return _map_prepare(task_id, transcript_path, data_dir, chunk, create=True)
+    return prepare_map_snapshot(task_id, transcript_path, data_dir, chunk, create=True)[0]
 
 
-def _map_prepare(
+def prepare_map_snapshot(
     task_id: str, transcript_path: Path, data_dir: Path, chunk: str, *, create: bool
-) -> Path:
+) -> tuple[Path, dict[str, bytes]]:
     task, manifest, transcript = _load_task(task_id, transcript_path, data_dir)
     parts = _chunk_parts(transcript)
     if chunk not in parts:
@@ -110,7 +111,7 @@ def _map_prepare(
         publish_new_directory(path, files)
     else:
         raise SummaryError("Map package has not been prepared")
-    return path
+    return path, files
 
 
 def _map_result(
@@ -149,6 +150,12 @@ def _retained_responses(
             match = re.fullmatch(r"unvalidated-(c[0-9]{3})-[0-9a-f]{32}\.json", entry.name)
             if match:
                 response = retained.get(match[1])
+            elif match := re.fullmatch(r"gateway-map-response-(c[0-9]{3})\.json", entry.name):
+                if os.path.lexists(task / "map-results" / f"{match[1]}.json"):
+                    continue
+                response = retained.get(match[1])
+            elif entry.name == "gateway-reduce-response.json":
+                response = retained["reduce"]
             elif re.fullmatch(r"codex-reduce-response-[0-9a-f]{32}\.json", entry.name):
                 response = retained["reduce"]
             else:
@@ -251,7 +258,9 @@ def _resume_plan(
         plan["path"] = str(final)
         return plan
 
-    direct_reply = task / DIRECT_RESPONSE_NAME
+    direct_reply = task / "gateway-direct-response.json"
+    if not os.path.lexists(direct_reply):
+        direct_reply = task / DIRECT_RESPONSE_NAME
     try:
         info = direct_reply.lstat()
     except FileNotFoundError:
@@ -267,7 +276,8 @@ def _resume_plan(
 
     retained = _retained_responses(task, manifest.chunk_ids, require_regular=require_regular)
     statuses = _map_status(task, manifest, transcript, retained)
-    plan["validated_maps"] = sum(row["state"] == "validated" for row in statuses)
+    completed = {row["chunk_id"] for row in statuses if row["state"] == "validated"}
+    plan["validated_maps"] = len(completed)
     for state, action in (
         ("invalid_result", "invalid_map"),
         ("needs_review", "review_map"),
@@ -275,8 +285,12 @@ def _resume_plan(
     ):
         # A reduce attempt already returned. Surface that reply before suggesting
         # another send, even if a previously validated map is now missing.
-        if state == "pending" and retained["reduce"].count:
-            break
+        if state == "pending":
+            if retained["reduce"].count:
+                break
+            if gateway_pending(task, completed):
+                plan["next"] = "review_attempt"
+                return plan
         for row in statuses:
             if row["state"] != state:
                 continue
@@ -311,7 +325,7 @@ def check_map_reply(
     if chunk not in parts:
         raise SummaryError("Unknown task chunk")
     # Validate an issued package without creating one during import.
-    _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
+    prepare_map_snapshot(task_id, transcript_path, data_dir, chunk, create=False)
     summary = _parse_reply(response)
     return task, resolve(_map_manifest(manifest, chunk), summary, parts[chunk][0])
 
@@ -355,7 +369,7 @@ def map_repair(
     parts = _chunk_parts(transcript)
     if chunk not in parts:
         raise SummaryError("Unknown task chunk")
-    _map_prepare(task_id, transcript_path, data_dir, chunk, create=False)
+    prepare_map_snapshot(task_id, transcript_path, data_dir, chunk, create=False)
     chunk_transcript = parts[chunk][0]
     summary = _parse(Summary, _read(response, _MAP_LIMIT))
     # Reject invalid identity, coverage and all non-quote citations before attempting repair.

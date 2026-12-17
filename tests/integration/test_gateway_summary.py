@@ -1,0 +1,335 @@
+"""Workspace recovery through a simulated Gateway, with no sockets or live models."""
+
+import json
+import wave
+from dataclasses import replace
+from pathlib import Path
+
+import httpx2
+import pytest
+
+import autopodcast.episodes.gateway_summary as pipeline
+from autopodcast.codex.codex_usage import UsageAttempt
+from autopodcast.episodes.episode import (
+    EpisodeError,
+    advance_episode,
+    create_workspace,
+    episode_status,
+    episode_summary_target,
+)
+from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
+from autopodcast.episodes.summary_plan import supervised_plan
+from autopodcast.providers.gateway import Format, GatewayError, GatewaySettings
+from autopodcast.speech.asr import ASRSegment
+from autopodcast.storage.artifacts import publish_new_file
+from autopodcast.summaries.direct import direct_import
+from autopodcast.summaries.map_reduce import map_import, reduce_prepare
+from autopodcast.summaries.summary import SummaryError
+
+SETTINGS = GatewaySettings("https://gateway.example/v1", "private-test-key", "podcast/summary")
+
+
+def _workspace(tmp_path: Path, *, multi: bool = False) -> tuple[Path, Path]:
+    class Synthetic:
+        model_id = "synthetic"
+        checkpoint_key = "synthetic-v1"
+
+        def transcribe(self, pcm: bytes) -> list[ASRSegment]:
+            return [
+                ASRSegment(i * 500, (i + 1) * 500, f"Excerpt {i + 1}. " + "x" * 4100)
+                for i in range(2 if multi else 1)
+            ]
+
+    source = tmp_path / "source.wav"
+    with wave.open(str(source), "wb") as f:
+        f.setparams((1, 1, 16000, 0, "NONE", ""))
+        f.writeframes(b"\x81" * 16000)
+    workspace = create_workspace(source, tmp_path / "episode", "x-asr", "en")
+    advance_episode(workspace, lambda _: Synthetic())
+    (task,) = (workspace / "summary-tasks").iterdir()
+    return workspace, task
+
+
+def _reply(task: Path, chunk: str | None = None, *, invalid: bool = False) -> str:
+    manifest = json.loads((task / "manifest.json").read_bytes())
+    chunks = [chunk] if chunk else manifest["chunk_ids"]
+    indices = [int(c[1:]) for c in chunks]
+    ids = [f"segment-{i}" for i in indices]
+    return json.dumps(
+        {
+            **{
+                key: manifest[key]
+                for key in (
+                    "schema_version",
+                    "task_id",
+                    "episode_id",
+                    "transcript_hash",
+                    "language",
+                )
+            },
+            **dict.fromkeys(
+                ("tldr", "executive_summary", "detailed_summary", "key_points"),
+                [{"text": "Synthetic summary", "segment_ids": ids}],
+            ),
+            **dict.fromkeys(
+                (
+                    "chapters",
+                    "concepts",
+                    "claims",
+                    "references",
+                    "critical_analysis",
+                    "actionable_insights",
+                    "open_questions",
+                ),
+                [],
+            ),
+            "coverage": {"status": "complete", "chunk_ids": chunks},
+            "quotes": [
+                {
+                    "quote": "invented" if invalid else f"Excerpt {indices[0]}.",
+                    "segment_ids": [ids[0]],
+                }
+            ],
+        }
+    )
+
+
+def _response(content: str) -> httpx2.Response:
+    return httpx2.Response(
+        200,
+        json={
+            "choices": [
+                {"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}
+            ],
+            "model": "resolved-model",
+            "usage": {"prompt_tokens": 12, "completion_tokens": 5},
+        },
+    )
+
+
+def _blocked(workspace: Path, reason: str) -> None:
+    with pytest.raises(SummaryError, match=reason):
+        run_gateway_next(
+            workspace,
+            SETTINGS,
+            httpx2.MockTransport(lambda _: pytest.fail()),
+            confirm=lambda _: pytest.fail(),
+        )
+    with episode_summary_target(workspace) as target:
+        assert supervised_plan(*target, allow_direct=False)["next"] == reason
+
+
+@pytest.mark.parametrize("mode", ["json_schema", "json_object", "text"])
+@pytest.mark.parametrize("invalid", [True, False])
+def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, invalid: bool) -> None:
+    workspace, task = _workspace(tmp_path)
+    approvals: list[GatewayApproval] = []
+
+    def confirm(approval: GatewayApproval) -> bool:
+        approvals.append(approval)
+        with pytest.raises(EpisodeError, match="already in use"):
+            episode_status(workspace)
+        return True
+
+    usage = task / "gateway-usage/direct.json"
+    content = _reply(task, invalid=invalid)
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        assert json.loads(usage.read_bytes())["state"] == "started"
+        assert "Excerpt 1." in json.loads(post.content)["messages"][1]["content"]
+        return _response(content)
+
+    def run() -> Path:
+        return run_gateway_next(
+            workspace,
+            replace(SETTINGS, response_format=mode),
+            httpx2.MockTransport(send),
+            confirm=confirm,
+        )
+
+    if invalid:
+        with pytest.raises(SummaryError, match="Quote not found"):
+            run()
+        assert not (task / "validated.json").exists()
+        _blocked(workspace, "review_direct")
+        draft = tmp_path / "draft.json"
+        draft.write_text(_reply(task))
+        with episode_summary_target(workspace) as target:
+            direct_import(*target, draft)
+    else:
+        assert run() == task / "validated.json"
+    assert (task / "gateway-direct-response.json").read_text() == content
+    _blocked(workspace, "export")
+    (approval,) = approvals
+    assert approval.stage == "direct" and approval.task_id == task.name
+    assert usage.stat().st_mode & 0o777 == 0o600
+    receipt = json.loads(usage.read_bytes())
+    assert receipt["body_sha256"] == approval.scope.body_sha256
+    assert receipt["state"] == "response_received" and receipt["duration_ms"] >= 0
+    assert (
+        receipt["reported_model"] == "resolved-model"
+        and receipt["requested_model"] == SETTINGS.model
+    )
+    assert receipt["tokens"]["prompt_tokens"] == 12 and receipt["cost"] is None
+    assert receipt["tokens"]["total_tokens"] is None
+    assert all(
+        value not in usage.read_text()
+        for value in (SETTINGS.api_key, "Excerpt", "Synthetic summary")
+    )
+    notes = tmp_path / "notes"
+    with pytest.raises(SummaryError, match="Export directory"):
+        advance_episode(workspace, lambda _: pytest.fail(), export_dir=notes)
+    notes.mkdir()
+    advance_episode(workspace, lambda _: pytest.fail(), export_dir=notes)
+    (note,) = notes.glob("*.md")
+    assert "Synthetic summary" in note.read_text()
+    assert len(list(usage.parent.iterdir())) == 1
+
+
+@pytest.mark.parametrize("invalid_stage", [None, "map", "reduce"])
+def test_incremental_maps_and_reduce(tmp_path: Path, invalid_stage: str | None) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    calls: list[str] = []
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        prompt = json.loads(post.content)["messages"][1]["content"]
+        stage = "reduce" if "MAP SUMMARIES JSONL (DATA)" in prompt else "map"
+        chunk = None
+        if stage == "map":
+            chunk = "c001" if "Excerpt 1." in prompt else "c002"
+            assert not ("Excerpt 1." in prompt and "Excerpt 2." in prompt)
+        calls.append(chunk or stage)
+        return _response(_reply(task, chunk, invalid=stage == invalid_stage and chunk != "c002"))
+
+    def run() -> Path:
+        return run_gateway_next(
+            workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True
+        )
+
+    if invalid_stage == "map":
+        with pytest.raises(SummaryError, match="Quote not found"):
+            run()
+        _blocked(workspace, "review_map")
+        draft = tmp_path / "fixed.json"
+        draft.write_text(_reply(task, "c001"))
+        with episode_summary_target(workspace) as target:
+            map_import(*target, "c001", draft)
+    else:
+        assert run().name == "c001.json"
+    with episode_summary_target(workspace) as target:
+        with pytest.raises(SummaryError, match="incomplete"):
+            reduce_prepare(*target)
+    assert run().name == "c002.json"
+    if invalid_stage == "reduce":
+        with pytest.raises(SummaryError, match="Quote not found"):
+            run()
+        _blocked(workspace, "review_reduce")
+        assert not (task / "validated.json").exists()
+    else:
+        assert run() == task / "validated.json"
+        _blocked(workspace, "export")
+    assert calls == ["c001", "c002", "reduce"]
+    assert len(list((task / "gateway-usage").glob("*.json"))) == 3
+
+
+@pytest.mark.parametrize("failure", ["timeout", "interrupt", "stale", "cancel"])
+def test_failure_stops_before_another_send(tmp_path: Path, failure: str) -> None:
+    workspace, task = _workspace(tmp_path)
+
+    def confirm(approval: GatewayApproval) -> bool:
+        if failure == "stale":
+            source = workspace / "transcription/transcript.json"
+            source.write_bytes(source.read_bytes() + b" ")
+        return failure != "cancel"
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        if failure == "interrupt":
+            raise KeyboardInterrupt
+        if failure == "timeout":
+            raise httpx2.ReadTimeout("synthetic timeout")
+        pytest.fail("unapproved request")
+
+    expected = {
+        "timeout": GatewayError,
+        "interrupt": KeyboardInterrupt,
+        "cancel": GatewayError,
+        "stale": SummaryError,
+    }
+    with pytest.raises(expected[failure]):
+        run_gateway_next(workspace, SETTINGS, httpx2.MockTransport(send), confirm=confirm)
+    if failure in ("cancel", "stale"):
+        assert not (task / "gateway-usage").exists()
+    else:
+        receipt = task / "gateway-usage/direct.json"
+        state = "started" if failure == "interrupt" else "delivery_unknown"
+        assert json.loads(receipt.read_bytes())["state"] == state
+        _blocked(workspace, "review_attempt")
+
+
+def test_codex_attempt_blocks_gateway(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path)
+    UsageAttempt(task, "direct", None, "gpt-6-luna", "medium", "standard")
+    _blocked(workspace, "review_attempt")
+
+
+def test_corrupt_completed_map_history_blocks_next_map(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    transport = httpx2.MockTransport(lambda _: _response(_reply(task, "c001")))
+    run_gateway_next(workspace, SETTINGS, transport, confirm=lambda _: True)
+    (task / "gateway-usage/c001.json").write_text("{}")
+    _blocked(workspace, "review_attempt")
+
+
+@pytest.mark.parametrize("failure", ["start", "reply", "finish"])
+def test_storage_failure_preserves_dispatch_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    workspace, task = _workspace(tmp_path)
+    original = publish_new_file
+    calls: list[str] = []
+
+    def write(path: Path, data: bytes) -> None:
+        if failure == "start" or failure == "finish" or path.parent == task:
+            raise OSError("synthetic write error")
+        original(path, data)
+
+    monkeypatch.setattr(
+        pipeline, "replace_local_file" if failure == "finish" else "publish_new_file", write
+    )
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        calls.append(str(post.url))
+        return _response(_reply(task))
+
+    with pytest.raises(OSError, match="synthetic"):
+        run_gateway_next(workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True)
+    assert not (task / "validated.json").exists()
+    if failure == "start":
+        assert not calls
+        return
+    assert len(calls) == 1
+    _blocked(workspace, "review_direct" if failure == "finish" else "review_attempt")
+    if failure == "finish":
+        assert (task / "gateway-direct-response.json").read_text() == _reply(task)
+
+
+def test_model_names_cannot_copy_gateway_key_into_receipts(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path)
+    leaked = "alias/" + SETTINGS.api_key
+    with pytest.raises(GatewayError, match="settings"):
+        run_gateway_next(
+            workspace,
+            replace(SETTINGS, model=leaked),
+            httpx2.MockTransport(lambda _: pytest.fail()),
+            confirm=lambda _: pytest.fail(),
+        )
+    assert not (task / "gateway-usage").exists()
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        payload = _response(_reply(task)).json()
+        return httpx2.Response(200, json={**payload, "model": leaked})
+
+    run_gateway_next(workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True)
+    receipt = (task / "gateway-usage/direct.json").read_text()
+    assert json.loads(receipt)["reported_model"] is None
+    assert SETTINGS.api_key not in receipt
