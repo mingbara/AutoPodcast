@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from autopodcast.providers.base import SummaryResponse
 from autopodcast.storage.artifacts import publish_new_file
 from autopodcast.storage.json_input import JSONInputError, parse_json, read_bounded
 from autopodcast.summaries.summary import Contract, SummaryError
@@ -68,10 +69,8 @@ def completed_usage(stdout: bytes) -> TokenCounts | None:
     return usage
 
 
-@dataclass(frozen=True)
-class Execution:
-    response: bytes
-    tokens: TokenCounts | None
+class Execution(SummaryResponse[TokenCounts]):
+    """Codex reply with optional usage from the CLI event stream."""
 
 
 @dataclass(frozen=True)

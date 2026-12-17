@@ -1,6 +1,6 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G0 已採納架構決策。G1–G7 尚未實作或驗收。** 目前可用的方式仍是逐次確認的 Codex CLI 和人工交換。下列設定與指令均為規劃，不能用來啟用服務。
+**G1 已抽出共用摘要介面。G2–G7 尚未實作或驗收。** 目前可用的方式仍是逐次確認的 Codex CLI 和人工交換。下列設定與指令均為規劃，不能用來啟用服務。
 
 ## 決策與範圍
 
@@ -19,6 +19,12 @@ AutoPodcast Python 後端（任務包、授權、驗證、復原）
 OpenAI-compatible Chat Completions 是上圖 HTTP 請求和回應的格式。後端用通用 HTTP 函式庫直接呼叫 Gateway。Gateway 由操作者獨立部署及管理，負責上游認證、路由與配額。專案不自建代理服務、不安裝 OpenAI 或 LiteLLM SDK，也不把 Gateway 加入 PostgreSQL Compose。逐一整合各家 SDK 會重複 Gateway 已提供的功能，代價是第一版只支援共同介面，特殊模型參數需另行驗證。
 
 G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與設定繼續可用，`manual` 保留離線交換。未設定 Gateway 時仍可轉錄、讀取、驗證及匯出。選用 Gateway 不檢查 Codex 登入，也不需要本機安裝 Codex CLI。
+
+## G1 共用執行介面
+
+[請求組裝](../apps/backend/autopodcast/providers/requests.py)從任務包建立不可變的提示詞與 Schema 快照。Direct、map、reduce 的檢視、大小計算與實際執行使用同一份位元組。[共用介面](../apps/backend/autopodcast/providers/base.py)允許各服務使用自己的設定和用量型別。`execute_once` 只呼叫一次，舊執行器回傳純位元組時，用量保持未知。
+
+呼叫端仍須先取得授權，並負責回覆大小限制、保存及證據驗證。Codex 原有的登入、推理強度、訂閱確認和收據格式留在 Codex 模組。人工流程仍可獨立準備及匯入任務包。G2 才會加入 HTTP 傳輸。
 
 ## 設定契約
 

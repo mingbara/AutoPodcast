@@ -15,7 +15,7 @@
 
 ### External AI Gateway sequence
 
-[ADR-003](AI_GATEWAY.md) follows isolated C1–C5 work and precedes whole-episode automation. G0 changes documentation only. G1 should extract the provider-neutral part of the existing Runner protocol. Keep subprocess isolation, login, effort and credit estimates specific to Codex. Preserve offline manual import and existing workspace formats.
+[ADR-003](AI_GATEWAY.md) follows isolated C1–C5 work and precedes whole-episode automation. G1 shares immutable request snapshots and a generic SummaryProvider protocol. The Codex Runner specializes it with Settings and TokenCounts. Callers check consent before execute_once and validate replies afterward. Keep subprocess isolation, login, effort and credit estimates specific to Codex. Preserve offline manual import and existing workspace formats.
 
 G2 should make the existing httpx2 library available to the Gateway runtime independently of the database group. Verify installed CLI dependencies in a clean environment. Use an injected transport for tests. Avoid AI SDKs, an in-process proxy and new database tables. G3–G5 share validation and recovery across CLI and preview. Keep live dispatch disabled for unverified combinations. Follow [G6 acceptance](VERIFICATION.md#gateway-acceptance) before G7 recommends a route to new users.
 
@@ -113,6 +113,7 @@ Keep the [two applications](../README.md#repository-layout) together under `apps
 | `media` | Local file ingestion and FFmpeg decoding |
 | `speech` | Transcript contract, ASR, checkpoints, and subtitle rendering |
 | `summaries` | Summary contracts, evidence validation, task exchange, and map/reduce |
+| `providers` | Shared summary request builders, single-call protocol, result and error types |
 | `codex` | Supervised provider adapter, subprocess limits, and local usage receipts |
 | `exports` | Obsidian note export and export receipts |
 | `datasets` | Speech fixture management, synchronization, and evaluation |

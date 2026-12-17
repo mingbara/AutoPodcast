@@ -12,6 +12,9 @@ import autopodcast.commands.summary_cli as cli
 from autopodcast.cli import app
 from autopodcast.codex.codex_provider import CodexError, LocalCodex, Settings, run_direct
 from autopodcast.codex.codex_usage import Execution, TokenCounts
+from autopodcast.providers.base import SummaryResponse, execute_once
+from autopodcast.providers.requests import direct_request
+from autopodcast.summaries.direct import direct_import, prepare_direct_snapshot
 from autopodcast.summaries.summary_tasks import Package, prepare
 
 
@@ -266,3 +269,26 @@ def test_codex_direct_refuses_to_send_if_package_changes_during_confirmation(
     result = _invoke(task, "--included-only")
     assert result.exit_code == 1 and "differs" in result.output
     assert not (root / "codex-usage").exists() and not (root / "validated.json").exists()
+
+
+def test_direct_exchange_with_independent_provider(task: tuple[Package, Path, Path]) -> None:
+    issued, source, store = task
+    _, files = prepare_direct_snapshot(issued.task_id, source, store)
+    snapshot = direct_request(files)
+    calls: list[str] = []
+
+    class SyntheticProvider:
+        def execute(self, request: bytes, schema: bytes, settings: str) -> SummaryResponse[int]:
+            calls.append(settings)
+            assert files["transcript.jsonl"] in request
+            assert schema == files["summary.schema.json"]
+            return SummaryResponse(_reply(issued), 123)
+
+    result = execute_once(SyntheticProvider(), snapshot, "offline/model")
+    assert calls == ["offline/model"]
+    assert result.tokens == 123
+    reply = store / "reply.json"
+    reply.write_bytes(result.response)
+    validated = direct_import(issued.task_id, source, store, reply, sent_files=files)
+    assert validated == issued.path / "validated.json"
+    assert validated.is_file()
