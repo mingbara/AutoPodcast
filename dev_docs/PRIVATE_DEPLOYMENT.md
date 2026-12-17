@@ -2,6 +2,14 @@
 
 **Release status — blocked.** C5 has a local rehearsal. No managed provider, region, operator, price, retention agreement, actual subscriber data or external transfer is approved. The [publication workflow](PUBLICATION.md) remains opt-in. Offline recording, transcription, reading and export require no service.
 
+## External AI Gateway
+
+[ADR-003](AI_GATEWAY.md) plans an independently operated Gateway. Keep the development Compose stack PostgreSQL-only. The local backend holds the Gateway credential. Neither the browser nor the read-only publication service needs it.
+
+Before a G6 test, record the approved endpoint, version, model alias, actual upstream, account permissions, retention, logging, cost policy and allowed egress privately. Verify TLS for remote access. Check the route for automatic retries, credential rotation and fallback to other models or paid services. A single client request can cause several upstream calls. Stop if routing or billing is uncertain. Recheck after any route change.
+
+A successful storage drill grants no inference permission. To withdraw Gateway access, disable the route, revoke its credential and reconcile unresolved requests before any further send.
+
 ## Release decisions
 
 Record these in a private operations register. Keep credentials and private endpoints out of Git.

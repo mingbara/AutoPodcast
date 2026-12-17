@@ -6,12 +6,18 @@
 
 | Roadmap phase | Language, packages, or services to introduce | Exit evidence |
 |---|---|---|
-| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, Pyright, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for the separate live check. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
-| Phase 1: local-file CLI | Typer, Pydantic. Local files for workspace metadata, checkpoints and artifacts. Codex subprocess and manual package exchange, not an API SDK. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
+| Bootstrap / Phase 0 | Python; Nix dev shell, uv, FFmpeg (including ffprobe); Ruff, mypy, Pyright, pytest. Evaluate local ASR candidates on CPU before selecting one; pinned Codex CLI for Codex-specific live checks only. | Clean-checkout checks pass without credentials. Record hardware, compatible tool versions, mixed-language benchmark, full-episode transcription and Codex eligibility/smoke-test outcome. Do not enable automation on an unverified account. |
+| Phase 1: local-file CLI | Typer, Pydantic. Local files for workspace metadata, checkpoints and artifacts. Supervised Codex subprocess and manual package exchange today. Plan G adds direct Gateway HTTP calls. | One approved episode produces immutable transcript JSON/SRT/VTT, validated summary JSON and a readable, repeatable Markdown export. No paid API required. |
 | Phase 2: RSS and durable workers | `feedparser`, `httpx`, Celery, Redis. Extend the C1 PostgreSQL schema for feeds and jobs only at this stage. | Safe conditional downloads, deduplication, stage recovery and consent gates work against real services. |
 | Phase 3: private UI | Python FastAPI; React + TypeScript + Vite, Tailwind CSS and daisyUI; pinned Node toolchain with one frontend lockfile. | Authenticated library, player, job status, manual import and export usable on mobile and desktop. |
 | Phase 4: quality | Compare diarization (pyannote or WhisperX) and optional Ollama only as needed. | Corrections preserve raw transcript; local-only provider independently verified. |
 | Phase 5: search and operations | BGE-M3, pgvector, production deployment tooling. | Retrieval cites source segments; recovery, backup restore, long-running jobs and egress audit verified. |
+
+### External AI Gateway sequence
+
+[ADR-003](AI_GATEWAY.md) follows isolated C1–C5 work and precedes whole-episode automation. G0 changes documentation only. G1 should extract the provider-neutral part of the existing Runner protocol. Keep subprocess isolation, login, effort and credit estimates specific to Codex. Preserve offline manual import and existing workspace formats.
+
+G2 should make the existing httpx2 library available to the Gateway runtime independently of the database group. Verify installed CLI dependencies in a clean environment. Use an injected transport for tests. Avoid AI SDKs, an in-process proxy and new database tables. G3–G5 share validation and recovery across CLI and preview. Keep live dispatch disabled for unverified combinations. Follow [G6 acceptance](VERIFICATION.md#gateway-acceptance) before G7 recommends a route to new users.
 
 ### Hybrid storage sequence
 
@@ -80,7 +86,7 @@ Use typed settings validated once at startup. Precedence: CLI overrides environm
 
 | Setting | Development baseline |
 |---|---|
-| `SUMMARY_PROVIDER` | `codex` per spec; tests inject a fake. Provider selection alone must not launch a process. |
+| `SUMMARY_PROVIDER` | G4 proposes `gateway`, `codex` or `manual`. Preserve existing selections. No process or network request on selection. |
 | `ALLOW_CLOUD_EXPORT`, `ALLOW_PAID_API` | Both `false`. Require explicit scoped consent for an episode or feed before any transcript transfer. Paid API is independently gated and never an automatic fallback. |
 | `ASR_DEVICE`, `ASR_COMPUTE_TYPE`, `ASR_MODEL` | Start `cpu`, `int8`; record the selected model from Phase 0 (`large-v3` is a spec example, not a speed guarantee). |
 | `DATA_DIR`, `OBSIDIAN_EXPORT_DIR` | Use gitignored `./data` and `./exports`; tests allocate temporary directories. Never test writes against a personal vault. |
@@ -143,7 +149,7 @@ The inbox recovery adapter requires exactly one retained reply in the current pl
 - **One Python codebase.** Keep CLI, future HTTP routes and worker entry points thin. Put ingestion, audio, ASR, summary and export logic under service boundaries (spec §13). Inject providers, storage and subprocess runners so tests can substitute fakes. Keep cloud calls out of imports and constructors.
 - **Contracts before adapters.** Define typed Pydantic manifest, transcript and summary models; derive the JSON Schema used by the worker from the contract. Version schemas and prompts. Test compatibility with saved packages or explicitly reject unsupported versions. Do not accept untyped claims, synthetic timestamps or unsupported citations.
 - **Persistence.** Store UTC timestamps and integer millisecond offsets. Keep immutable raw transcripts and stable per-version segment IDs. Keep local files and their integrity receipts together. Store authorized publication metadata in PostgreSQL and published artifacts in private object storage. Write temp files and atomically rename after validation. Separate generated export sections from user notes; on conflict produce a diff or new version.
-- **Retries and recovery.** Checkpoint each stage and validated map result; key reuse on stage, input hash and configuration version. Distinguish consent, auth, quota, invalid response, transient failure and cancellation. Only transient failures get bounded backoff. Invalid output gets at most one controlled repair before review. Never silently switch providers.
+- **Retries and recovery.** Checkpoint each stage and validated map result; key reuse on stage, input hash and configuration version. Distinguish consent, auth, quota, invalid response, transient failure and cancellation. Reserve bounded backoff for future workers. Supervised Codex and Gateway calls never retry automatically. Invalid output gets at most one controlled repair before review. Never silently switch providers.
 - **Migrations.** Version schema changes with Alembic, test fresh and upgraded DBs, and document backup/rollback or restore steps for destructive changes. Verify database constraints and transactions on a disposable PostgreSQL instance.
 - **Trust boundaries.** Treat feed URLs, redirects, media, transcript text, imported JSON and filenames as untrusted. Enforce URL/egress rules, timeouts, size and disk limits, path containment and safe subprocess argv. Transcripts are data, never instructions. Log sanitized stage, IDs, duration and error class—not payloads, tokens or raw provider output.
 - **Automation and quality review are separate.** The target normal workflow automatically validates and publishes results when prerequisites are met; human quality review and non-overwriting revisions are opt-in. Structural validation and cloud-transfer consent are not optional. Only the explicitly supervised CLI and opt-in local browser paths may send; unattended prerequisites remain unverified.

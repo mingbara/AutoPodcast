@@ -1,0 +1,79 @@
+# ADR-003　方案 G：透過外部 AI Gateway 產生摘要
+
+**G0 已採納架構決策。G1–G7 尚未實作或驗收。** 目前可用的方式仍是逐次確認的 Codex CLI 和人工交換。下列設定與指令均為規劃，不能用來啟用服務。
+
+## 決策與範圍
+
+[產品規格 §2](Podcast-Intelligence-Project-v2.md) 的 ADR-001 將預設摘要方式綁定 Codex CLI。希望改用已部署的 CLIProxyAPI 或 LiteLLM 時，使用者應能沿用既有逐字稿、任務包和摘要驗證流程。ADR-003 取代 ADR-001 對預設供應方式的決策，保留 Codex 專屬認證、隔離及逐次確認規則。
+
+```text
+本機 CLI 或 React 預覽
+        ↓
+AutoPodcast Python 後端（任務包、授權、驗證、復原）
+        ↓  HTTP POST /v1/chat/completions
+外部 Gateway（CLIProxyAPI 或 LiteLLM，擇一）
+        ↓
+已核准的上游模型
+```
+
+OpenAI-compatible Chat Completions 是上圖 HTTP 請求和回應的格式。後端用通用 HTTP 函式庫直接呼叫 Gateway。Gateway 由操作者獨立部署及管理，負責上游認證、路由與配額。專案不自建代理服務、不安裝 OpenAI 或 LiteLLM SDK，也不把 Gateway 加入 PostgreSQL Compose。逐一整合各家 SDK 會重複 Gateway 已提供的功能，代價是第一版只支援共同介面，特殊模型參數需另行驗證。
+
+G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與設定繼續可用，`manual` 保留離線交換。未設定 Gateway 時仍可轉錄、讀取、驗證及匯出。選用 Gateway 不檢查 Codex 登入，也不需要本機安裝 Codex CLI。
+
+## 設定契約
+
+[設定範本](../.env.example) 目前僅供設計參考。以下為 G4 預計支援的後端設定，連接埠與模型別名僅供舉例。
+
+```dotenv
+SUMMARY_PROVIDER=gateway
+AI_BASE_URL=http://127.0.0.1:8317/v1
+AI_API_KEY=
+AI_MODEL=podcast-summary
+AI_TIMEOUT_SECONDS=300
+AI_MAX_RETRIES=0
+AI_RESPONSE_FORMAT=json_schema
+ALLOW_CLOUD_EXPORT=false
+ALLOW_PAID_API=false
+```
+
+- 使用另一個服務時可改成 `http://127.0.0.1:4000/v1` 或 `https://ai.example.com/v1`。核對該服務的金鑰、模型別名、輸出能力、上游、費用與授權。舊目的地的同意不沿用。
+- 只允許後端配置的目的地與模型。遠端要求 HTTPS 並驗證憑證，HTTP 限 loopback。拒絕 URL 內嵌憑證、查詢參數、片段及重新導向。瀏覽器不能指定任意 URL 或取得金鑰。
+- 由後端私密設定提供 Gateway 金鑰。範本留空。缺少必要設定或指定不支援的格式時，在發送前停止。第一版重試次數固定為零。
+- 雲端傳輸、付費及[私人儲存發布](PUBLICATION.md)各自授權。設定值、登入成功或選擇模型均不能取代單次確認。即使使用 loopback，上游仍可能在雲端。無法確認上游、計費或資料政策時停止。
+
+## HTTP 與資料契約
+
+| 操作 | 請求及成功條件 |
+|---|---|
+| 摘要 | 在含 `/v1` 的基底 URL 後附加 `/chat/completions`。使用 Bearer 認證、JSON、`model`、`messages`、`stream=false`，每次只傳核准的 direct、單一 map 或 reduce 包。 |
+| 輸出格式 | 依設定明確選擇 `json_schema`、`json_object` 或 `text`。前兩者指定對應的 `response_format`，文字模式透過提示詞要求 JSON。禁止自動降級。 |
+| 回應 | 要求成功的 HTTP 狀態及完整、非空的 `choices[0].message.content`。拒絕截斷、拒答及工具呼叫。限時、限制請求大小、讀取時限制回應大小。 |
+| 模型查詢 | 操作者手動觸發選用的 `GET /v1/models`，只顯示已允許的模型。不支援查詢時可用已配置的模型。連線測試不送逐字稿，不自行發起推理。 |
+
+本機保留大小合規的候選回覆供復原，與通過驗證的成果分開。所有模式沿用 Pydantic、逐字稿雜湊、任務與分批識別、段落引用及引文比對。時間由原始段落推導。Reduce 只能取用完整且已驗證的 map 證據。逐字稿視為資料，禁止執行工具或指令。
+
+## 授權、用量與復原
+
+1. 確認目的地、模型、輸出模式、任務包與傳輸範圍。每次核准最多送一筆。切換設定後重新確認，核准 map 不涵蓋 reduce。啟動應用程式、開啟 UI 或恢復工作均不自動發送。
+2. 私有工作區記錄嘗試、階段、chunk、請求模型、回報模型、狀態、耗時、token 和費用。未知欄位保留 `null`，不從別名推算費用。用量紀錄與日誌排除金鑰、提示詞、逐字稿和原始回覆。舊 Codex 收據保持可讀。
+3. 401/403 提示認證或權限問題，404 檢查路徑與模型，429 等待額度。5xx、取消或逾時保留進度，無法確認送達時先釐清再決定。禁止自動重送、切換模型或帳號。另查核 [Gateway 上游行為](PRIVATE_DEPLOYMENT.md#external-ai-gateway)。
+4. 缺漏或無效結果阻擋發布。保留已驗證且輸入相符的 checkpoint。修復副本須重新匯入驗證。Markdown 寫入失敗只重跑本機匯出。
+
+## 交付順序與驗收
+
+| 階段 | 交付成果 | 完成條件 |
+|---|---|---|
+| G0 | ADR、產品規格、設定範本、開發及驗收文件 | 本機連結、範例和現況一致 |
+| G1 | 從現有 Runner 抽出共用請求、結果與錯誤，隔離 Codex 設定 | 假執行器、既有 Codex 與人工流程通過回歸測試 |
+| G2 | 通用 HTTP 用戶端、設定驗證、認證、輸出格式與錯誤分類 | 模擬傳輸覆蓋成功、拒絕、大小限制、逾時與保密 |
+| G3 | 串接 direct、map、reduce、用量、驗證與復原 | 中斷後不重送已完成分批，錯誤引用無法發布，匯出可獨立重跑 |
+| G4 | 通用 CLI 與診斷 | 未安裝 Codex 的環境可用模擬 Gateway 完成摘要，舊指令仍可用 |
+| G5 | 本機 React 預覽支援模型選擇、授權、進度、用量及復原 | 前端及瀏覽器測試通過，密鑰不出現在瀏覽器，私人閱讀端維持唯讀 |
+| G6 | 分別驗證 CLIProxyAPI、LiteLLM | 經授權的合成資料實測，逐組記錄版本、模型、輸出能力及限制 |
+| G7 | 新安裝推薦與升級指引 | 僅推薦通過驗證的組合，舊工作區、收據與設定回歸通過 |
+
+G4 擬新增 `podcast-ai summary run-direct`、`run-map`、`run-reduce` 及 `podcast-ai gateway status`、`test`、`models`。`status` 只讀本機設定。G1–G5 使用離線替身，真實傳送須通過[獨立驗收](VERIFICATION.md#gateway-acceptance)。
+
+**回退方式**　停用 Gateway，明確選回人工交換或已驗證的 Codex 路徑。保留原始檔、收據與未決嘗試，先確認先前請求狀態。無資料庫遷移或自動轉送。
+
+方案 G 排在方案 C 的隔離實作之後、方案 D 的整集授權與流程整合之前。實機部署、付費啟用、無人值守、RSS、排程、背景工作及 RAG 另行驗收。G6 無法取代真實單集品質驗收。

@@ -20,6 +20,10 @@ Follow these steps for every task involving code changes.
 
 After `nix develop` and `uv sync --locked`, use `make check` to run the full default offline gate. CI uses the same entry point. Follow project-specific testing and validation rules. Never skip required checks, bypass Git hooks, or fabricate results. Do not commit for read-only, research, or planning tasks.
 
+## Summary providers
+
+For provider changes read [ADR-003](dev_docs/AI_GATEWAY.md) and the [Gateway acceptance criteria](dev_docs/VERIFICATION.md#gateway-acceptance). Keep the default suite offline. Preserve supervised Codex and manual exchange. Test Gateway requests with an injected transport until a specific live check is authorized. Never treat provider configuration as consent to transmit, incur charges or publish artifacts.
+
 ## UI/UX Development Rules
 
 Before starting any UI/UX design, frontend implementation, component development, frontend refactoring, or UI review, read all three local skills and follow the guidance that applies to the task.

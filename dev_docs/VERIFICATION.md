@@ -16,6 +16,29 @@ Use with the [development strategy](DEVELOPMENT.md). This plan turns [spec §§1
 
 Keep Python test modules in `tests/unit/` and `tests/integration/`. Share generated or synthetic inputs via `tests/fixtures/` and keep browser drivers in `tests/e2e/`. Separate **markers** by required resources, not by file size. Live tests require both `--run-live` and `--cloud-consent` and must verify consent for the specific fixture/provider. Python sockets are blocked by default by pytest-socket; service and authorized live runs must explicitly pass `--force-enable-socket`. This is not an OS-level egress sandbox and cannot block subprocesses, so tests must still avoid unapproved calls. A docs-only change needs working relative links and accurate procedures, not a live model run.
 
+## Gateway acceptance
+
+[ADR-003](AI_GATEWAY.md) defines planned checks. Existing Codex results qualify only the tested Codex path. G0 checks local links, anchors, example consistency and feature status. Use the default code gates for G1 onward when changing code.
+
+| Stage | Required evidence |
+|---|---|
+| G1 | Existing Codex and manual tests plus a fake runner. Reopen old workspaces and usage receipts without conversion. |
+| G2 | Inject a transport with sockets disabled. Assert zero requests without confirmation or valid configuration and at most one POST per approval. Cover TLS policy, redirects, wrong endpoint, 401/403/404/429/5xx, timeouts, cancellation, size limits, malformed and truncated responses, missing usage and redaction. |
+| G3 | Exercise direct and multi-chunk flows. Check all output modes against identical evidence rules. Refuse missing chunks, stale hashes and invented quotes. Simulate interrupted runs, unresolved delivery and failed export. Verify no automatic resend or fallback. |
+| G4 | Install without Codex or database services. Exercise provider selection, local status, explicit diagnostics, unavailable model listing and existing CLI commands. |
+| G5 | Run applicable React and browser gates with synthetic data. Verify no request on page load, no credential exposure or arbitrary target, explicit scope confirmation and recovery. Check the native preview if shared behavior changes. |
+| G6 | Record CLIProxyAPI and LiteLLM separately using the matrix below. Missing authorization or infrastructure blocks that live case. |
+| G7 | Rehearse clean install, upgrade and rollback. Check old settings, artifacts and pending attempts. Recommend only verified combinations. |
+
+For G6, obtain explicit permission for the synthetic fixture, destination, upstream model and each request. Check [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway) first. Use the live flags and socket opt-in above. Never run against a private installation in routine CI. Do not trigger quota or billing failures on a real account.
+
+| Gateway | Version, route, model and format | Auth and model selection | Direct / map / reduce | Usage, recovery and export |
+|---|---|---|---|---|
+| CLIProxyAPI | Unverified | Not run | Not run | Not run |
+| LiteLLM | Unverified | Not run | Not run | Not run |
+
+Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
+
 ## Regression cases to implement
 
 | Boundary | Cases and observable assertions |

@@ -6,7 +6,9 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 adds [offline file inspection](../README.md#offline-publication-preview) and [private publication records](PUBLICATION.md). C3 implements private publication with a filesystem object adapter in isolation. C4 covers authenticated reading and catalog search. C5 has a tested [local recovery drill](PRIVATE_DEPLOYMENT.md). External deployment, physical phone access and operator approval are blocked. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
+**Next work — [G1 provider abstraction](AI_GATEWAY.md).** G0 records the Gateway-first decision. The CLI and preview still use their existing supervised Codex and manual workflows. Gateway settings and commands are proposals. G1–G5 will use synthetic transports before separately authorized G6 compatibility checks and G7 migration. Whole-episode automation remains deferred.
+
+**[Hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 adds [offline file inspection](../README.md#offline-publication-preview) and [private publication records](PUBLICATION.md). C3 implements private publication with a filesystem object adapter in isolation. C4 covers authenticated reading and catalog search. C5 has a tested [local recovery drill](PRIVATE_DEPLOYMENT.md). External deployment, physical phone access and operator approval are blocked. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
 ## Completed milestones
 
@@ -27,6 +29,11 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**G0 — [external AI Gateway architecture](AI_GATEWAY.md).** Documentation and example configuration only. ADR-003 changes the planned provider recommendation while preserving existing Codex safeguards, manual exchange and separate storage consent. No runtime changes, model calls or deployment. G1–G7 remain open.
+
+- Checked 15 Markdown files for balanced code fences and verified 180 local references including anchors. Compared the ADR settings with the template, confirmed the blank key and checked G0–G7 coverage and both unverified live entries. Corrected stale provider names in proposed CLI examples during document review.
+- Documentation-only scope. Python and UI suites were not run. No independent code review was required. Neither Gateway has been tested.
 
 **Repository maintenance — [Pyright in the offline gate](DEVELOPMENT.md#python-package-layout).** Both Nix shells provide Pyright 1.1.407 through the existing nixpkgs lock. `make static` runs it after mypy, so the existing CI command `make check` checks Python imports and types across the backend and tests. Only the browser fixture scripts get the additional integration-test import path. No product milestone or deployment status changed.
 

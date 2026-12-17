@@ -1,29 +1,30 @@
 # Podcast Intelligence — 專案規格與實作指南
 
-版本：2.0（Codex-first） ｜ 2026-11-26 ｜ 狀態：設計草案，尚未部署
+版本：2.0（方案 G 架構修訂） ｜ 狀態：設計草案，尚未部署
 
 ## 1. 目標與範圍
 
-建立個人使用的 Podcast 知識管理系統，從 RSS 或本地音訊取得內容，使用本地 ASR 辨識中英混合語音，透過現有 ChatGPT 訂閱生成摘要，保存可追溯的逐字稿及 Obsidian 筆記。不得預設產生額外 AI API 費用。
+建立個人使用的 Podcast 知識管理系統，從 RSS 或本地音訊取得內容，使用本地 ASR 辨識中英混合語音，透過已核准的摘要服務或人工交換生成摘要，保存可追溯的逐字稿及 Obsidian 筆記。不得預設產生額外 AI API 費用。
 
-MVP 聚焦本地音訊匯入、逐字稿、Codex CLI 摘要、JSON 驗證、Markdown 匯出與任務紀錄。後續依 §17 分階段加入混合儲存與跨裝置查閱。RSS、自動排程、講者辨識、跨集搜尋及 RAG 分別驗收。
+MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markdown 匯出與任務紀錄。後續依 §17 分階段加入混合儲存與跨裝置查閱。RSS、自動排程、講者辨識、跨集搜尋及 RAG 分別驗收。
 
 非目標：繞過付費 Podcast、逆向 ChatGPT 私有 API、共享帳號憑證、無限制雲端推理、公開多人 SaaS。
 
-## 2. Codex-first 決策（ADR-001）
+## 2. 摘要服務決策（ADR-003）
 
-預設以本地安裝的 Codex CLI 執行 `codex exec`，使用現有 ChatGPT 訂閱登入，將逐字稿交由雲端模型分析。CLI 在本地執行不代表推理在本地。ChatGPT Plus 與 API 分開計費；訂閱額度有限，不保證無人值守摘要用途或長期可用性。Phase 0 必須確認當前官方條款、帳號權限及實際摘要測試，通過後才啟用自動化。
+[方案 G](AI_GATEWAY.md) 取代 ADR-001 的 Codex-first 預設策略。G0 只更新設計。G7 完成後，新安裝環境優先推薦已驗證的外部 Gateway，既有使用者維持原設定。後端直接以 HTTP 呼叫 Gateway 的 Chat Completions 介面，無需另建服務或引入 AI SDK。
 
-| Provider | 執行方式 | 預設 | 費用與限制 |
-|---|---|---|---|
-| codex | ChatGPT 登入 + codex exec | 是 | 現有訂閱額度；須通過驗證 |
-| chatgpt_manual | 人工提交及匯入 | 備用 | 現有訂閱 |
-| ollama | 本地 HTTP API | 選用 | 硬體與電力成本 |
-| openai_api | 官方 API | 停用 | 獨立計費，須明確授權 |
+| Provider | 執行方式 | 狀態與限制 |
+|---|---|---|
+| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | 規劃中，逐組驗證目的地、上游模型、格式與計費 |
+| codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
+| manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
+
+Codex CLI 在本機執行仍使用雲端推理。ChatGPT 訂閱與 API 分開計費，訂閱不保證可透過 Gateway 使用。無人值守前須另行確認條款、帳號權限與實際測試。第一版不另接 Ollama 或付費供應商 SDK。
 
 本節的雲端授權只涵蓋指定摘要請求。§3 的私人儲存發布必須另行授權。
 
-禁止逆向 API、提取 session token、繞過額度、自動購買 credits 或自動切換付費 API。預設 `ALLOW_PAID_API=false`、`ALLOW_CLOUD_EXPORT=false`；使用者確認雲端傳輸後可針對指定 RSS 或集數持久授權。未授權則等待，不傳送資料。額度不足保留 checkpoint，等待恢復。Codex 不可用時提供人工交接或使用者選定的 Ollama 備援，不靜默切換。
+禁止逆向 API、提取 session token、繞過額度、自動購買 credits 或自動切換付費 API。預設 `ALLOW_PAID_API=false`、`ALLOW_CLOUD_EXPORT=false`；方案 G 每次請求均需獨立確認，整集與 RSS 持久授權延後。未授權則等待，不傳送資料。額度不足保留 checkpoint，等待恢復。服務不可用時提供人工交接，不靜默切換。
 
 ## 3. 系統架構
 
@@ -38,13 +39,13 @@ flowchart TD
   E --> F[Optional diarization and normalization]
   F --> G[Summary Task Manager]
   G --> H[Cloud consent and quota gate]
-  H --> I[Codex exec worker / ChatGPT login]
+  H --> I[External AI Gateway]
+  H --> K[Optional Codex CLI]
+  K --> J
   I --> J[Structured JSON output]
   G --> Q[Optional manual handoff]
   Q --> L
-  G --> K[Optional Ollama / paid API]
-  K --> L[Schema and evidence validation]
-  J --> L
+  J --> L[Schema and evidence validation]
   E --> M[本機工作區]
   L --> M
   M --> X[本機 CLI 與預覽]
@@ -67,7 +68,7 @@ flowchart TD
 | Database | PostgreSQL（開發用 Docker Compose，正式用託管服務） | 已發布單集、版本、摘要投影及查詢 |
 | Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
-| Summary | Codex CLI / ChatGPT subscription | 預設摘要引擎 |
+| Summary | 外部 Gateway（規劃中）／Codex CLI／人工交換 | 摘要生成與本機驗證 |
 | ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
 | ASR model 候選 | X-ASR zh-en `punct-int8` / 多語 Whisper `small` | 第一輪用 sherpa-onnx 在本機 CPU 比較；SenseVoice 為備選 |
 | Audio | FFmpeg / ffprobe | 解碼與檢查 |
@@ -85,7 +86,7 @@ flowchart TD
 5. ffprobe 檢查時長，FFmpeg 產生 16kHz mono PCM 暫存，保留時間軸。避免刪除靜音造成時間戳記偏差。
 6. ASR 輸出原始 JSON、SRT、VTT；必要時執行講者辨識、低信心區段再辨識。
 7. 依段落邊界分 chunk，建立摘要任務包與 manifest。
-8. Codex worker 檢查授權及登入，依序執行 map/reduce，保存每個 chunk 的 JSON；人工模式才等待上傳，本地模式由 Ollama 處理。
+8. 依選定的摘要方式檢查授權與認證，執行 direct 或逐批 map/reduce，保存每次回覆並驗證。人工模式等待匯入。
 9. 預設自動驗證 schema、episode ID、transcript hash、引用 segment ID 與直接引文。驗證失敗不得發布；驗證通過不代表人工品質驗收通過。
 10. 正常流程驗證通過後自動產生及版本化 Markdown，不強制等待人工驗收。只有使用者要求品質覆核時才開啟聽校、摘要與原文對照及人工修訂流程；原始結果不被覆寫，必要時另存修訂版本。品質覆核不能替代雲端傳送授權，兩者獨立。本段為目標流程；目前 Phase 1 的雲端執行仍需逐批確認，尚未啟用無人值守。
 
@@ -164,7 +165,7 @@ Phase 1 本機 CLI 暫以 X-ASR 為預設，使用者可逐次以 `transcribe --
 
 時間採整數毫秒，ID 在同版本內固定；逐字稿原始版 immutable。校正版必須保留修改紀錄。講者分群不等於真實身份識別；姓名由使用者確認。pyannote 等模型可能需要免費帳號及授權接受。
 
-## 6. Codex CLI 自動摘要協議
+## 6. 摘要協議與驗證
 
 ### 6.1 Task package
 
@@ -220,16 +221,9 @@ Phase 1 支援本機修訂已驗證的整集摘要：`revision-prepare` 輸出�
 
 ### 6.4 Provider interface
 
-```python
-from typing import Protocol
+方案 G 從現有 Runner 抽離共用的單次執行介面。後端傳入已核准的任務包、輸出 Schema 及設定，取得候選回覆、可用的用量資料或分類錯誤。人工交換維持獨立的準備及匯入流程。持久化佇列延後至 Phase 2。
 
-class SummaryProvider(Protocol):
-    def submit(self, task): ...
-    def collect(self, handle): ...
-    def capabilities(self): ...
-```
-
-Codex provider 的 submit 建立持久任務並排入單一 worker，collect 讀取已驗證的結果；Manual provider 的 submit 生成 package，collect 在未匯入時回傳 pending；Ollama provider 產生 JSON；API provider 需 explicit opt-in。統一回傳狀態、provider、model（可未知）、prompt_version、輸入 hash、output path 及錯誤，不記錄未提供的 token usage。
+Gateway 使用 [ADR-003 的 HTTP 契約](AI_GATEWAY.md)，不套用 Codex 的登入與推理強度參數。以下 §6.5、§6.6 只適用於 Codex。
 
 ### 6.5 Codex CLI 安裝、認證與 smoke test
 
@@ -296,7 +290,7 @@ class CodexProvider:
 - Phase 1 每次確認送出的 Codex map／reduce 嘗試均應有本機用量收據並顯示於終端機，列出請求的模型、推理強度、速度設定及耗時。可取得時另記 CLI 回報的輸入、輸出、快取與總 token，並依可識別的模型及速度計算參考 credits。不記錄提示詞、回應原文或 subprocess 事件；未回報的計數標示未知，不由位元組推算。參考值不是實際費用或訂閱額度百分比，亦不嘗試事後補送。
 - 認證失效：WAITING_FOR_AUTH，通知管理者重新登入；不自動提取憑證。
 - 額度不足：WAITING_FOR_QUOTA，依官方提供的恢復資訊或人工確認再續跑；不得密集輪詢或購買額度。
-- 網路/暫時錯誤：有限次退避重試；未知錯誤先保留診斷並停止；不可將所有非零 exit code 視為額度不足。
+- 網路/暫時錯誤：逐次確認模式禁止自動重試，有限次退避僅供未來背景工作；未知錯誤先保留診斷並停止；不可將所有非零 exit code 視為額度不足。
 - 無效 JSON 或引用：INVALID_RESPONSE，最多一次受控修正後人工審核。Phase 1 單批模式將通過大小限制、但未通過本機 map 驗證的回應另存為私有未驗證檔。它不算完成；使用者可用 `summary map-repair` 在本機另存修復副本：只在同批有唯一的正規化原文匹配時改引文引用，缺漏或多重匹配預設拒絕，除非明確選擇移除該選填引文。檢視副本後仍須獨立匯入；程式不會重送。`episode resume` 若找到保留的 map 或 reduce 回應，會列出建議的私有副本路徑與離線指令參數；不會讀取回應內容或自行產生副本。`map-repair`、`map-import`、`reduce-repair` 與 `reduce-import` 可用 `--workspace` 選取原任務。`summary reduce-repair` 僅在重新驗證的既有 Reduce 包所附原文證據中尋找唯一匹配；找不到或有多重匹配的選填引文，須明確使用 `--drop-unmatched` 才能移除。它不修改其他摘要內容，不覆寫原始回應，也不自動匯入；副本仍須通過原有證據驗證後才能匯出。
 - 每次執行記錄 CLI 版本、可確認的模型、耗時、exit code、錯誤分類；未知 token usage 保留 null。`summary usage` 可離線分頁查看本機用量收據，不查帳戶也不補發請求。
 
@@ -330,7 +324,7 @@ C3 的 [0002_publications](../apps/backend/migrations/versions/0002_publications
 ```text
 DISCOVERED -> QUEUED -> DOWNLOADING -> PREPROCESSING
  -> TRANSCRIBING -> DIARIZING(optional) -> TRANSCRIPT_READY
- -> SUMMARY_PENDING -> WAITING_FOR_CONSENT / WAITING_FOR_AUTH / SUMMARIZING (codex/local) / WAITING_FOR_USER (manual)
+ -> SUMMARY_PENDING -> WAITING_FOR_CONSENT / WAITING_FOR_AUTH / SUMMARIZING (gateway/codex) / WAITING_FOR_USER (manual)
  -> VALIDATING -> SUMMARY_READY -> EXPORTING -> COMPLETED
 ```
 
@@ -370,9 +364,9 @@ C2 已提供 [`episode publication-preview`](../README.md#offline-publication-pr
 podcast-ai ingest episode.mp3
 podcast-ai subscribe https://example.org/feed.xml
 podcast-ai transcribe ep_001 --asr large-v3
-podcast-ai summary run ep_001 --provider codex --language zh-TW
+podcast-ai summary run-direct --workspace ./data/example --provider gateway --model podcast-summary
 # 人工備援
-podcast-ai summary prepare ep_001 --provider chatgpt_manual --language zh-TW
+podcast-ai summary prepare ep_001 --provider manual --language zh-TW
 podcast-ai summary import task_001 summary.json
 podcast-ai export ep_001 --format obsidian
 podcast-ai jobs retry job_001
@@ -382,7 +376,7 @@ podcast-ai jobs retry job_001
 
 正式 Web UI 採 React + TypeScript + Vite，優先用原生 HTML 語意與 daisyUI 元件，版面用 Tailwind CSS；只有複雜互動確有需要時才引入 Base UI。localhost 預覽 CLI 在 React 的 HTML、JavaScript 和 CSS 三個檔案齊全且非空時預設開啟 React 單集庫。若有缺檔或空檔，改用原生 JavaScript。可用 `--native` 直接開啟原生預覽，或用 `--react` 要求 React 資產齊全，兩者不可並用。沿用 `--import-dir` 與 `--model-dir` 分別啟用本機匯入與轉錄。React 靜態檔需先建置，但兩種預覽執行時都不需 Node。遷移順序見 [Phase 3](#phase-3--web-ui)。
 
-Dashboard：待處理、失敗、等待授權／登入／額度、完成集數；不以虛構百分比呈現無法測量的進度。Library：訂閱、集數、語言、日期、搜尋。Episode detail：音訊播放器、逐字稿、章節、摘要、版本及引用跳轉。Summary inbox：Codex 自動處理狀態、重新登入提示、額度等待、手動備援下載 package、複製 prompt、上傳 JSON、查看驗證錯誤、重新提交。Settings：模型、語言、匯出路徑、資源限制、雲端授權。Logs：stage、最近錯誤及 retry；不得顯示 secret。
+Dashboard：待處理、失敗、等待授權／登入／額度、完成集數；不以虛構百分比呈現無法測量的進度。Library：訂閱、集數、語言、日期、搜尋。Episode detail：音訊播放器、逐字稿、章節、摘要、版本及引用跳轉。Summary inbox：所選摘要服務的處理狀態、重新登入提示、額度等待、手動備援下載 package、複製 prompt、上傳 JSON、查看驗證錯誤、重新提交。Settings：模型、語言、匯出路徑、資源限制、雲端授權。Logs：stage、最近錯誤及 retry；不得顯示 secret。
 
 React 使用原生音訊元素搭配自訂播放器：播放／暫停、時間軸、倍速、靜音和適用時的音量控制；引用跳轉不會自動播放。原生預覽的播放器不變。
 
@@ -440,9 +434,9 @@ AutoPodcast/
 
 `sudo nixos-rebuild switch`（flake 使用對應系統配置）。此配置是起點，GPU 驅動與 Docker GPU passthrough 視實際 Nixpkgs 及 GPU 而定。
 
-本機開發用 [Docker Compose](../infrastructure/compose.yml) 啟動 PostgreSQL，隔離測試庫另行建立。正式環境部署閱讀端及 API，透過私有連線使用託管 PostgreSQL 與私有物件儲存。ASR、Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
+本機開發用 [Docker Compose](../infrastructure/compose.yml) 啟動 PostgreSQL，隔離測試庫另行建立。正式環境部署閱讀端及 API，透過私有連線使用託管 PostgreSQL 與私有物件儲存。ASR、選用的 Codex CLI、工作區及 Vault 留在本機。以下完整服務清單與上線流程供未來背景工作階段參考。
 
-目標 compose services：frontend、api、worker-general、worker-asr、scheduler、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是規格示例。
+目標 compose services：frontend、api、worker-general、worker-asr、scheduler、redis；worker-codex 預設在 NixOS host 以獨立非 root 帳號運行；worker-llm 僅 Ollama 或 API 模式需要。API 綁定 localhost 或私有 Tailscale interface，由 Nginx reverse proxy；Postgres/Redis 不 publish ports。使用 persistent volumes、healthchecks、readiness、non-root、資源上限、固定 image digest。整合服務前建立 compose、Dockerfile 及 migration，以下 env 是選用 Codex 的規格示例。Gateway 由外部獨立管理，設定見 [ADR-003](AI_GATEWAY.md)。
 
 ```dotenv
 SUMMARY_PROVIDER=codex
@@ -458,7 +452,7 @@ DATA_DIR=/data
 OBSIDIAN_EXPORT_DIR=/exports
 ```
 
-上線流程：建立資料目錄與 permissions → build images → 啟動 DB/Redis → migration → API → worker → scheduler → health check → 匯入測試音訊 → Codex 自動摘要驗證 → 驗證 Obsidian → 備份還原演練。
+上線流程：建立資料目錄與 permissions → build images → 啟動 DB/Redis → migration → API → worker → scheduler → health check → 匯入測試音訊 → 已選服務的摘要驗證 → 驗證 Obsidian → 備份還原演練。
 
 ### 14.1 Host Codex worker
 
@@ -477,7 +471,7 @@ CODEX_APPROVAL_POLICY=never
 - RSS/URL 使用 SSRF 防護：僅 HTTP(S)，解析並拒絕 loopback、private/link-local、metadata IP；每次 redirect 重新驗證，限制下載 worker egress，防 DNS rebinding。
 - 音訊解碼採隔離程序、timeout、檔案及磁碟 quota；命令使用 argv，不拼接 shell。
 - ASR worker 完成模型下載後禁止外部網路；本地 embedding 同理。下載 worker 單獨允許網路。
-- Codex 與 ChatGPT manual 傳輸前明示 cloud transfer；不將個人敏感音訊預設提交，依需求檢查 ChatGPT Data Controls。
+- Gateway、Codex 與人工雲端交接在傳輸前明示 cloud transfer；不將個人敏感音訊預設提交，依需求檢查 ChatGPT Data Controls。
 - 禁用非必要 telemetry、禁止 secret 進 logs 或 git；API keys（若啟用）使用 secret mount，禁止自行提取或保存 ChatGPT session token；官方 CLI 認證儲存由專用帳號保護。
 - 對匯入 JSON 設 size 上限、schema 驗證；Markdown/HTML 渲染防 XSS；音訊路徑不信任來源檔名。
 - Paid API 預設完全停用；不得自動 fallback 或自動購買 credits。若未來啟用，加入每任務 token budget、服務端硬性申請上限及 usage audit。
@@ -498,7 +492,7 @@ RTF = 處理秒數 / 音訊秒數，越小越快。測試中記錄下載、ASR�
 - [ ] 安裝 FFmpeg 與一個 ASR backend。
 - [ ] 建立中英文、混語、技術名詞和多人對談測試樣本。
 - [ ] 依 [ASR 評估計畫](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)在 sherpa-onnx 比較 X-ASR zh-en 與多語 Whisper；需要比較 runtime 時，再用同版本 Whisper 跑 faster-whisper。
-- [ ] 驗證 Codex 訂閱登入、官方用途限制、非互動 JSON 輸出及無額外 API 費用。
+- [ ] 驗證所選服務的認證、用途限制、JSON 輸出及無額外 API 費用。Codex 另確認訂閱登入，Gateway 依 G6 逐組驗證。
 - [ ] 保存 benchmark CSV 及人工校對結果。
 
 Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認混語保留及時間戳記。
@@ -508,12 +502,12 @@ Exit gate：選出可穩定處理至少一集真實 Podcast 的模型，確認�
 - [ ] 保存 raw transcript JSON/SRT/VTT（本機 CLI 已支援分開保存，仍待一集真實音訊驗收）。
 - [ ] Pydantic manifest / summary schema。
 - 本機 `episode prepare` 建立新的私有工作區，保存音訊內容雜湊、選定模型、摘要語言與固定的摘要任務 ID。`episode resume` 不需要原始音檔路徑；未完成轉錄須提供相符的本機模型，已完成則驗證逐字稿雜湊後接續。字幕不支援的字元或既有衝突單獨回報，不修改原始逐字稿。工作區格式初版不遷移既有任務，也不自動傳送資料。`episode status` 在本機唯讀檢查已保存的轉錄視窗、逐字稿完整性與摘要下一步，不讀取音檔或產生新檔；視窗數不是進度百分比。
-- [ ] CodexProvider、task package、prompt、JSON Schema、evidence validation。
+- [ ] 所選摘要服務、task package、prompt、JSON Schema、evidence validation。
 - [ ] Markdown emitter、版本管理、CLI 錯誤訊息。
 
 `episode summarize-next` 依既有本機工作區選擇下一步：未送出且符合大小上限的單一 chunk 走整集直出，其他任務維持 map/reduce；若已有可匯出的摘要、保留回覆或尚未釐清的嘗試，僅提供本機匯出或復原。每個雲端請求仍需個別確認，不會自動重送。
 
-Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
+Exit gate：一集音訊可從匯入到經授權的自動摘要，再生成可閱讀 Obsidian 筆記；無 API 帳單需求。人工品質覆核按需啟用，不是正常流程的等待點；產品驗收仍須另行記錄抽樣品質，且雲端授權、額度及資料驗證不可省略。
 
 ### 方案 C 分階段交付（ADR-002）
 
@@ -527,6 +521,14 @@ Exit gate：一集音訊可從匯入到 Codex CLI 自動摘要，再生成可閱
 - [ ] C4 實機驗收仍需以手機和桌機從私有網路驗證跨裝置閱讀。
 - [x] C5 以隔離 PostgreSQL、TLS 及私有目錄演練資料庫與物件還原、撤回重播、權限與摘要投影重建。詳見[上線與復原手冊](PRIVATE_DEPLOYMENT.md)。
 - [ ] C5 完成費用、保留政策、權限、備份與還原驗收，再核准私有部署。
+
+### 方案 G 分階段交付（ADR-003）
+
+方案 C 隔離實作後先完成[外部 Gateway 整合](AI_GATEWAY.md)，再規劃方案 D 整集授權與流程整合。C4 實機及 C5 正式部署仍須獨立驗收。
+
+- G0 定義架構與授權範圍。G1 抽離執行介面，G2 接入 HTTP，G3 串接摘要與復原。
+- G4 增加通用 CLI，G5 接入本機預覽。以上先以模擬服務驗證。
+- G6 分別記錄各服務與模型的[實測結果](VERIFICATION.md#gateway-acceptance)。G7 才調整新安裝建議並驗證升級與回退。
 
 ### Future feature — manual audio URL import
 
@@ -586,6 +588,7 @@ Exit gate：搜尋及引用正確、重啟後恢復任務、備份可還原。
 | 錯 episode/hash | 拒絕跨集結果 |
 | 不存在 segment / quote | 驗證失敗或需人工覆核 |
 | 缺 chunk | partial，不標示完成 |
+| Gateway 未授權、逾時、回覆無效 | 未授權零請求，逾時不重送，無效結果不得發布 |
 | Codex 登入失效 | WAITING_FOR_AUTH，重新登入後續跑 |
 | 私有儲存未授權 | 不向儲存服務傳送任何資料，含中繼資料與雜湊 |
 | 私有發布中斷、撤回或還原 | 不顯示部分版本，不重複發布，不復活已撤回內容。詳見[驗收矩陣](VERIFICATION.md#hybrid-storage-acceptance) |
