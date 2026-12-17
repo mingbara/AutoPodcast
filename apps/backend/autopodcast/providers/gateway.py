@@ -1,0 +1,212 @@
+"""Single supervised Chat Completions request through an injected transport."""
+
+import json
+import re
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass, field
+from hashlib import sha256
+from ipaddress import ip_address
+from typing import Annotated, Literal
+
+import httpx2
+from pydantic import BaseModel, Field, RootModel
+
+from autopodcast.providers.base import ProviderError, SummaryResponse
+from autopodcast.storage.json_input import JSONInputError, parse_json
+
+_REQUEST_LIMIT = 20 * 1024 * 1024
+_ENVELOPE_LIMIT = 4 * 1024 * 1024
+_CONTENT_LIMIT = 512 * 1024
+Format = Literal["json_schema", "json_object", "text"]
+Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
+
+
+class GatewayError(ProviderError):
+    """Safe for display. Never include HTTP bodies or exception text."""
+
+
+@dataclass(frozen=True)
+class GatewaySettings:
+    base_url: str = field(repr=False)
+    api_key: str = field(repr=False)
+    model: str
+    response_format: Format = "json_schema"
+    timeout_seconds: int = 300
+
+    def endpoint(self) -> httpx2.URL:
+        if (
+            not re.fullmatch(r"[!-~]{1,4096}", self.api_key)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", self.model)
+            or self.response_format not in ("json_schema", "json_object", "text")
+            or type(self.timeout_seconds) is not int
+            or not 1 <= self.timeout_seconds <= 3600
+        ):
+            raise GatewayError("Invalid Gateway settings")
+        match = re.fullmatch(
+            r"https?://(\[[A-Fa-f0-9:.]+\]|[a-zA-Z0-9.-]{1,253})(?::[0-9]{1,5})?/v1/?",
+            self.base_url,
+        )
+        if not match:
+            raise GatewayError("Invalid Gateway base URL")
+        host = match[1]
+        try:
+            if host.startswith("["):
+                if ip_address(host[1:-1]).version != 6:
+                    raise GatewayError("Invalid Gateway IPv6 address")
+            elif re.fullmatch(r"[0-9.]+", host):
+                ip_address(host)
+            elif any(
+                not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in host.split(".")
+            ):
+                raise GatewayError("Invalid Gateway hostname")
+            url = httpx2.URL(self.base_url.rstrip("/") + "/chat/completions")
+        except (httpx2.InvalidURL, ValueError):
+            raise GatewayError("Invalid Gateway base URL") from None
+        if not url.host or (url.port is not None and not 1 <= url.port <= 65535):
+            raise GatewayError("Invalid Gateway host or port")
+        if url.scheme == "http" and url.host not in ("127.0.0.1", "::1"):
+            raise GatewayError("Gateway requires HTTPS outside numeric loopback")
+        return url
+
+
+@dataclass(frozen=True)
+class GatewayScope:
+    endpoint: str
+    model: str
+    response_format: Format
+    body_sha256: str
+    size_bytes: int
+
+
+class GatewayUsage(BaseModel, frozen=True):
+    prompt_tokens: Count | None = None
+    completion_tokens: Count | None = None
+    total_tokens: Count | None = None
+
+
+@dataclass(frozen=True)
+class GatewayResponse(SummaryResponse[GatewayUsage]):
+    reported_model: str | None = field(default=None, repr=False)
+
+
+class _Message(BaseModel):
+    role: Literal["assistant"]
+    content: str
+    refusal: None = None
+    tool_calls: None = None
+    function_call: None = None
+
+
+class _Choice(BaseModel):
+    finish_reason: Literal["stop"]
+    message: _Message
+
+
+class _Envelope(BaseModel):
+    choices: list[_Choice] = Field(min_length=1, max_length=1)
+    error: None = None
+    usage: GatewayUsage | None = None
+    model: str | None = Field(default=None, max_length=200)
+
+
+def _body(prompt: bytes, schema: bytes, settings: GatewaySettings) -> bytes:
+    if not prompt.strip() or len(prompt) + len(schema) > _REQUEST_LIMIT:
+        raise GatewayError("Empty or oversized Gateway request")
+    try:
+        contract = parse_json(RootModel[dict[str, object]], schema).root
+        if contract.get("type") != "object":
+            raise GatewayError("Expected an object schema")
+        instruction = "Return only JSON matching the supplied schema. Do not use tools."
+        payload: dict[str, object] = {"model": settings.model, "stream": False}
+        if settings.response_format == "json_schema":
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "summary", "schema": contract},
+            }
+        else:
+            instruction += "\nJSON Schema:\n" + schema.decode()
+            if settings.response_format == "json_object":
+                payload["response_format"] = {"type": "json_object"}
+        payload["messages"] = [
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": prompt.decode()},
+        ]
+        data = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+    except (JSONInputError, UnicodeError, RecursionError, ValueError):
+        raise GatewayError("Invalid Gateway prompt or schema") from None
+    if len(data) > _REQUEST_LIMIT:
+        raise GatewayError("Oversized Gateway request")
+    return data
+
+
+_STATUS_ERRORS = {
+    401: "Gateway authentication failed",
+    403: "Gateway access denied",
+    404: "Check Gateway endpoint and model",
+    429: "Gateway quota or rate limit reached",
+}
+
+
+def _decode(response: httpx2.Response) -> GatewayResponse:
+    status = response.status_code
+    if status != 200:
+        raise GatewayError(_STATUS_ERRORS.get(status, f"Gateway HTTP {status}"))
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise GatewayError("Compressed Gateway response refused")
+    body = bytearray()
+    for part in response.iter_bytes():
+        if len(body) + len(part) > _ENVELOPE_LIMIT:
+            raise GatewayError("Oversized Gateway response")
+        body.extend(part)
+    try:
+        result = parse_json(_Envelope, bytes(body))
+    except JSONInputError:
+        raise GatewayError("Incomplete or invalid Gateway response") from None
+    content = result.choices[0].message.content.encode()
+    if not content.strip() or len(content) > _CONTENT_LIMIT:
+        raise GatewayError("Empty or oversized Gateway content")
+    return GatewayResponse(content, result.usage, result.model)
+
+
+class GatewayProvider:
+    """The caller owns the transport and checks route and billing eligibility."""
+
+    def __init__(
+        self, transport: httpx2.BaseTransport, *, confirm: Callable[[GatewayScope], bool]
+    ) -> None:
+        self._transport = transport
+        self._confirm = confirm
+
+    def execute(self, request: bytes, schema: bytes, settings: GatewaySettings) -> GatewayResponse:
+        endpoint = settings.endpoint()
+        body = _body(request, schema, settings)
+        scope = GatewayScope(
+            str(endpoint),
+            settings.model,
+            settings.response_format,
+            sha256(body).hexdigest(),
+            len(body),
+        )
+        if self._confirm(scope) is not True:
+            raise GatewayError("Gateway request cancelled before sending")
+        # Send the approved bytes directly. No redirect handling, proxies or retries here.
+        post = httpx2.Request(
+            "POST",
+            endpoint,
+            content=body,
+            headers={
+                "Authorization": f"Bearer {settings.api_key}",
+                "Content-Type": "application/json",
+                "Accept-Encoding": "identity",
+            },
+            extensions={"timeout": httpx2.Timeout(settings.timeout_seconds).as_dict()},
+        )
+        try:
+            with closing(self._transport.handle_request(post)) as response:
+                return _decode(response)
+        except httpx2.TimeoutException:
+            raise GatewayError("Gateway timeout, delivery unknown") from None
+        except (httpx2.HTTPError, OSError):
+            raise GatewayError("Gateway transport failed, delivery unknown") from None

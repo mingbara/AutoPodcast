@@ -16,7 +16,7 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | 規劃中，逐組驗證目的地、上游模型、格式與計費 |
+| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G2 已以模擬傳輸測試，尚未開放使用。逐組驗證目的地、上游模型、格式與計費 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
@@ -68,7 +68,7 @@ flowchart TD
 | Database | PostgreSQL（開發用 Docker Compose，正式用託管服務） | 已發布單集、版本、摘要投影及查詢 |
 | Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
-| Summary | 外部 Gateway（規劃中）／Codex CLI／人工交換 | 摘要生成與本機驗證 |
+| Summary | 外部 Gateway（離線測試中）／Codex CLI／人工交換 | 摘要生成與本機驗證 |
 | ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
 | ASR model 候選 | X-ASR zh-en `punct-int8` / 多語 Whisper `small` | 第一輪用 sherpa-onnx 在本機 CPU 比較；SenseVoice 為備選 |
 | Audio | FFmpeg / ffprobe | 解碼與檢查 |

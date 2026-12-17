@@ -13,6 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+gateway = ["httpx2>=2.0.0,<3"]
 asr = ["faster-whisper>=1.1,<2"]
 sherpa = [
     "numpy>=2,<3",

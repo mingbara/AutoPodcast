@@ -60,6 +60,9 @@ dependencies = [
 asr = [
     { name = "faster-whisper" },
 ]
+gateway = [
+    { name = "httpx2" },
+]
 sherpa = [
     { name = "numpy" },
     { name = "sherpa-onnx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -99,13 +102,14 @@ services = [
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.1,<2" },
+    { name = "httpx2", marker = "extra == 'gateway'", specifier = ">=2.0.0,<3" },
     { name = "numpy", marker = "extra == 'sherpa'", specifier = ">=2,<3" },
     { name = "pyarrow", marker = "extra == 'test-data'", specifier = ">=19,<27" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "sherpa-onnx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'sherpa'", specifier = "==1.13.8" },
     { name = "typer", specifier = ">=0.15,<1" },
 ]
-provides-extras = ["asr", "sherpa", "test-data"]
+provides-extras = ["gateway", "asr", "sherpa", "test-data"]
 
 [package.metadata.requires-dev]
 database = [
