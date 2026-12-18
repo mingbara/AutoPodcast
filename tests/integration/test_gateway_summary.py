@@ -49,7 +49,7 @@ def _workspace(tmp_path: Path, *, multi: bool = False, readings: bool = False) -
                 ASRSegment(
                     i * 500,
                     (i + 1) * 500,
-                    _reading(i, multi) if readings else f"Excerpt {i + 1}. " + "x" * 4100,
+                    _reading(i, multi) if readings else f"Excerpt {i + 1}. 观察气温。" + "x" * 4100,
                 )
                 for i in range(2 if multi else 1)
             ]
@@ -198,6 +198,38 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
     (note,) = notes.glob("*.md")
     assert "Synthetic summary" in note.read_text()
     assert len(list(usage.parent.iterdir())) == 1
+
+
+@pytest.mark.parametrize("quote", ["观察气温。", "觀察氣溫。", None])
+def test_map_quotes_preserve_source_script(tmp_path: Path, quote: str | None) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    reply = json.loads(_reply(task, "c001"))
+    reply["tldr"][0]["text"] = "觀察氣溫。"
+    if quote is None:
+        reply["quotes"] = []
+    else:
+        reply["quotes"][0]["quote"] = quote
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        system, user = json.loads(post.content)["messages"]
+        assert "Simplified and Traditional Chinese" in system["content"]
+        assert '"quotes": []' in system["content"]
+        assert "观察气温。" in user["content"]
+        return _response(json.dumps(reply))
+
+    def run() -> Path:
+        return run_gateway_next(
+            workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True
+        )
+
+    if quote == "觀察氣溫。":
+        with pytest.raises(SummaryError, match="Quote not found"):
+            run()
+        _blocked(workspace, "review_map")
+        assert not (task / "map-results/c001.json").exists()
+    else:
+        assert json.loads(run().read_bytes())["summary"] == reply
+    assert json.loads((task / "gateway-map-response-c001.json").read_bytes()) == reply
 
 
 @pytest.mark.parametrize("invalid_stage", [None, "map", "reduce"])

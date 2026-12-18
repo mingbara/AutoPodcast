@@ -134,7 +134,15 @@ def _body(prompt: bytes, schema: bytes, settings: GatewaySettings) -> bytes:
         contract = parse_json(RootModel[dict[str, object]], schema).root
         if contract.get("type") != "object":
             raise GatewayError("Expected an object schema")
-        instruction = "Return only JSON matching the supplied schema. Do not use tools."
+        instruction = (
+            "Return only JSON matching the supplied schema. Do not use tools. "
+            "Use the requested summary language for prose only. For each quotes[].quote, "
+            "copy a contiguous substring of raw_text from the single cited segment. "
+            "Preserve punctuation, spelling and the original script. Never translate a quote or "
+            "convert between Simplified and Traditional Chinese, even for a zh-TW summary. "
+            "Verify each quote against raw_text before returning it. Omit any uncertain "
+            'quote and return "quotes": [] if none can be verified.'
+        )
         payload: dict[str, object] = {"model": settings.model, "stream": False}
         if settings.response_format == "json_schema":
             payload["response_format"] = {

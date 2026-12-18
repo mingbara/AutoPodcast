@@ -8,6 +8,8 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **G7 — [supervised CLIProxyAPI](../README.md#use-cliproxyapi-for-summaries).** New installations can opt into the verified local Docker route from the CLI and React preview. Existing Codex and manual workflows remain available. The only recommended combination is v8.1.31, Codex gpt-6-luna and JSON Schema.
 
+**G7 quote fidelity.** Gateway instructions now separate summary language from verbatim quotes across direct, map and reduce. Script conversion can invalidate several quotes in one reply. Offline recovery still checks every quote against its cited source. No change to schemas, stored packages or approval rules.
+
 **Next work — Plan D.** Define whole-episode authorization, interruption and recovery using synthetic fixtures first. Keep the current one-request confirmation until that boundary is reviewed. Real-episode quality, unattended use, RSS and background jobs remain open.
 
 **[Hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 adds [offline file inspection](../README.md#offline-publication-preview) and [private publication records](PUBLICATION.md). C3 implements private publication with a filesystem object adapter in isolation. C4 covers authenticated reading and catalog search. C5 has a tested [local recovery drill](PRIVATE_DEPLOYMENT.md). External deployment, physical phone access and operator approval are blocked. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
@@ -31,6 +33,8 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+- G7 quote fidelity passed independent review and three synthetic Gateway map cases (original script, converted script rejected, optional quotes omitted). A retained map was recovered offline by restoring three exact source excerpts. Only quote text changed. The original remained intact and the planner advanced to the next map. `make static` passed. `make test` and `make check` each passed 657 tests with 1 skipped and 37 deselected. All 225 local documentation references passed. No UI changes or new live requests. Model adherence to the revised prompt remains unverified.
 
 **G7 — installation, supervised dispatch and rollback.** Shared private policy validation, restricted operational HTTP to the tested loopback route and bound browser approvals to simulation or cloud mode. No schema or data migration. The operator must verify the running service, account and billing. An OAuth refresh requires reopening the preview.
 
