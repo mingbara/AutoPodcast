@@ -58,3 +58,34 @@ def gateway_pending(task: Path, completed_maps: set[str]) -> bool:
     except (JSONInputError, OSError):
         return True
     return False
+
+
+def latest_gateway_usage(task: Path) -> dict[str, object] | None:
+    """Project a single private receipt without sending raw content or hashes to the UI."""
+    directory = task / "gateway-usage"
+    try:
+        if not os.path.lexists(directory):
+            return None
+        if directory.is_symlink():
+            raise JSONInputError("Invalid receipt directory")
+        latest = max(directory.iterdir(), key=lambda p: p.lstat().st_mtime_ns, default=None)
+        if latest is None:
+            return None
+        receipt = parse_json(GatewayReceipt, read_bounded(latest, 8192))
+        if receipt.task_id != task.name or receipt.filename != latest.name:
+            raise JSONInputError("Invalid Gateway receipt")
+        return {
+            "stage": receipt.stage,
+            "chunk": receipt.chunk,
+            "state": receipt.state,
+            "requested_model": receipt.requested_model,
+            "elapsed_ms": receipt.duration_ms,
+            "tokens": {
+                key: str(value)
+                for key, value in receipt.tokens.model_dump(exclude_none=True).items()
+            }
+            if receipt.tokens
+            else {},
+        }
+    except (OSError, JSONInputError):
+        return {"state": "unavailable"}

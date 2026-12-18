@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
 
+import httpx2
 import pytest
 from typer.testing import CliRunner
 
@@ -21,7 +22,9 @@ from autopodcast.cli import app
 from autopodcast.codex.codex_provider import CodexError, Runner, Settings
 from autopodcast.codex.codex_usage import Execution, TokenCounts
 from autopodcast.episodes.episode import _workspace_lock, advance_episode, create_workspace
+from autopodcast.episodes.gateway_summary import PreviewGateway
 from autopodcast.preview_server import PreviewServer
+from autopodcast.providers.gateway import GatewaySettings
 from autopodcast.speech.asr import ASRSegment
 
 
@@ -109,10 +112,19 @@ class Fake:
 
 @contextmanager
 def _server(
-    root: Path, runner: Runner | None, *, usage_events: bool = False
+    root: Path,
+    runner: Runner | None,
+    *,
+    usage_events: bool = False,
+    gateway: PreviewGateway | None = None,
 ) -> Iterator[PreviewServer]:
     with PreviewServer(
-        [], 0, import_dir=root, summary_runner=runner, summary_usage_events=usage_events
+        [],
+        0,
+        import_dir=root,
+        summary_runner=runner,
+        summary_usage_events=usage_events,
+        gateway=gateway,
     ) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
@@ -422,3 +434,132 @@ def test_real_browser_provider_requires_explicit_inbox_opt_in(
     assert CliRunner().invoke(app, [*inbox, "--codex"]).exit_code == 0
     assert len(runners) == 2 and runners[0] is None and isinstance(runners[1], provider.LocalCodex)
     assert events == [False, True]
+
+
+def simulated_gateway(direct: Fake, mapped: Fake, *, reject_direct: bool = False) -> PreviewGateway:
+    settings = GatewaySettings(
+        "https://gateway.example/v1", "private-fixture-credential", "podcast-summary"
+    )
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "POST" and request.url == settings.endpoint()
+        payload = json.loads(request.content)
+        prompt = payload["messages"][1]["content"].encode()
+        single = b"not an intermediate map" in prompt
+        runner = direct if single else mapped
+        raw = runner.execute(
+            prompt,
+            json.dumps(payload["response_format"]).encode(),
+            Settings("gpt-6-luna", "medium"),
+        )
+        assert isinstance(raw, bytes)
+        reply = json.loads(raw)
+        if reject_direct and single:
+            reply["quotes"] = [{"quote": "fabricated", "segment_ids": ["segment-1"]}]
+        return httpx2.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": json.dumps(reply)},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 9007199254740993, "completion_tokens": 0},
+            },
+        )
+
+    return PreviewGateway(settings, httpx2.MockTransport(handler))
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("multi", [False, True])
+def test_gateway_browser_scope(tmp_path: Path, multi: bool) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=multi)
+    fake = Fake(workspace)
+    gateway = simulated_gateway(fake, fake)
+    route = f"imports/{workspace.name}/"
+    options: dict[str, object] = {"provider": "gateway", "model": gateway.settings.model}
+    with _server(root, Fake(workspace), gateway=gateway) as server:
+        prepare, send = route + "prepare-summary", route + "send-summary"
+        assert _request(server, prepare, options | {"endpoint": "https://other.example"})[0] == 400
+        assert _request(server, prepare, options | {"model": "other"})[0] == 409
+        for index, stage in enumerate(["map", "map", "reduce"] if multi else ["direct"]):
+            status = _wait(server, route, stage)
+            assert status["gateway_model"] == gateway.settings.model
+            assert gateway.settings.api_key not in json.dumps(status)
+            stale = json.loads(_request(server, prepare, options)[2])["approval"]
+            code, _, body = _request(server, prepare, options)
+            assert code == 200 and gateway.settings.api_key.encode() not in body
+            scope = json.loads(body)
+            assert scope["endpoint"] == str(gateway.settings.endpoint())
+            assert scope["stage"] == stage and len(scope["body_sha256"]) == 64
+            consent: dict[str, object] = {"approval": scope["approval"], "gateway_no_paid": True}
+            assert _request(server, send, consent | {"approval": stale})[0] == 409
+            assert _request(server, send, consent | {"gateway_no_paid": False})[0] == 409
+            assert (
+                _request(server, send, {"approval": scope["approval"], "included_only": True})[0]
+                == 409
+            )
+            assert len(fake.calls) == index
+            assert _request(server, send, consent)[0] == 202
+            assert _request(server, send, consent)[0] == 409
+            if stage == "map":
+                deadline = monotonic() + 5
+                while len(fake.calls) == index and monotonic() < deadline:
+                    sleep(0.03)
+        assert _wait(server, route, "export")["attempt"] == "validated"
+    with _server(root, None) as server:
+        saved = _wait(server, route, "export")
+        assert saved["gateway_model"] is None and saved["gateway_usage"]["tokens"] == {
+            "prompt_tokens": "9007199254740993",
+            "completion_tokens": "0",
+        }
+        assert _request(server, route + "note")[0] == 200
+        for receipt in (fake.task / "gateway-usage").glob("*.json"):
+            receipt.write_bytes(b"invalid")
+        assert _wait(server, route, "export")["gateway_usage"] == {"state": "unavailable"}
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize(
+    "content", ["error: private-fixture-credential", r'{"text":"\u0070rivate-fixture-credential"}']
+)
+def test_gateway_credential_echo_never_reaches_recovery(tmp_path: Path, content: str) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root)
+    route = f"imports/{workspace.name}/"
+    settings = GatewaySettings(
+        "https://gateway.example/v1", "private-fixture-credential", "podcast-summary"
+    )
+
+    def echo(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}
+                ]
+            },
+        )
+
+    gateway = PreviewGateway(settings, httpx2.MockTransport(echo))
+    with _server(root, None, gateway=gateway) as server:
+        options: dict[str, object] = {"provider": "gateway", "model": settings.model}
+        scope = json.loads(_request(server, route + "prepare-summary", options)[2])
+        assert (
+            _request(
+                server,
+                route + "send-summary",
+                {"approval": scope["approval"], "gateway_no_paid": True},
+            )[0]
+            == 202
+        )
+        report = _wait(server, route, "review_attempt")
+        assert report["gateway_usage"]["state"] == "delivery_unknown"
+        assert _request(server, route + "recovery")[0] == 409
+        assert _request(server, route + "prepare-summary", options)[0] == 409
+        assert not list(workspace.rglob("gateway-direct-response.json"))

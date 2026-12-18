@@ -210,21 +210,13 @@ class GatewayProvider:
         self._confirm = confirm
 
     def execute(self, request: bytes, schema: bytes, settings: GatewaySettings) -> GatewayResponse:
-        endpoint = settings.endpoint()
-        body = _body(request, schema, settings)
-        scope = GatewayScope(
-            str(endpoint),
-            settings.model,
-            settings.response_format,
-            sha256(body).hexdigest(),
-            len(body),
-        )
+        scope, body = prepare_gateway_request(request, schema, settings)
         if self._confirm(scope) is not True:
             raise GatewayError("Gateway request cancelled before sending")
         # Send the approved bytes directly. No redirect handling, proxies or retries here.
         post = httpx2.Request(
             "POST",
-            endpoint,
+            scope.endpoint,
             content=body,
             headers={
                 "Authorization": f"Bearer {settings.api_key}",
@@ -235,8 +227,40 @@ class GatewayProvider:
         )
         try:
             with closing(self._transport.handle_request(post)) as response:
-                return _decode(response)
+                result = _decode(response)
+                if _echoes_key(result.response, settings.api_key):
+                    raise GatewayError("Unsafe Gateway reply discarded")
+                return result
         except httpx2.TimeoutException:
             raise GatewayError("Gateway timeout, delivery unknown") from None
         except (httpx2.HTTPError, OSError):
             raise GatewayError("Gateway transport failed, delivery unknown") from None
+
+
+def prepare_gateway_request(
+    request: bytes, schema: bytes, settings: GatewaySettings
+) -> tuple[GatewayScope, bytes]:
+    endpoint = settings.endpoint()
+
+    body = _body(request, schema, settings)
+    scope = GatewayScope(
+        str(endpoint),
+        settings.model,
+        settings.response_format,
+        sha256(body).hexdigest(),
+        len(body),
+    )
+    return scope, body
+
+
+def _echoes_key(content: bytes, key: str) -> bool:
+    """Check even malformed candidates before retaining them for browser recovery."""
+    raw = content.decode()
+    if key in raw:
+        return True
+
+    # Keys are printable ASCII. Decode JSON escapes that can represent those characters.
+    def unescape(match: re.Match[str]) -> str:
+        return chr(int(match[1], 16)) if match[1] else match[2]
+
+    return key in re.sub(r'\\(?:u([0-9a-fA-F]{4})|(["\\/]))', unescape, raw)

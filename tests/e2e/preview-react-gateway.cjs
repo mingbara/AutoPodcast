@@ -1,0 +1,103 @@
+const assert = require("node:assert/strict");
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+
+async function main() {
+  const url = new URL(process.argv[2]);
+  assert.equal(url.hostname, "127.0.0.1");
+  const root = new URL("../", url).href;
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BINARY });
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 820 } });
+    page.setDefaultTimeout(9000);
+    const writes = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.name));
+    await page.route("**/*", async route => {
+      const req=route.request();
+      if(!req.url().startsWith(root)) {
+        errors.push("external destination");
+        return route.abort();
+      }
+      if(req.method()==="POST") {
+        const action=req.url().split("/").at(-1);
+        writes.push(action);
+        if(action==="prepare-summary")
+          assert.deepEqual(req.postDataJSON(),{provider:"gateway",model:"podcast-summary"});
+        if(action==="send-summary")
+          assert.deepEqual(Object.keys(req.postDataJSON()).sort(),["approval","gateway_no_paid"]);
+      }
+      if(/\/(summary|prepare-summary)$/.test(req.url())) {
+        const response=await route.fetch();
+        assert.doesNotMatch(await response.text(),/private-fixture-credential/);
+        return route.fulfill({response});
+      }
+      return route.continue();
+    });
+    await page.goto(url.href);
+    const panel=page.getByRole("region",{name:"摘要與筆記"});
+    const provider=panel.getByLabel("摘要服務");
+    const model=panel.getByLabel(/Gateway 模型/);
+    const consent=panel.getByRole("checkbox",{name:/我確認本次模擬/});
+    const send=panel.getByRole("button",{name:"確認並模擬這一次"});
+    const note=panel.getByRole("link",{name:"下載 Obsidian 筆記"});
+    async function preview(expected) {
+      await provider.selectOption("gateway");
+      assert.equal(await panel.getByLabel("推理強度").count(),0);
+      await model.selectOption("podcast-summary");
+      await panel.getByRole("button",{name:"預覽要送出的內容"}).press("Enter");
+      await consent.waitFor();
+      assert.equal(await consent.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await send.isDisabled(),true);
+      const text=await panel.locator(".summary-consent").innerText();
+      assert.match(text,expected);
+      assert.match(text,/gateway.example\/v1\/chat\/completions/);
+      assert.match(text,/json_schema/);
+      await consent.press("Space");
+    }
+    await page.getByRole("link",{name:/單集修正/}).click();
+    await provider.waitFor();
+    assert.deepEqual(writes,[]);
+    await preview(/整集單一/);
+    await provider.selectOption("codex");
+    assert.equal(await send.count(),0);
+    assert.deepEqual(writes,["prepare-summary"]);
+    await preview(/整集單一/);
+    await panel.locator("summary").click();
+    for(const width of [320,360,768,1280,1440]) {
+      await page.setViewportSize({width,height:820});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      assert.ok(await model.evaluate(el=>el.getBoundingClientRect().height>=44));
+      if(process.env.GATEWAY_SHOTS && (width===360||width===1280))
+        await panel.screenshot({path:process.env.GATEWAY_SHOTS+"/"+width+".png"});
+    }
+    await send.click();
+    const recovery=panel.getByRole("region",{name:"離線復原摘要"});
+    await recovery.getByText(/第 1 條引文/).first().waitFor();
+    const download=page.waitForEvent("download");
+    await recovery.getByRole("link",{name:"下載原始回覆"}).click();
+    assert.equal((await download).suggestedFilename(),"Gateway-response.json");
+    await recovery.getByRole("button",{name:"開啟修正副本"}).click();
+    const draft=recovery.getByLabel("修正後的 JSON");
+    const copy=JSON.parse(await draft.inputValue());
+    copy.quotes[0].quote="Synthetic evidence";
+    await draft.fill(JSON.stringify(copy));
+    await recovery.getByRole("button",{name:"驗證並匯入"}).click();
+    await note.waitFor();
+    assert.equal(writes.filter(v=>v==="send-summary").length,1);
+    await page.getByRole("link",{name:"回單集庫"}).click();
+    await page.getByRole("link",{name:/分段測試/}).click();
+    for(const step of [/c001/,/c002/,/已驗證的分段摘要/]) {
+      await preview(step);
+      await send.click();
+      await send.waitFor({state:"hidden"});
+    }
+    await note.waitFor();
+    await panel.getByText(/9007199254740993.*輸出 0.*合計 未知/).waitFor();
+    assert.equal(writes.filter(v=>v==="send-summary").length,4);
+    assert.deepEqual(errors,[]);
+    console.log("React Gateway consent, reflow, offline repair, maps, reduce and usage passed.");
+  } finally {
+    await browser.close();
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1});

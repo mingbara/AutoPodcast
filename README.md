@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-**AI Gateway development (G4).** The [provider CLI](dev_docs/AI_GATEWAY.md) supports local configuration checks and synthetic Gateway tests. Live connections remain disabled pending G6. Use supervised Codex or manual exchange for real workspaces.
+**AI Gateway development (G5).** The [provider CLI and local React preview](dev_docs/AI_GATEWAY.md) support synthetic Gateway tests. Live connections remain disabled pending G6. Use supervised Codex or manual exchange for real workspaces.
 
 [Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the storage architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. The [read-only React library](dev_docs/PUBLICATION.md#read-only-library) supports search, version selection and citations. The [private publication service](dev_docs/PUBLICATION.md#private-service-integration) runs with isolated test storage. The [deployment and recovery guide](dev_docs/PRIVATE_DEPLOYMENT.md) describes the isolated restore drill and remaining production gates. No hosted deployment has been approved. Codex approval does not authorize storage uploads.
 
@@ -19,6 +19,17 @@ podcast-ai summary run-reduce --help
 Pass `--provider` or export `SUMMARY_PROVIDER` for these three commands. Codex requires explicit `--model`, `--effort`, `--included-only` and interactive approval. Codex reduce also requires `--export-dir`. Existing commands keep their behavior.
 
 To check Gateway configuration, install the optional extra with `uv sync --locked --inexact --extra gateway`. Supply the [Gateway settings](.env.example) through the process environment. The CLI never loads a local dotenv file. Run `podcast-ai gateway status` for offline validation. Missing settings or dependencies return a nonzero status. The `gateway test`, `gateway models` and Gateway summary commands stop before network access outside the simulated tests.
+
+### Try the offline Gateway preview
+
+After the usual development setup and React build, start a fresh synthetic inbox from the project root. The fixture uses generated transcripts, a fake Codex runner and an in-memory Gateway. No credentials are needed.
+
+```sh
+npm --prefix apps/web run build
+uv run --locked --offline python tests/e2e/react-gateway-fixture.py "$(mktemp -d)/demo"
+```
+
+Open the printed private URL. Choose **分段測試** and select **Gateway（離線模擬）** under **摘要服務**. Select the allowed model and preview the request. Check the destination, data scope and billing statement before confirming. Each map and the final reduce require a new confirmation. **單集修正** intentionally returns a mismatched quote for offline recovery. Stop the fixture with Ctrl+C. Normal `episode preview` startup keeps simulated sends disabled and can still display saved Gateway receipts.
 
 ## Repository layout
 

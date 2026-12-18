@@ -96,3 +96,60 @@ test("usage treats unavailable differently from zero and keeps exact decimal cou
     /9,007,199,254,740,994.*9,007,199,254,740,993.*快取命中 0/,
   );
 });
+
+test("Gateway scope requires the configured model, endpoint and request digest", () => {
+  const data = {
+    provider: "gateway",
+    model: "approved",
+    approval: "a".repeat(32),
+    bytes: 150,
+    stage: "direct",
+    chunk: null,
+    endpoint: "https://gateway.example/v1/chat/completions",
+    body_sha256: "f".repeat(64),
+    response_format: "json_object",
+    task_id: "task",
+  };
+  const approved = readApproval(data, "approved", null);
+  const status = readSummaryStatus({
+    enabled: false,
+    gateway_model: "approved",
+    next: "direct",
+    chunk: null,
+  });
+  assert.equal(scopeMatches(status, approved), true);
+  assert.equal(
+    scopeMatches({ ...status, gateway_model: "other" }, approved),
+    false,
+  );
+  assert.throws(() => readApproval(data, "approved", "medium"));
+  for (const change of [
+    { endpoint: "https://key@example.org/v1/chat/completions" },
+    { body_sha256: "" },
+    { model: "other" },
+    { response_format: "auto" },
+    { provider: "other" },
+  ]) {
+    assert.throws(() => readApproval({ ...data, ...change }, "approved", null));
+  }
+});
+
+test("Gateway usage preserves partial decimal counts and isolates damaged receipts", () => {
+  const receipt = {
+    state: "response_received",
+    stage: "map",
+    chunk: "c001",
+    requested_model: "approved",
+    elapsed_ms: 1,
+    tokens: { prompt_tokens: "9007199254740993" },
+  };
+  const saved = { next: "export", enabled: false, gateway_usage: receipt };
+  assert.deepEqual(readSummaryStatus(saved).gateway_usage, receipt);
+  assert.deepEqual(
+    readSummaryStatus({
+      ...saved,
+      gateway_usage: { ...receipt, tokens: { prompt_tokens: 3 } },
+    }).gateway_usage,
+    { state: "unavailable" },
+  );
+});

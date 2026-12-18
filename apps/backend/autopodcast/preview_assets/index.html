@@ -95,13 +95,13 @@
         <h3 id="summary-recovery-heading">離線復原摘要</h3>
         <p id="recovery-status" role="status"></p>
         <div id="recovery-source" class="job-controls" hidden>
-          <a id="recovery-download" class="job-button" download="Codex-response.json">下載原始回覆</a>
+          <a id="recovery-download" class="job-button" download>下載原始回覆</a>
           <button id="recovery-edit" class="job-button" type="button">開啟修正副本</button>
         </div>
         <div id="recovery-editor" hidden>
           <label for="recovery-json">修正後的 JSON</label>
           <textarea id="recovery-json" rows="12" spellcheck="false" aria-describedby="recovery-hint"></textarea>
-          <p id="recovery-hint" class="hint">可在這裡修改，或選取修正後的 JSON 檔。匯入只在本機驗證，不會改寫原始回覆或聯絡 Codex。</p>
+          <p id="recovery-hint" class="hint">可在這裡修改，或選取修正後的 JSON 檔。匯入只在本機驗證，不會改寫原始回覆或聯絡摘要服務。</p>
           <div class="job-controls">
             <label for="recovery-file">載入 JSON 檔</label>
             <input id="recovery-file" type="file" accept="application/json,.json">

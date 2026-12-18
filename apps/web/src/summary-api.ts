@@ -27,23 +27,71 @@ export type Usage = {
 export type SummaryStatus = {
   next: string;
   enabled: boolean;
+  gateway_model?: string | null;
+  gateway_usage?: GatewayUsage | null;
   chunk?: string | null;
   total_chunks?: number;
   validated_maps?: number;
   attempt?: string | null;
   usage?: Usage | null;
 };
-export type Approval = {
+type Scope = {
   approval: string;
   stage: Stage;
   chunk: string | null;
-  speed: "standard" | "default";
   model: string;
-  effort: string;
   bytes: number;
   raw_segments?: number;
   maps?: number;
 };
+export type Approval = Scope &
+  (
+    | {
+        provider?: "codex";
+        effort: string;
+        speed: "standard" | "default";
+      }
+    | {
+        provider: "gateway";
+        endpoint: string;
+        task_id: string;
+        body_sha256: string;
+        response_format: string;
+      }
+  );
+
+type GatewayUsage = {
+  state: string;
+  stage?: Stage;
+  chunk?: string | null;
+  requested_model?: string;
+  elapsed_ms?: number | null;
+  tokens?: {
+    prompt_tokens?: string;
+    completion_tokens?: string;
+    total_tokens?: string;
+  };
+};
+
+function readGatewayUsage(value: unknown): GatewayUsage | null {
+  if (value == null) return null;
+  const row = value as GatewayUsage;
+  if (
+    actionable(row.stage) &&
+    typeof row.state === "string" &&
+    typeof row.requested_model === "string" &&
+    (row.chunk === null || typeof row.chunk === "string") &&
+    (row.elapsed_ms === null || typeof row.elapsed_ms === "number") &&
+    row.tokens &&
+    typeof row.tokens === "object" &&
+    !Array.isArray(row.tokens) &&
+    Object.values(row.tokens).every(
+      (v) => typeof v === "string" && /^\d{1,30}$/.test(v),
+    )
+  )
+    return row;
+  return { state: "unavailable" };
+}
 
 const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -77,6 +125,9 @@ export function readSummaryStatus(value: unknown): SummaryStatus {
   if (
     typeof row.next !== "string" ||
     typeof row.enabled !== "boolean" ||
+    (row.gateway_model != null &&
+      (typeof row.gateway_model !== "string" ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(row.gateway_model))) ||
     (row.chunk != null && typeof row.chunk !== "string") ||
     ((row.next === "direct" || row.next === "reduce") && row.chunk !== null) ||
     (row.attempt != null && typeof row.attempt !== "string") ||
@@ -91,13 +142,17 @@ export function readSummaryStatus(value: unknown): SummaryStatus {
   ) {
     throw new Error("Invalid status");
   }
-  return { ...(row as SummaryStatus), usage: readUsage(row.usage) };
+  return {
+    ...(row as SummaryStatus),
+    usage: readUsage(row.usage),
+    gateway_usage: readGatewayUsage(row.gateway_usage),
+  };
 }
 
 export function readApproval(
   value: unknown,
   model: string,
-  effort: string,
+  effort: string | null,
 ): Approval {
   if (typeof value !== "object" || value === null)
     throw new Error("Invalid scope");
@@ -107,12 +162,33 @@ export function readApproval(
     typeof scope.approval !== "string" ||
     !/^[\w-]{32}$/.test(scope.approval) ||
     scope.model !== model ||
-    scope.effort !== effort ||
     !count(scope.bytes) ||
-    (scope.speed !== "standard" && scope.speed !== "default") ||
     (scope.stage === "map"
       ? typeof scope.chunk !== "string" || !/^c[0-9]{3,}$/.test(scope.chunk)
-      : scope.chunk !== null) ||
+      : scope.chunk !== null)
+  )
+    throw new Error("Invalid scope");
+  if (scope.provider === "gateway") {
+    if (
+      effort !== null ||
+      typeof scope.endpoint !== "string" ||
+      !/^https?:\/\/[^/?#@\s]+\/v1\/chat\/completions$/.test(scope.endpoint) ||
+      typeof scope.response_format !== "string" ||
+      !["json_schema", "json_object", "text"].includes(scope.response_format) ||
+      typeof scope.body_sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(scope.body_sha256) ||
+      typeof scope.task_id !== "string" ||
+      !scope.task_id
+    )
+      throw new Error("Invalid Gateway scope");
+    return scope as Approval;
+  }
+  if (
+    scope.provider !== undefined ||
+    !("effort" in scope) ||
+    effort === null ||
+    scope.effort !== effort ||
+    (scope.speed !== "standard" && scope.speed !== "default") ||
     (scope.stage === "map"
       ? scope.raw_segments !== undefined
       : !count(scope.raw_segments)) ||
@@ -124,7 +200,9 @@ export function readApproval(
 
 export function scopeMatches(status: SummaryStatus, scope: Approval) {
   return (
-    status.enabled === true &&
+    (scope.provider === "gateway"
+      ? status.gateway_model === scope.model
+      : status.enabled === true) &&
     status.next === scope.stage &&
     status.chunk === scope.chunk
   );

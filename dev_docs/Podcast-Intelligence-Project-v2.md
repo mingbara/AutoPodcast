@@ -16,7 +16,7 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G4 已支援 CLI 設定檢查，摘要與診斷限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
+| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G5 已接入本機 React 預覽，摘要與診斷限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
@@ -533,7 +533,7 @@ Exit gate：一集音訊可從匯入到經授權的自動摘要，再生成可�
 方案 C 隔離實作後先完成[外部 Gateway 整合](AI_GATEWAY.md)，再規劃方案 D 整集授權與流程整合。C4 實機及 C5 正式部署仍須獨立驗收。
 
 - G0 定義架構與授權範圍。G1 抽離執行介面，G2 接入 HTTP，G3 串接摘要與復原。
-- G4 增加通用 CLI，G5 接入本機預覽。以上先以模擬服務驗證。
+- G4 提供通用 CLI。G5 的[本機預覽](AI_GATEWAY.md#g5-本機-react-預覽)支援模型選擇、單次授權、進度、用量與離線復原，僅以模擬服務驗證。
 - G6 分別記錄各服務與模型的[實測結果](VERIFICATION.md#gateway-acceptance)。G7 才調整新安裝建議並驗證升級與回退。
 
 ### Future feature — manual audio URL import

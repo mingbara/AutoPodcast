@@ -13,9 +13,11 @@ from io import BufferedReader
 from pathlib import Path
 from threading import BoundedSemaphore, Condition
 from time import monotonic
-from typing import BinaryIO, Literal, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, cast
 
-from autopodcast.codex.codex_provider import CodexError, Runner
+from pydantic import RootModel
+
+from autopodcast.codex.codex_provider import Runner
 from autopodcast.episodes.episode import BackendFactory, EpisodeError
 from autopodcast.episodes.episode_preview import _open_locked_preview, open_episode_preview
 from autopodcast.media.ingestion import IngestionError
@@ -29,9 +31,19 @@ from autopodcast.preview_import import (
 )
 from autopodcast.preview_jobs import PreviewJobs
 from autopodcast.preview_recovery import REPLY_LIMIT, PreviewRecovery
-from autopodcast.preview_summary import PreviewSummaries, SummaryConsent, SummaryOptions
+from autopodcast.preview_summary import (
+    GatewayConsent,
+    GatewayOptions,
+    PreviewSummaries,
+    SummaryConsent,
+    SummaryOptions,
+)
+from autopodcast.providers.base import ProviderError
 from autopodcast.storage.json_input import JSONInputError, parse_json
 from autopodcast.summaries.summary import SummaryError
+
+if TYPE_CHECKING:
+    from autopodcast.episodes.gateway_summary import PreviewGateway
 
 _ERRORS = (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError)
 _ASSETS = {
@@ -128,6 +140,7 @@ class PreviewServer(ThreadingHTTPServer):
         backend: BackendFactory | None = None,
         summary_runner: Runner | None = None,
         summary_usage_events: bool = False,
+        gateway: "PreviewGateway | None" = None,
         react_ui: bool | None = False,
     ) -> None:
         if len(workspaces) > 12 or (not workspaces and import_dir is None):
@@ -139,7 +152,9 @@ class PreviewServer(ThreadingHTTPServer):
         self.summaries = (
             None
             if self.inbox is None
-            else PreviewSummaries(self.inbox, summary_runner, usage_events=summary_usage_events)
+            else PreviewSummaries(
+                self.inbox, summary_runner, usage_events=summary_usage_events, gateway=gateway
+            )
         )
         self.workspaces = tuple(path.absolute() for path in workspaces)
         self.prefix = f"/{secrets.token_urlsafe(24)}/"
@@ -400,9 +415,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             if version is None:
+                filename = None
                 data = json.dumps(service.inspect(name)).encode()
             else:
-                data = service.download(name, version)
+                data, filename = service.download(name, version)
         except FileNotFoundError:
             self._error(HTTPStatus.NOT_FOUND)
         except ImportFailure as exc:
@@ -413,7 +429,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._body(
                 data,
                 "application/json",
-                filename=None if version is None else "Codex-response.json",
+                filename=filename,
             )
 
     def _restore_reply(self, name: str, version: str) -> None:
@@ -477,12 +493,20 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             body = self._read_action(int(lengths[0]))
             if action == "prepare-summary":
-                options = parse_json(SummaryOptions, body)
-                receipt = service.prepare(name, options.model, options.effort)
+                options = parse_json(RootModel[SummaryOptions | GatewayOptions], body).root
+                if isinstance(options, GatewayOptions):
+                    receipt = service.prepare_gateway(name, options.model)
+                else:
+                    receipt = service.prepare(name, options.model, options.effort)
                 code = HTTPStatus.OK
             else:
-                consent = parse_json(SummaryConsent, body)
-                service.send(name, consent.approval, included_only=consent.included_only)
+                consent = parse_json(RootModel[SummaryConsent | GatewayConsent], body).root
+                if isinstance(consent, GatewayConsent):
+                    service.send(
+                        name, consent.approval, included_only=consent.gateway_no_paid, gateway=True
+                    )
+                else:
+                    service.send(name, consent.approval, included_only=consent.included_only)
                 receipt, code = {}, HTTPStatus.ACCEPTED
         except JSONInputError:
             self._error(HTTPStatus.BAD_REQUEST)
@@ -492,7 +516,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND)
         except ImportFailure as exc:
             self._error(exc.status)
-        except (*_ERRORS, CodexError):
+        except (*_ERRORS, ProviderError):
             self._error(HTTPStatus.CONFLICT)
         else:
             self._body(json.dumps(receipt).encode(), "application/json", code)
@@ -651,6 +675,7 @@ def serve_preview(
     backend: BackendFactory | None = None,
     summary_runner: Runner | None = None,
     summary_usage_events: bool = False,
+    gateway: "PreviewGateway | None" = None,
     react_ui: bool | None = False,
 ) -> None:
     with PreviewServer(
@@ -660,6 +685,7 @@ def serve_preview(
         backend=backend,
         summary_runner=summary_runner,
         summary_usage_events=summary_usage_events,
+        gateway=gateway,
         react_ui=react_ui,
     ) as server:
         ready(server.url)

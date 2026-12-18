@@ -26,6 +26,7 @@ const scopeText = {
 };
 const receiptState = new Map([
   ["response_received", "已收到回覆"],
+  ["delivery_unknown", "送達狀態不明"],
   ["failed", "請求未完成"],
   ["started", "未有完成紀錄"],
 ]);
@@ -108,7 +109,7 @@ export function SummaryPanel({
   const stage = status?.next;
   const canPrepare =
     !!status &&
-    status.enabled === true &&
+    (status.enabled || !!status.gateway_model) &&
     actionable(stage) &&
     !sending &&
     !current?.reconciling &&
@@ -120,7 +121,7 @@ export function SummaryPanel({
   if (done) info = "摘要已驗證，可閱讀或下載筆記。";
   else if (actionable(stage) && status) {
     info =
-      status.enabled !== true
+      !status.enabled && !status.gateway_model
         ? "尚無已驗證的摘要。啟動預覽時加上 --codex 才能送出。"
         : `下一步：${stageLabel(stage)}${stage === "map" ? ` · ${status.chunk}（已驗證 ${status.validated_maps}/${status.total_chunks}）` : ""}。`;
     if (status.attempt === "stopped") info += " 上次操作已停止。";
@@ -179,10 +180,51 @@ export function SummaryPanel({
             下載 Obsidian 筆記
           </a>
         )}
-        <UsageReceipt receipt={status?.usage} />
+        {status?.gateway_usage && (
+          <GatewayReceipt receipt={status.gateway_usage} />
+        )}
+        {(status?.usage ||
+          (!status?.gateway_model && !status?.gateway_usage)) && (
+          <UsageReceipt receipt={status?.usage} />
+        )}
       </section>
       {done && <EpisodePage item={item} />}
     </>
+  );
+}
+
+function GatewayReceipt({
+  receipt,
+}: {
+  receipt: NonNullable<SummaryStatus["gateway_usage"]>;
+}) {
+  const tokens = receipt.tokens;
+  return (
+    <section
+      className="summary-receipt wrap-anywhere"
+      aria-labelledby="gateway-usage-heading"
+    >
+      <h3 id="gateway-usage-heading">最近一筆 Gateway 用量</h3>
+      {actionable(receipt.stage) ? (
+        <>
+          <p className="hint">
+            {stageLabel(receipt.stage)} {receipt.chunk} ·{" "}
+            {receipt.requested_model} ·{" "}
+            {receiptState.get(receipt.state) ?? "狀態未知"}
+            {typeof receipt.elapsed_ms === "number" &&
+              ` · ${(receipt.elapsed_ms / 1000).toFixed(2)} 秒`}
+          </p>
+          <p>
+            輸入 {tokens?.prompt_tokens ?? "未知"} · 輸出{" "}
+            {tokens?.completion_tokens ?? "未知"} · 合計{" "}
+            {tokens?.total_tokens ?? "未知"} tokens
+          </p>
+          <p className="hint">僅限本次請求，實際費用未知。</p>
+        </>
+      ) : (
+        <p>無法讀取本機用量紀錄。</p>
+      )}
+    </section>
   );
 }
 
@@ -225,6 +267,10 @@ function SummaryRequest({
   status: SummaryStatus;
   send: (scope: Approval, included: boolean) => Promise<void>;
 }) {
+  const [provider, setProvider] = useState(
+    status.enabled ? "codex" : "gateway",
+  );
+  const gateway = provider === "gateway";
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [scope, setScope] = useState<Approval>();
@@ -248,12 +294,22 @@ function SummaryRequest({
     clear();
     setMessage("");
     try {
-      const response = await summaryPost(endpoint, "prepare-summary", {
-        model: model.trim(),
-        effort,
-      });
+      const response = await summaryPost(
+        endpoint,
+        "prepare-summary",
+        gateway
+          ? { provider, model }
+          : {
+              model: model.trim(),
+              effort,
+            },
+      );
       if (response.status !== 200) throw new Error("Preview refused");
-      const value = readApproval(await response.json(), model.trim(), effort);
+      const value = readApproval(
+        await response.json(),
+        model.trim(),
+        gateway ? null : effort,
+      );
       if (!scopeMatches(status, value))
         throw new Error("The current scope changed");
       setScope(value);
@@ -284,37 +340,79 @@ function SummaryRequest({
           disabled={working}
           className="grid min-w-0 items-end gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
         >
-          <label className="grid min-w-0 gap-1">
-            Codex 模型
-            <input
-              className="input w-full min-h-11"
-              placeholder="例如 gpt-6-luna"
-              value={model}
-              maxLength={100}
-              onChange={(e) => {
-                setModel(e.currentTarget.value);
-                clear();
-              }}
-              required
-            />
-          </label>
-          <label className="grid min-w-0 gap-1">
-            推理強度
-            <select
-              className="select w-full min-h-11"
-              value={effort}
-              onChange={(e) => {
-                setEffort(e.currentTarget.value);
-                clear();
-              }}
-              required
-            >
-              <option value="">請選取</option>
-              {["low", "medium", "high", "xhigh"].map((value) => (
-                <option key={value}>{value}</option>
-              ))}
-            </select>
-          </label>
+          {status.gateway_model && status.enabled && (
+            <label className="grid min-w-0 gap-1 md:col-span-full">
+              摘要服務
+              <select
+                className="select w-full min-h-11"
+                value={provider}
+                onChange={(e) => {
+                  setProvider(e.currentTarget.value);
+                  setModel("");
+                  setEffort("");
+                  clear();
+                  setMessage("");
+                }}
+              >
+                <option value="codex">OpenAI Codex</option>
+                <option value="gateway">Gateway（離線模擬）</option>
+              </select>
+            </label>
+          )}
+          {gateway ? (
+            <label className="grid min-w-0 gap-1 md:col-span-2">
+              Gateway 模型（離線模擬）
+              <select
+                className="select w-full min-h-11"
+                value={model}
+                required
+                onChange={(e) => {
+                  setModel(e.currentTarget.value);
+                  clear();
+                }}
+              >
+                <option value="">請選取後端允許的模型</option>
+                <option value={status.gateway_model ?? ""}>
+                  {status.gateway_model}
+                </option>
+              </select>
+            </label>
+          ) : (
+            <>
+              {" "}
+              <label className="grid min-w-0 gap-1">
+                Codex 模型
+                <input
+                  className="input w-full min-h-11"
+                  placeholder="例如 gpt-6-luna"
+                  value={model}
+                  maxLength={100}
+                  onChange={(e) => {
+                    setModel(e.currentTarget.value);
+                    clear();
+                  }}
+                  required
+                />
+              </label>
+              <label className="grid min-w-0 gap-1">
+                推理強度
+                <select
+                  className="select w-full min-h-11"
+                  value={effort}
+                  onChange={(e) => {
+                    setEffort(e.currentTarget.value);
+                    clear();
+                  }}
+                  required
+                >
+                  <option value="">請選取</option>
+                  {["low", "medium", "high", "xhigh"].map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <button className={button} type="submit">
             預覽要送出的內容
           </button>
@@ -331,24 +429,52 @@ function SummaryRequest({
         </p>
       )}
       {scope && scopeMatches(status, scope) && (
-        <div className="summary-consent">
+        <div className="summary-consent wrap-anywhere">
           <h3>確認本次資料範圍</h3>
           <p>
-            送給 OpenAI Codex：{scopeText[scope.stage]}
+            {scope.provider === "gateway"
+              ? "Gateway 模擬傳輸範圍"
+              : "送給 OpenAI Codex"}
+            ：{scopeText[scope.stage]}
             {scope.chunk && `（${scope.chunk}）`}
             {scope.raw_segments !== undefined &&
               `，原始段落 ${scope.raw_segments} 個`}
             {scope.maps !== undefined && `，分段摘要 ${scope.maps} 份`}
             。不含音檔。
           </p>
-          <p>
-            模型 {scope.model}／{scope.effort}／{speedLabel(scope.speed)}，共{" "}
-            {scope.bytes} bytes。只授權本次請求，範圍逾時須重新預覽。
-          </p>
-          <p className="hint">
-            Codex 可存取整個可寫入的 Codex
-            home，網路未限制目的地，也可能自行重新連線。應用程式無法確認帳戶費用。
-          </p>
+          {scope.provider === "gateway" ? (
+            <>
+              <p>
+                模型 {scope.model} ／ {scope.response_format}，共 {scope.bytes}{" "}
+                bytes。
+              </p>
+              <p>
+                模擬目的地 <code>{scope.endpoint}</code>
+              </p>
+              <p className="hint">
+                本次不會連線。實際使用時，即使目的地在本機，上游仍可能將資料傳至雲端。每次只授權一筆請求，五分鐘後失效。
+              </p>
+              <details>
+                <summary className="cursor-pointer min-h-11 py-2">
+                  檢查任務與請求雜湊
+                </summary>
+                <p>任務 {scope.task_id}</p>
+                <p>SHA-256 {scope.body_sha256}</p>
+              </details>
+            </>
+          ) : (
+            <>
+              {" "}
+              <p>
+                模型 {scope.model}／{scope.effort}／{speedLabel(scope.speed)}
+                ，共 {scope.bytes} bytes。只授權本次請求，範圍逾時須重新預覽。
+              </p>
+              <p className="hint">
+                Codex 可存取整個可寫入的 Codex
+                home，網路未限制目的地，也可能自行重新連線。應用程式無法確認帳戶費用。
+              </p>
+            </>
+          )}
           <label className="flex min-h-11 items-center gap-2 py-1">
             <input
               type="checkbox"
@@ -357,7 +483,9 @@ function SummaryRequest({
               checked={included}
               onChange={(e) => setIncluded(e.currentTarget.checked)}
             />
-            我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。
+            {scope.provider === "gateway"
+              ? "我確認本次模擬的資料範圍、目的地與上游政策，且不使用付費服務。"
+              : "我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。"}
           </label>
           <button
             className="btn btn-primary min-h-11"
@@ -365,7 +493,9 @@ function SummaryRequest({
             disabled={!included}
             onClick={() => void confirm()}
           >
-            確認並送出這一次
+            {scope.provider === "gateway"
+              ? "確認並模擬這一次"
+              : "確認並送出這一次"}
           </button>
         </div>
       )}

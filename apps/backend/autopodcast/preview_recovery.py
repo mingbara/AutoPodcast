@@ -33,6 +33,7 @@ class Retained:
     chunk: str | None
     version: str
     original: bytes
+    filename: str
 
     def check(self, body: bytes) -> tuple[Path, ValidatedSummary]:
         args = self.identity.task_id, self.source, self.path
@@ -79,7 +80,10 @@ class PreviewRecovery:
                 f"{stage}:{chunk}:{original_path.name}"
             )
             version = hashlib.sha256(context.encode() + b"\0" + original).hexdigest()
-            yield Retained(path, identity, source, stage, chunk, version, original)
+            provider = "Gateway" if original_path.name.startswith("gateway-") else "Codex"
+            yield Retained(
+                path, identity, source, stage, chunk, version, original, f"{provider}-response.json"
+            )
 
     def inspect(self, name: str) -> dict[str, object]:
         with self._retained(name, shared=True) as saved:
@@ -97,11 +101,11 @@ class PreviewRecovery:
                 **issue,
             }
 
-    def download(self, name: str, version: str) -> bytes:
+    def download(self, name: str, version: str) -> tuple[bytes, str]:
         with self._retained(name, shared=True) as saved:
             if version != saved.version:
                 raise ImportFailure(HTTPStatus.CONFLICT)
-            return saved.original
+            return saved.original, saved.filename
 
     def restore(self, name: str, version: str, body: bytes) -> dict[str, object] | None:
         with self._retained(name, shared=False) as saved:

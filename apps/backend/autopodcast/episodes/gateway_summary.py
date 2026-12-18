@@ -17,6 +17,7 @@ from autopodcast.providers.gateway import (
     GatewayResponse,
     GatewayScope,
     GatewaySettings,
+    prepare_gateway_request,
 )
 from autopodcast.providers.gateway_usage import MODEL_PATTERN, GatewayReceipt, Stage
 from autopodcast.providers.requests import direct_request, map_request, reduce_request
@@ -95,58 +96,95 @@ def run_gateway_next(
 ) -> Path:
     """Select and validate one step. The caller must verify billing and route eligibility."""
     with episode_summary_target(workspace) as target:
-        plan = supervised_plan(*target, allow_direct=expected_stage != "map")
-        stage = plan["next"]
-        if stage not in ("direct", "map", "reduce"):
-            raise SummaryError(f"Gateway dispatch blocked: {stage}")
-        if expected_stage is not None and stage != expected_stage:
-            raise SummaryError(f"Expected {expected_stage}, next stage is {stage}")
-        chunk = plan.get("chunk")
-        task = target[2] / "summary-tasks" / target[0]
-        request, files = _snapshot(target, stage, chunk)
-        receipt: GatewayReceipt | None = None
-        started = 0
+        return run_locked(
+            target, settings, transport, confirm=confirm, expected_stage=expected_stage
+        )
 
-        def approve(scope: GatewayScope) -> bool:
-            nonlocal receipt, started
-            if confirm(GatewayApproval(target[0], stage, chunk, scope)) is not True:
-                return False
-            if (
-                supervised_plan(*target, allow_direct=expected_stage != "map") != plan
-                or _snapshot(target, stage, chunk)[1] != files
-            ):
-                raise SummaryError("Summary inputs changed during Gateway confirmation")
-            record = GatewayReceipt(
-                task_id=target[0],
-                stage=stage,
-                chunk=chunk,
-                requested_model=scope.model,
-                response_format=scope.response_format,
-                body_sha256=scope.body_sha256,
-            )
-            directory = task / "gateway-usage"
-            directory.mkdir(mode=0o700, exist_ok=True)
-            _safe_dir(directory)
-            publish_new_file(directory / record.filename, record.model_dump_json().encode())
-            receipt = record
-            started = monotonic_ns()
-            return True
 
-        provider = GatewayProvider(transport, confirm=approve)
-        try:
-            result = provider.execute(request.prompt, request.schema, settings)
-        except GatewayError:
-            if receipt is not None:
-                _finish(task, receipt, started, None, settings.api_key)
-            raise
-        assert receipt is not None
-        suffix = f"-{chunk}" if chunk else ""
-        saved = task / f"gateway-{stage}-response{suffix}.json"
-        publish_new_file(saved, result.response)
-        _finish(task, receipt, started, result, settings.api_key)
-        if stage == "direct":
-            return direct_import(*target, saved, sent_files=files)
-        if stage == "reduce":
-            return reduce_import(*target, saved, sent_files=files)
-        assert chunk is not None
-        return map_import(*target, chunk, saved)
+def run_locked(
+    target: Target,
+    settings: GatewaySettings,
+    transport: httpx2.BaseTransport,
+    *,
+    confirm: Callable[[GatewayApproval], bool],
+    expected_stage: Stage | None = None,
+) -> Path:
+    """Execute while the caller holds the exclusive episode lock."""
+    plan = supervised_plan(*target, allow_direct=expected_stage != "map")
+    stage = plan["next"]
+    if stage not in ("direct", "map", "reduce"):
+        raise SummaryError(f"Gateway dispatch blocked: {stage}")
+    if expected_stage is not None and stage != expected_stage:
+        raise SummaryError(f"Expected {expected_stage}, next stage is {stage}")
+    chunk = plan.get("chunk")
+    task = target[2] / "summary-tasks" / target[0]
+    request, files = _snapshot(target, stage, chunk)
+    receipt: GatewayReceipt | None = None
+    started = 0
+
+    def approve(scope: GatewayScope) -> bool:
+        nonlocal receipt, started
+        if confirm(GatewayApproval(target[0], stage, chunk, scope)) is not True:
+            return False
+        if (
+            supervised_plan(*target, allow_direct=expected_stage != "map") != plan
+            or _snapshot(target, stage, chunk)[1] != files
+        ):
+            raise SummaryError("Summary inputs changed during Gateway confirmation")
+        record = GatewayReceipt(
+            task_id=target[0],
+            stage=stage,
+            chunk=chunk,
+            requested_model=scope.model,
+            response_format=scope.response_format,
+            body_sha256=scope.body_sha256,
+        )
+        directory = task / "gateway-usage"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        _safe_dir(directory)
+        publish_new_file(directory / record.filename, record.model_dump_json().encode())
+        receipt = record
+        started = monotonic_ns()
+        return True
+
+    provider = GatewayProvider(transport, confirm=approve)
+    try:
+        result = provider.execute(request.prompt, request.schema, settings)
+    except GatewayError:
+        if receipt is not None:
+            _finish(task, receipt, started, None, settings.api_key)
+        raise
+    assert receipt is not None
+    suffix = f"-{chunk}" if chunk else ""
+    saved = task / f"gateway-{stage}-response{suffix}.json"
+    publish_new_file(saved, result.response)
+    _finish(task, receipt, started, result, settings.api_key)
+    if stage == "direct":
+        return direct_import(*target, saved, sent_files=files)
+    if stage == "reduce":
+        return reduce_import(*target, saved, sent_files=files)
+    assert chunk is not None
+    return map_import(*target, chunk, saved)
+
+
+@dataclass(frozen=True)
+class PreviewGateway:
+    """Synthetic route injected by the browser harness. No ambient settings or live transport."""
+
+    settings: GatewaySettings
+    transport: httpx2.MockTransport
+
+    def __post_init__(self) -> None:
+        endpoint = self.settings.endpoint()
+        if not isinstance(self.transport, httpx2.MockTransport) or self.settings.api_key in str(
+            endpoint
+        ):
+            raise GatewayError("Invalid preview route")
+
+    def preview(self, target: Target, stage: Stage, chunk: str | None) -> GatewayApproval:
+        request, _ = _snapshot(target, stage, chunk)
+        scope, _ = prepare_gateway_request(request.prompt, request.schema, self.settings)
+        return GatewayApproval(target[0], stage, chunk, scope)
+
+    def send(self, target: Target, confirm: Callable[[GatewayApproval], bool]) -> None:
+        run_locked(target, self.settings, self.transport, confirm=confirm)

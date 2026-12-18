@@ -251,7 +251,7 @@ export function RecoveryPanel({
       )}
       {resource && (
         <div className="flex flex-wrap gap-2">
-          <a className={button} href={resource} download="Codex-response.json">
+          <a className={button} href={resource} download>
             下載原始回覆
           </a>
           <button
@@ -299,7 +299,9 @@ export function RecoveryPanel({
               })
             }
           />
-          <p className="hint">只在本機驗證，不覆寫原始回覆，也不聯絡 Codex。</p>
+          <p className="hint">
+            只在本機驗證，不覆寫原始回覆，也不聯絡摘要服務。
+          </p>
           <label htmlFor="recovery-file">載入 JSON 檔</label>
           <input
             id="recovery-file"

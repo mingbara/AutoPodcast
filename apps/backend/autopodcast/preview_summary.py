@@ -8,7 +8,7 @@ from http import HTTPStatus
 from pathlib import Path
 from threading import Lock, Thread
 from time import monotonic
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import StringConstraints
 
@@ -33,10 +33,14 @@ from autopodcast.episodes.episode_labels import load_episode_labels
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.exports.obsidian import _render
 from autopodcast.preview_import import ImportFailure, ImportInbox
+from autopodcast.providers.gateway_usage import ModelName, latest_gateway_usage
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.map_reduce import ResumePlan, require_plan_field
 from autopodcast.summaries.summary import Contract, SummaryError
 from autopodcast.summaries.summary_tasks import load_export_source
+
+if TYPE_CHECKING:
+    from autopodcast.episodes.gateway_summary import GatewayApproval, PreviewGateway
 
 _CONSENT_SECONDS = 300
 
@@ -46,9 +50,28 @@ class SummaryOptions(Contract):
     effort: Literal["low", "medium", "high", "xhigh"]
 
 
+class GatewayOptions(Contract):
+    provider: Literal["gateway"]
+    model: ModelName
+
+
 class SummaryConsent(Contract):
     approval: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
     included_only: bool
+
+
+class GatewayConsent(Contract):
+    approval: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
+    gateway_no_paid: bool
+
+
+@dataclass(frozen=True)
+class _GatewayPermit:
+    token: str
+    workspace: str
+    directory: tuple[int, int]
+    request: "GatewayApproval"
+    expires: float
 
 
 class _PreviewOnly:
@@ -135,13 +158,19 @@ def _dispatch(
 
 class PreviewSummaries:
     def __init__(
-        self, inbox: ImportInbox, runner: Runner | None, *, usage_events: bool = False
+        self,
+        inbox: ImportInbox,
+        runner: Runner | None,
+        *,
+        usage_events: bool = False,
+        gateway: "PreviewGateway | None" = None,
     ) -> None:
         self.inbox = inbox
         self.runner = runner
+        self._gateway = gateway
         self._usage_events = usage_events
         self._lock = Lock()
-        self._approval: _Approval | None = None
+        self._approval: _Approval | _GatewayPermit | None = None
         self._active: str | None = None
         self._worker: Thread | None = None
         self._last: tuple[str, str] | None = None
@@ -155,6 +184,7 @@ class PreviewSummaries:
             return {"next": "running", "enabled": self.runner is not None}
         with self.inbox.open_episode(name, shared=True) as (path, identity):
             _, plan = _plan(path, identity)
+            gateway_usage = latest_gateway_usage(path / "summary-tasks" / identity.task_id)
             try:
                 usage = latest_usage(path / "summary-tasks" / identity.task_id)
             except (OSError, JSONInputError, SummaryError):
@@ -167,6 +197,8 @@ class PreviewSummaries:
             "enabled": self.runner is not None,
             "attempt": last[1] if last is not None and last[0] == name else None,
             "usage": usage,
+            "gateway_usage": gateway_usage,
+            "gateway_model": self._gateway.settings.model if self._gateway else None,
         }
 
     def prepare(self, name: str, model: str, effort: str) -> dict[str, object]:
@@ -237,15 +269,52 @@ class PreviewSummaries:
             **scope,
         }
 
-    def send(self, name: str, token: str, *, included_only: bool) -> None:
+    def prepare_gateway(self, name: str, model: str) -> dict[str, object]:
         with self._lock:
-            if self.runner is None or self._closed:
+            gateway = self._gateway
+            if gateway is None or self._closed:
+                raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE)
+            if self._active is not None or model != gateway.settings.model:
+                raise ImportFailure(HTTPStatus.CONFLICT)
+            self._approval = None
+            with self.inbox.open_episode(name, shared=False) as (path, identity):
+                source, plan = _plan(path, identity)
+                stage = plan["next"]
+                if stage not in ("direct", "map", "reduce"):
+                    raise ImportFailure(HTTPStatus.CONFLICT)
+                request = gateway.preview(
+                    (identity.task_id, source, path), stage, plan.get("chunk")
+                )
+                self._approval = permit = _GatewayPermit(
+                    secrets.token_urlsafe(24),
+                    name,
+                    _directory(path),
+                    request,
+                    monotonic() + _CONSENT_SECONDS,
+                )
+        return {
+            "provider": "gateway",
+            "approval": permit.token,
+            "stage": stage,
+            "chunk": request.chunk,
+            "model": request.scope.model,
+            "bytes": request.scope.size_bytes,
+            "endpoint": request.scope.endpoint,
+            "response_format": request.scope.response_format,
+            "task_id": request.task_id,
+            "body_sha256": request.scope.body_sha256,
+        }
+
+    def send(self, name: str, token: str, *, included_only: bool, gateway: bool = False) -> None:
+        with self._lock:
+            if self._closed or (self._gateway is None if gateway else self.runner is None):
                 raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE)
             approval = self._approval
             if (
                 included_only is not True
                 or self._active is not None
                 or approval is None
+                or gateway != isinstance(approval, _GatewayPermit)
                 or name != approval.workspace
                 or not secrets.compare_digest(token, approval.token)
                 or monotonic() >= approval.expires
@@ -253,7 +322,7 @@ class PreviewSummaries:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             self._approval = None
             self._active = name
-            worker = Thread(target=self._send, args=(approval, self.runner), name="preview-summary")
+            worker = Thread(target=self._send, args=(approval,), name="preview-summary")
             self._worker = worker
             try:
                 worker.start()
@@ -261,15 +330,33 @@ class PreviewSummaries:
                 self._active, self._worker = None, None
                 raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE) from None
 
-    def _send(self, approval: _Approval, runner: Runner) -> None:
+    def _send(self, approval: _Approval | _GatewayPermit) -> None:
         def inspect(request: bytes, schema: bytes) -> None:
-            if monotonic() >= approval.expires or _digests(request, schema) != approval.digests:
+            if (
+                not isinstance(approval, _Approval)
+                or monotonic() >= approval.expires
+                or _digests(request, schema) != approval.digests
+            ):
                 raise CodexError("The exact approved request changed or expired")
 
         state = "stopped"
         try:
             with self.inbox.open_episode(approval.workspace, shared=False) as (path, identity):
-                if _directory(path) != approval.directory or identity.task_id != approval.task_id:
+                if _directory(path) != approval.directory:
+                    raise ImportFailure(HTTPStatus.CONFLICT)
+                if isinstance(approval, _GatewayPermit):
+                    if self._gateway is None:
+                        raise ImportFailure(HTTPStatus.CONFLICT)
+                    source, _ = _plan(path, identity)
+                    self._gateway.send(
+                        (identity.task_id, source, path),
+                        lambda actual: (
+                            monotonic() < approval.expires and actual == approval.request
+                        ),
+                    )
+                    state = "validated"
+                    return
+                if self.runner is None or identity.task_id != approval.task_id:
                     raise ImportFailure(HTTPStatus.CONFLICT)
                 source, plan = _plan(path, identity)
                 if plan["next"] != approval.stage or plan.get("chunk") != approval.chunk:
@@ -280,7 +367,7 @@ class PreviewSummaries:
                     identity,
                     plan,
                     approval.settings,
-                    runner,
+                    self.runner,
                     confirm=lambda _: True,
                     inspect_request=inspect,
                 )

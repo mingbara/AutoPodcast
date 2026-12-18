@@ -37,7 +37,9 @@ export function useSummarySend() {
       const response = await summaryPost(
         `imports/${workspace}`,
         "send-summary",
-        { approval: scope.approval, included_only: true },
+        scope.provider === "gateway"
+          ? { approval: scope.approval, gateway_no_paid: true }
+          : { approval: scope.approval, included_only: true },
       );
       if (response.status === 202)
         publish({
