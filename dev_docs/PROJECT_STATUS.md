@@ -6,7 +6,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [G6 LiteLLM compatibility](VERIFICATION.md#gateway-acceptance).** CLIProxyAPI v8.1.31 passed the synthetic Direct, two-map and reduce checks with gpt-6-luna and JSON Schema. The operator confirmed zero additional charges and zero paid credit consumption in both windows. LiteLLM remains blocked pending a separate approved route and per-request authorization. G7 recommendations, real-workspace Gateway dispatch and automation stay deferred.
+**Next work — [G7](AI_GATEWAY.md).** Enable the verified CLIProxyAPI route with explicit per-request consent. Rehearse installation, upgrade and rollback.
 
 **[Hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 adds [offline file inspection](../README.md#offline-publication-preview) and [private publication records](PUBLICATION.md). C3 implements private publication with a filesystem object adapter in isolation. C4 covers authenticated reading and catalog search. C5 has a tested [local recovery drill](PRIVATE_DEPLOYMENT.md). External deployment, physical phone access and operator approval are blocked. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
@@ -29,6 +29,8 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**G6 scope complete.** Keep CLIProxyAPI as the only compatibility target. Removed duplicate simulated cases and restricted the live harness to this service. Defer LiteLLM until needed. Existing synthetic and operator billing evidence stands. No new live requests. Independent review found no issues. make static, make test and make check passed (647 passed, one skipped, 37 deselected per suite). Checked 214 local references across 15 Markdown files and the settings example.
 
 **G6 — CLIProxyAPI map/reduce and account reconciliation.** Restarted the pinned loopback service, checked the single-account policy and repeated the local 401/401/200 model-list check (21 listed). The authorized `verify-map-reduce` test passed in 85.52 seconds. The three requests reported 9,727 input and 2,323 output tokens. Checked both stations, citations, coverage and export. The earlier Direct was not repeated.
 

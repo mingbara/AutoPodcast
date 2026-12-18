@@ -561,7 +561,7 @@ def _live_route() -> tuple[str, str, str, GatewaySettings]:
     upstream = os.getenv("G6_UPSTREAM", "")
     if (
         os.getenv("ALLOW_CLOUD_EXPORT") != "true"
-        or service not in ("CLIProxyAPI", "LiteLLM")
+        or service != "CLIProxyAPI"
         or any(
             not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}", value)
             or settings.api_key in value
@@ -596,15 +596,13 @@ def test_gateway_compatibility_live(
 
 
 @pytest.mark.parametrize("multi", [False, True])
-@pytest.mark.parametrize("service", ["CLIProxyAPI", "LiteLLM"])
 def test_gateway_compatibility_offline(
     tmp_path: Path,
     gateway_cli: CliRunner,
     monkeypatch: pytest.MonkeyPatch,
-    service: str,
     multi: bool,
 ) -> None:
-    monkeypatch.setenv("G6_SERVICE", service)
+    monkeypatch.setenv("G6_SERVICE", "CLIProxyAPI")
     monkeypatch.setenv("G6_VERSION", "synthetic")
     monkeypatch.setenv("G6_UPSTREAM", "resolved-model")
     name, version, upstream, settings = _live_route()
@@ -633,7 +631,7 @@ def test_gateway_compatibility_offline(
 def test_gateway_compatibility_refuses_missing_route(
     gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
-    monkeypatch.setenv("G6_SERVICE", "LiteLLM")
+    monkeypatch.setenv("G6_SERVICE", "CLIProxyAPI")
     monkeypatch.setenv("G6_VERSION", "synthetic")
     monkeypatch.setenv("G6_UPSTREAM", "resolved-model")
     monkeypatch.delenv(key)
@@ -650,7 +648,7 @@ def test_gateway_compatibility_refuses_stale_consent(
             tmp_path,
             SETTINGS,
             httpx2.MockTransport(lambda _: pytest.fail("unexpected send")),
-            lambda request: _live_confirmation("LiteLLM", "synthetic", "test/summary", request),
+            lambda request: _live_confirmation("CLIProxyAPI", "synthetic", "test/summary", request),
             multi=False,
             upstream="test/summary",
         )

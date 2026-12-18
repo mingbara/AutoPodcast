@@ -1,17 +1,17 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及合成 Direct、兩筆 Map、Reduce 與離線復原測試。LiteLLM 與 G7 尚未驗收。
+**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及合成 Direct、兩筆 Map、Reduce 與離線復原測試。G6 已完成。LiteLLM 等有需求時再安排相容性測試，不列入 G7 前置條件。
 
 ## 決策與範圍
 
-[產品規格 §2](Podcast-Intelligence-Project-v2.md) 的 ADR-001 將預設摘要方式綁定 Codex CLI。希望改用已部署的 CLIProxyAPI 或 LiteLLM 時，使用者應能沿用既有逐字稿、任務包和摘要驗證流程。ADR-003 取代 ADR-001 對預設供應方式的決策，保留 Codex 專屬認證、隔離及逐次確認規則。
+[產品規格 §2](Podcast-Intelligence-Project-v2.md) 的 ADR-001 將預設摘要方式綁定 Codex CLI。希望改用已部署的 CLIProxyAPI 時，使用者應能沿用既有逐字稿、任務包和摘要驗證流程。ADR-003 取代 ADR-001 對預設供應方式的決策，保留 Codex 專屬認證、隔離及逐次確認規則。
 
 ```text
 本機 CLI 或 React 預覽
         ↓
 AutoPodcast Python 後端（任務包、授權、驗證、復原）
         ↓  HTTP POST /v1/chat/completions
-外部 Gateway（CLIProxyAPI 或 LiteLLM，擇一）
+外部 Gateway（CLIProxyAPI）
         ↓
 已核准的上游模型
 ```
@@ -128,7 +128,7 @@ ALLOW_PAID_API=false
 | G3 | 串接 direct、map、reduce、用量、驗證與復原 | 中斷後不重送已完成分批，錯誤引用無法發布，匯出可獨立重跑 |
 | G4 | 通用 CLI 與診斷 | 未安裝 Codex 的環境可用模擬 Gateway 完成摘要，舊指令仍可用 |
 | G5 | 本機 React 預覽支援模型選擇、授權、進度、用量及復原 | 前端及瀏覽器測試通過，密鑰不出現在瀏覽器，私人閱讀端維持唯讀 |
-| G6 | 分別驗證 CLIProxyAPI、LiteLLM | 經授權的合成資料實測，逐組記錄版本、模型、輸出能力及限制 |
+| G6 | 驗證 CLIProxyAPI | 經授權的合成資料實測，逐組記錄版本、模型、輸出能力及限制 |
 | G7 | 新安裝推薦與升級指引 | 僅推薦通過驗證的組合，舊工作區、收據與設定回歸通過 |
 
 G4 已新增 `podcast-ai summary run-direct`、`run-map`、`run-reduce` 及 `podcast-ai gateway status`、`test`、`models`。`status` 只讀本機設定。G1–G5 使用離線替身，真實傳送須通過[獨立驗收](VERIFICATION.md#gateway-acceptance)。

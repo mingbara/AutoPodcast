@@ -27,7 +27,7 @@ Keep Python test modules in `tests/unit/` and `tests/integration/`. Share genera
 | G3 | Run [workspace integration tests](../tests/integration/test_gateway_summary.py) with a fake ASR and injected Gateway. Exercise direct and multi-chunk flows. Check all output modes against identical evidence rules. Refuse missing chunks, stale hashes and invented quotes. Simulate interrupted runs, unresolved delivery and failed export. Verify no automatic resend or fallback. |
 | G4 | Rebuild clean base and Gateway installs with `uv sync --locked --offline --no-dev --no-editable --reinstall-package autopodcast`, adding `--extra gateway` for the second install. Check help and local status without Codex or SQLAlchemy. Run [CLI cases](../tests/integration/test_gateway_summary.py) with injected transports. Check precedence, stage and consent gates, one model-list GET per diagnostic, redaction, unavailable listing and existing CLI commands. |
 | G5 | Run applicable React and browser gates with synthetic data. Verify no request on page load, no credential exposure or arbitrary target, explicit scope confirmation and recovery. Check the native preview if shared behavior changes. |
-| G6 | Record CLIProxyAPI and LiteLLM separately using the matrix below. Missing authorization or infrastructure blocks that live case. |
+| G6 | Record CLIProxyAPI using the matrix below. Missing authorization or infrastructure blocks that live case. |
 | G7 | Rehearse clean install, upgrade and rollback. Check old settings, artifacts and pending attempts. Recommend only verified combinations. |
 
 For G6, obtain explicit permission for the synthetic fixture, destination, upstream model and each request. Check [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway) first. Use the live flags and socket opt-in above. Never run against a private installation in routine CI. Do not trigger quota or billing failures on a real account.
@@ -35,7 +35,6 @@ For G6, obtain explicit permission for the synthetic fixture, destination, upstr
 | Gateway | Version, route, model and format | Auth and model selection | Direct / map / reduce | Usage, recovery and export |
 |---|---|---|---|---|
 | CLIProxyAPI | v8.1.31, loopback Docker, Codex gpt-6-luna, json_schema | Device login and model discovery passed (401/401/200, 21 listed) | Direct, two maps and reduce passed with separate approvals | 14,047 tokens across four requests. Cited Markdown and offline recovery passed. Operator confirmed no paid credit use or new charges in either test window |
-| LiteLLM | Unverified | Not run | Not run | Not run |
 
 Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
 
@@ -71,8 +70,6 @@ Only after the operator approves the route and intended transfers, set `AI_MODEL
 ```
 
 Each command selects a single [live test case](../tests/integration/test_gateway_summary.py). Direct uses two synthetic rainfall observations. Map/reduce uses 90 daily readings each for two invented stations. Review the destination, stage, model, format, size and request digest before typing each displayed confirmation. Press Enter to stop. No approval is reused. Verify actual upstream behavior privately even if the response reports the requested alias. A rejected reply, timeout, unexpected or missing model stops the run. Inspect private pytest temporary artifacts before authorizing any fresh run. Starting over creates a new synthetic workspace and could repeat an earlier transfer.
-
-For an independently authorized LiteLLM installation, provide its own backend `AI_BASE_URL` and `AI_API_KEY`, `G6_SERVICE=LiteLLM`, `G6_VERSION` and the approved settings above. The equivalent direct command is `uv run --locked --offline pytest -qs --tb=short --run-live --cloud-consent --force-enable-socket 'tests/integration/test_gateway_summary.py::test_gateway_compatibility_live[direct]'`. Select `[map-reduce]` separately. uv offline mode only restricts dependency resolution. The live tests can send data.
 
 ## Regression cases to implement
 
