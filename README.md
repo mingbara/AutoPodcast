@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-**AI Gateway development (G5).** The [provider CLI and local React preview](dev_docs/AI_GATEWAY.md) support synthetic Gateway tests. Live connections remain disabled pending G6. Use supervised Codex or manual exchange for real workspaces.
+**AI Gateway development (G6).** A [local CLIProxyAPI instance](#local-cliproxyapi) supports device login and separately authorized synthetic compatibility checks. The [provider CLI and React preview](dev_docs/AI_GATEWAY.md) still use injected test transports for Gateway summaries. Use supervised Codex or manual exchange for real workspaces.
 
 [Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the storage architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. The [read-only React library](dev_docs/PUBLICATION.md#read-only-library) supports search, version selection and citations. The [private publication service](dev_docs/PUBLICATION.md#private-service-integration) runs with isolated test storage. The [deployment and recovery guide](dev_docs/PRIVATE_DEPLOYMENT.md) describes the isolated restore drill and remaining production gates. No hosted deployment has been approved. Codex approval does not authorize storage uploads.
 
@@ -30,6 +30,25 @@ uv run --locked --offline python tests/e2e/react-gateway-fixture.py "$(mktemp -d
 ```
 
 Open the printed private URL. Choose **分段測試** and select **Gateway（離線模擬）** under **摘要服務**. Select the allowed model and preview the request. Check the destination, data scope and billing statement before confirming. Each map and the final reduce require a new confirmation. **單集修正** intentionally returns a mismatched quote for offline recovery. Stop the fixture with Ctrl+C. Normal `episode preview` startup keeps simulated sends disabled and can still display saved Gateway receipts.
+
+### Local CLIProxyAPI
+
+This optional Linux development service uses its own [Compose project](infrastructure/cliproxy.compose.yml) and the [upstream CLIProxyAPI image](https://github.com/router-for-me/CLIProxyAPI/blob/main/docker-compose.yml) pinned by digest. It publishes only `127.0.0.1:8317`. After the normal Python development setup, run the following from the checkout with access to the default Docker daemon.
+
+```sh
+.venv/bin/python infrastructure/cliproxy.py up
+.venv/bin/python infrastructure/cliproxy.py check
+```
+
+To authorize this container to access your Codex account, start a device login in your own private terminal. Skip this step if already signed in.
+
+```sh
+.venv/bin/python infrastructure/cliproxy.py login
+```
+
+Keep that command running while you open the displayed OpenAI URL and enter its fresh code. Wait for completion, then repeat `check`. Never send the code or credentials to anyone. The check expects 401 for missing and invalid client keys and 200 for the generated key. A nonempty model list confirms discovery only. No inference occurs during the check.
+
+The [wrapper](infrastructure/cliproxy.py) stores the random client key and dedicated OAuth state under the ignored `.cliproxyapi/` directory. Keep these files private and unchanged. Use `.venv/bin/python infrastructure/cliproxy.py down` to stop the service. This retains the account files. Revoke account authorization separately to withdraw access. See [G6 acceptance](dev_docs/VERIFICATION.md#gateway-acceptance) before testing inference.
 
 ## Repository layout
 

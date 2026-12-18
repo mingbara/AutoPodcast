@@ -1,0 +1,30 @@
+# Independent local Gateway. No database, Docker socket or existing Codex home.
+name: autopodcast-cliproxy
+services:
+  cliproxy:
+    image: eceasy/cli-proxy-api@sha256:27cdb192e540f4886da2835cdb13c308f64e2f5b01e5b168a7c0cfbd4482c8aa
+    user: "${PROXY_UID:?Run the wrapper}:${PROXY_GID:?Run the wrapper}"
+    command: ["./CLIProxyAPI", "-local-model", "-config", "/CLIProxyAPI/config.yaml"]
+    environment:
+      HOME: /tmp
+    ports:
+      - "127.0.0.1:8317:8317"
+    volumes:
+      - type: bind
+        source: ../.cliproxyapi/config.yaml
+        target: /CLIProxyAPI/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../.cliproxyapi/auth
+        target: /auth
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: none

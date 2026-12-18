@@ -48,3 +48,6 @@ dist/
 /.postgres-dev/
 
 /publication-private/
+
+# Local CLIProxyAPI client key and OAuth credentials
+/.cliproxyapi/

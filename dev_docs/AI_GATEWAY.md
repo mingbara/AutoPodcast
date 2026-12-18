@@ -1,6 +1,6 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6–G7 尚未驗收。
+**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及一次合成 Direct 測試。完整相容性與 G7 尚未驗收。
 
 ## 決策與範圍
 
@@ -68,6 +68,12 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 - [本機服務](../apps/backend/autopodcast/preview_summary.py)只接受指定的模型，拒絕瀏覽器自行指定目的地。切換設定後需要重新預覽。授權限五分鐘、單次使用。後端在排他鎖下重算請求，比對工作區、任務、分批與完整傳輸範圍。Gateway 和 Codex 的計費確認不能互用。
 - 每次確認只處理一步。沿用進度查詢、送達不明時停止、原始回覆下載、修正副本與 Markdown 匯出。回覆若帶有金鑰原文或其 JSON 跳脫形式，會在保存前停止，不能下載或自動重送。
 - 各服務分開顯示最近一筆本機收據。Gateway 保留可用的精確 token 數，未回報的欄位及費用標示未知。未啟用服務仍可讀取已有紀錄和修復回覆。
+
+## G6 獨立服務實測
+
+[本機 CLIProxyAPI](../README.md#local-cliproxyapi) 使用獨立的 Docker Compose 專案及裝置登入。帳號資料和本機用戶端金鑰留在私有目錄，與既有 Codex CLI 登入檔分開。一般 CLI 和 UI 仍未開放真實 Gateway 摘要。
+
+[驗收測試](VERIFICATION.md#gateway-acceptance)僅建立合成雨量逐字稿，不接受外部工作區。Direct 一筆、兩個 map 和最後的 reduce 各自確認。若回報模型缺失或與核准模型不符，停止後續驗收。模型清單和 HTTP 成功狀態都不足以驗證推理品質、費用或資料政策。
 
 ## 設定契約
 

@@ -1,9 +1,14 @@
-"""Workspace recovery through a simulated Gateway, with no sockets or live models."""
+"""Offline Gateway recovery and a separately gated synthetic compatibility check."""
 
 import json
+import os
+import re
+import sys
 import wave
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 import httpx2
 import pytest
@@ -23,6 +28,7 @@ from autopodcast.episodes.episode import (
 from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.providers.gateway import Format, GatewayError, GatewaySettings
+from autopodcast.providers.gateway_usage import GatewayReceipt, Stage
 from autopodcast.speech.asr import ASRSegment
 from autopodcast.storage.artifacts import publish_new_file
 from autopodcast.summaries.direct import direct_import
@@ -32,14 +38,18 @@ from autopodcast.summaries.summary import SummaryError
 SETTINGS = GatewaySettings("https://gateway.example/v1", "private-test-key", "podcast/summary")
 
 
-def _workspace(tmp_path: Path, *, multi: bool = False) -> tuple[Path, Path]:
+def _workspace(tmp_path: Path, *, multi: bool = False, readings: bool = False) -> tuple[Path, Path]:
     class Synthetic:
         model_id = "synthetic"
         checkpoint_key = "synthetic-v1"
 
         def transcribe(self, pcm: bytes) -> list[ASRSegment]:
             return [
-                ASRSegment(i * 500, (i + 1) * 500, f"Excerpt {i + 1}. " + "x" * 4100)
+                ASRSegment(
+                    i * 500,
+                    (i + 1) * 500,
+                    _reading(i, multi) if readings else f"Excerpt {i + 1}. " + "x" * 4100,
+                )
                 for i in range(2 if multi else 1)
             ]
 
@@ -460,3 +470,212 @@ def test_cli_override_and_codex_billing(tmp_path: Path, gateway_cli: CliRunner) 
     assert denied.exit_code == 1 and "--included-only" in denied.output
     offline = gateway_cli.invoke(app, args + ["manual"], env={"AI_BASE_URL": "invalid"})
     assert offline.exit_code == 0 and Path(json.loads(offline.output)["package"]).exists()
+
+
+# G6 only. No caller-supplied transcripts or workspaces.
+def _reading(index: int, multi: bool) -> str:
+    site = ("East", "West")[index]
+    title = f"Excerpt {index + 1}. The {site} station measured rainfall in millimetres."
+    if not multi:
+        return title + " Monday recorded 3 mm and Tuesday recorded 7 mm."
+    return title + "".join(
+        f" On day {day:03} the {site} station recorded {(day + index) % 10} mm of rain."
+        for day in range(1, 91)
+    )
+
+
+def _compatibility(
+    root: Path,
+    settings: GatewaySettings,
+    transport: httpx2.BaseTransport,
+    confirm: Callable[[GatewayApproval], bool],
+    *,
+    multi: bool,
+    upstream: str,
+) -> None:
+    workspace, task = _workspace(root, multi=multi, readings=True)
+    steps: list[tuple[Stage, str | None]] = (
+        [("map", "c001"), ("map", "c002"), ("reduce", None)] if multi else [("direct", None)]
+    )
+
+    def step(stage: Stage, chunk: str | None) -> None:
+        approved: list[GatewayApproval] = []
+
+        def authorize(request: GatewayApproval) -> bool:
+            if approved or (request.stage, request.chunk) != (stage, chunk):
+                return False
+            if not confirm(request):
+                return False
+            approved.append(request)
+            return True
+
+        saved = run_gateway_next(
+            workspace, settings, transport, confirm=authorize, expected_stage=stage
+        )
+        receipt = GatewayReceipt.model_validate_json(
+            (task / "gateway-usage" / f"{chunk or stage}.json").read_bytes()
+        )
+        if (
+            receipt.state != "response_received"
+            or receipt.body_sha256 != approved[0].scope.body_sha256
+        ):
+            pytest.fail("Missing or inconsistent Gateway receipt")
+        if receipt.reported_model is None:
+            pytest.fail("Reported model unknown. Verify the route privately before continuing")
+        if receipt.reported_model not in (settings.model, upstream):
+            pytest.fail("Unexpected reported model. Stop and verify the upstream")
+        result = json.loads(saved.read_bytes())
+        expected = [chunk] if chunk else (["c001", "c002"] if multi else ["c001"])
+        if not result["locations"] or result["summary"]["coverage"]["chunk_ids"] != expected:
+            pytest.fail("Missing citations or incomplete coverage")
+        print(f"Validated {chunk or stage}. Usage counts: {receipt.tokens or 'unknown'}")
+
+    for stage, chunk in steps:
+        step(stage, chunk)
+    notes = root / "notes"
+    notes.mkdir(mode=0o700)
+    advance_episode(workspace, lambda _: pytest.fail("Unexpected ASR"), export_dir=notes)
+    (note,) = notes.glob("*.md")
+    if "[[#^" not in note.read_text():
+        pytest.fail("Missing Markdown citation")
+
+
+def _live_confirmation(service: str, version: str, upstream: str, request: GatewayApproval) -> bool:
+    scope = request.scope
+    print(f"Rainfall fixture v1 | {service} {version} | {scope.endpoint}")
+    print(f"Alias {scope.model} | approved upstream {upstream} | {scope.response_format}")
+    print(
+        f"Task {request.task_id} | {request.stage} {request.chunk or ''} | {scope.size_bytes} bytes"
+    )
+    print(f"SHA-256 {scope.body_sha256}")
+    print("Cloud transfer of synthetic text, metadata, prompt and schema. Reduce includes maps.")
+    print("Confirm rights, egress, retention and logs. No paid use, retries, rotation or fallback.")
+    challenge = f"approve {scope.body_sha256[:12]}"
+    return input(f"Type '{challenge}' for this request only, or Enter to cancel: ") == challenge
+
+
+def _live_route() -> tuple[str, str, str, GatewaySettings]:
+    settings = provider_cli._settings()
+    service = os.getenv("G6_SERVICE", "")
+    version = os.getenv("G6_VERSION", "")
+    upstream = os.getenv("G6_UPSTREAM", "")
+    if (
+        os.getenv("ALLOW_CLOUD_EXPORT") != "true"
+        or service not in ("CLIProxyAPI", "LiteLLM")
+        or any(
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}", value)
+            or settings.api_key in value
+            for value in (service, version, upstream)
+        )
+    ):
+        pytest.fail("Check G6_SERVICE, G6_VERSION, G6_UPSTREAM and ALLOW_CLOUD_EXPORT")
+    return service, version, upstream, settings
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("flow", ["direct", "map-reduce"])
+def test_gateway_compatibility_live(
+    tmp_path: Path, pytestconfig: pytest.Config, flow: Literal["direct", "map-reduce"]
+) -> None:
+    """Only this test may construct a real transport. Each request needs fresh TTY consent."""
+    if not all(
+        pytestconfig.getoption(flag)
+        for flag in ("--run-live", "--cloud-consent", "--force-enable-socket")
+    ) or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        pytest.fail("Require all live flags and a private interactive terminal with pytest -s")
+    service, version, upstream, settings = _live_route()
+    with httpx2.HTTPTransport(verify=True, trust_env=False, retries=0) as transport:
+        _compatibility(
+            tmp_path,
+            settings,
+            transport,
+            lambda request: _live_confirmation(service, version, upstream, request),
+            multi=flow == "map-reduce",
+            upstream=upstream,
+        )
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("service", ["CLIProxyAPI", "LiteLLM"])
+def test_gateway_compatibility_offline(
+    tmp_path: Path,
+    gateway_cli: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    service: str,
+    multi: bool,
+) -> None:
+    monkeypatch.setenv("G6_SERVICE", service)
+    monkeypatch.setenv("G6_VERSION", "synthetic")
+    monkeypatch.setenv("G6_UPSTREAM", "resolved-model")
+    name, version, upstream, settings = _live_route()
+    requests: list[GatewayApproval] = []
+    sends: list[str] = []
+
+    def confirm(request: GatewayApproval) -> bool:
+        requests.append(request)
+        monkeypatch.setattr("builtins.input", lambda _: f"approve {request.scope.body_sha256[:12]}")
+        return _live_confirmation(name, version, upstream, request)
+
+    def dispatch(post: httpx2.Request) -> httpx2.Response:
+        assert len(requests) == len(sends) + 1
+        request = requests[-1]
+        sends.append(request.chunk or request.stage)
+        task = tmp_path / "episode" / "summary-tasks" / request.task_id
+        return _response(_reply(task, request.chunk))
+
+    _compatibility(
+        tmp_path, settings, httpx2.MockTransport(dispatch), confirm, multi=multi, upstream=upstream
+    )
+    assert sends == (["c001", "c002", "reduce"] if multi else ["direct"])
+
+
+@pytest.mark.parametrize("key", ["G6_SERVICE", "G6_VERSION", "G6_UPSTREAM", "ALLOW_CLOUD_EXPORT"])
+def test_gateway_compatibility_refuses_missing_route(
+    gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    monkeypatch.setenv("G6_SERVICE", "LiteLLM")
+    monkeypatch.setenv("G6_VERSION", "synthetic")
+    monkeypatch.setenv("G6_UPSTREAM", "resolved-model")
+    monkeypatch.delenv(key)
+    with pytest.raises(pytest.fail.Exception, match="Check G6_SERVICE"):
+        _live_route()
+
+
+def test_gateway_compatibility_refuses_stale_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda _: "approve stale")
+    with pytest.raises(GatewayError, match="cancelled"):
+        _compatibility(
+            tmp_path,
+            SETTINGS,
+            httpx2.MockTransport(lambda _: pytest.fail("unexpected send")),
+            lambda request: _live_confirmation("LiteLLM", "synthetic", "test/summary", request),
+            multi=False,
+            upstream="test/summary",
+        )
+    assert not list(tmp_path.rglob("gateway-usage"))
+
+
+@pytest.mark.parametrize("reported", [None, "other"])
+def test_compatibility_stops_before_next_map(tmp_path: Path, reported: str | None) -> None:
+    calls = 0
+
+    def dispatch(post: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        (task,) = (tmp_path / "episode" / "summary-tasks").iterdir()
+        response = _response(_reply(task, "c001")).json()
+        response["model"] = reported
+        return httpx2.Response(200, json=response)
+
+    with pytest.raises(pytest.fail.Exception, match="model"):
+        _compatibility(
+            tmp_path,
+            SETTINGS,
+            httpx2.MockTransport(dispatch),
+            lambda _: True,
+            multi=True,
+            upstream="approved",
+        )
+    assert calls == 1

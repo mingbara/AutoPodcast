@@ -34,10 +34,25 @@ For G6, obtain explicit permission for the synthetic fixture, destination, upstr
 
 | Gateway | Version, route, model and format | Auth and model selection | Direct / map / reduce | Usage, recovery and export |
 |---|---|---|---|---|
-| CLIProxyAPI | Unverified | Not run | Not run | Not run |
+| CLIProxyAPI | v8.1.31, loopback Docker, Codex gpt-6-luna, json_schema | Device login and model discovery passed (401/401/200, 21 listed) | One authorized synthetic Direct passed. Map and reduce not run | Input 1,206, output 791, total 1,997 tokens. Cited Markdown passed. Live recovery and cost unverified |
 | LiteLLM | Unverified | Not run | Not run | Not run |
 
 Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
+
+### Running a G6 case
+
+Use a private development shell with FFmpeg and the locked test dependencies. Complete [local setup](../README.md#local-cliproxyapi) first. Check the account and deployment controls privately. The local wrapper expects the original generated policy, a single active Codex credential, optionally its empty lock file, and a listed alias. Credentials persist across restarts. If any precondition is unclear, stop. The checks cannot establish the actual upstream account or pricing.
+
+Only after the operator approves the route and intended transfers, set `AI_MODEL` to the approved listed alias, `G6_UPSTREAM` to the verified upstream model ID, `AI_RESPONSE_FORMAT` to the approved format, `ALLOW_CLOUD_EXPORT=true`, `ALLOW_PAID_API=false` and `AI_MAX_RETRIES=0` in that shell. Run one of the following commands. The wrapper supplies the local URL, client credential, service and version privately to pytest.
+
+```sh
+.venv/bin/python infrastructure/cliproxy.py verify-direct
+.venv/bin/python infrastructure/cliproxy.py verify-map-reduce
+```
+
+Each command selects a single [live test case](../tests/integration/test_gateway_summary.py). Direct uses two synthetic rainfall observations. Map/reduce uses 90 daily readings each for two invented stations. Review the destination, stage, model, format, size and request digest before typing each displayed confirmation. Press Enter to stop. No approval is reused. Verify actual upstream behavior privately even if the response reports the requested alias. A rejected reply, timeout, unexpected or missing model stops the run. Inspect private pytest temporary artifacts before authorizing any fresh run. Starting over creates a new synthetic workspace and could repeat an earlier transfer.
+
+For an independently authorized LiteLLM installation, provide its own backend `AI_BASE_URL` and `AI_API_KEY`, `G6_SERVICE=LiteLLM`, `G6_VERSION` and the approved settings above. The equivalent direct command is `uv run --locked --offline pytest -qs --tb=short --run-live --cloud-consent --force-enable-socket 'tests/integration/test_gateway_summary.py::test_gateway_compatibility_live[direct]'`. Select `[map-reduce]` separately. uv offline mode only restricts dependency resolution. The live tests can send data.
 
 ## Regression cases to implement
 
