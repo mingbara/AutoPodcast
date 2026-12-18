@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
+  const live = process.argv[3] === "--cloud-labels";
+  const alias = live ? "fixture-cloud-only" : "podcast-summary";
   const url = new URL(process.argv[2]);
   assert.equal(url.hostname, "127.0.0.1");
   const root = new URL("../", url).href;
@@ -22,9 +24,9 @@ async function main() {
         const action=req.url().split("/").at(-1);
         writes.push(action);
         if(action==="prepare-summary")
-          assert.deepEqual(req.postDataJSON(),{provider:"gateway",model:"podcast-summary"});
+          assert.deepEqual(req.postDataJSON(),{provider:"gateway",gateway_live:live,model:alias});
         if(action==="send-summary")
-          assert.deepEqual(Object.keys(req.postDataJSON()).sort(),["approval","gateway_no_paid"]);
+          assert.deepEqual(Object.keys(req.postDataJSON()).sort(),["approval","gateway_live","gateway_no_paid"]);
       }
       if(/\/(summary|prepare-summary)$/.test(req.url())) {
         const response=await route.fetch();
@@ -37,20 +39,25 @@ async function main() {
     const panel=page.getByRole("region",{name:"摘要與筆記"});
     const provider=panel.getByLabel("摘要服務");
     const model=panel.getByLabel(/Gateway 模型/);
-    const consent=panel.getByRole("checkbox",{name:/我確認本次模擬/});
-    const send=panel.getByRole("button",{name:"確認並模擬這一次"});
+    const consent=panel.getByRole("checkbox",{name:live ? /我已核對傳送範圍/ : /我確認本次模擬/});
+    const send=panel.getByRole("button",{name:live ? "確認並送出這一次" : "確認並模擬這一次"});
     const note=panel.getByRole("link",{name:"下載 Obsidian 筆記"});
     async function preview(expected) {
       await provider.selectOption("gateway");
       assert.equal(await panel.getByLabel("推理強度").count(),0);
-      await model.selectOption("podcast-summary");
+      assert.equal(await model.locator("option").last().getAttribute("value"),alias);
+      await model.selectOption(alias);
       await panel.getByRole("button",{name:"預覽要送出的內容"}).press("Enter");
       await consent.waitFor();
       assert.equal(await consent.evaluate(el=>document.activeElement===el),true);
       assert.equal(await send.isDisabled(),true);
       const text=await panel.locator(".summary-consent").innerText();
       assert.match(text,expected);
-      assert.match(text,/gateway.example\/v1\/chat\/completions/);
+      if (live) {
+        assert.ok(text.includes("http://127.0.0.1:8317/v1/chat/completions"));
+        assert.match(text,/OpenAI Codex/);
+        assert.doesNotMatch(text,/模擬|不會連線/);
+      } else assert.match(text,/gateway.example\/v1\/chat\/completions/);
       assert.match(text,/json_schema/);
       await consent.press("Space");
     }

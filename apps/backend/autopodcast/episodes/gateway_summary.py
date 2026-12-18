@@ -131,6 +131,8 @@ def run_locked(
             or _snapshot(target, stage, chunk)[1] != files
         ):
             raise SummaryError("Summary inputs changed during Gateway confirmation")
+        if settings.local:
+            settings.verify_local()
         record = GatewayReceipt(
             task_id=target[0],
             stage=stage,
@@ -169,14 +171,20 @@ def run_locked(
 
 @dataclass(frozen=True)
 class PreviewGateway:
-    """Synthetic route injected by the browser harness. No ambient settings or live transport."""
+    """Keep simulated requests isolated from the explicitly configured local service."""
 
     settings: GatewaySettings
-    transport: httpx2.MockTransport
+    transport: httpx2.MockTransport | None
+
+    @property
+    def live(self) -> bool:
+        return self.transport is None
 
     def __post_init__(self) -> None:
         endpoint = self.settings.endpoint()
-        if not isinstance(self.transport, httpx2.MockTransport) or self.settings.api_key in str(
+        if self.transport is None:
+            self.settings.verify_local()
+        elif not isinstance(self.transport, httpx2.MockTransport) or self.settings.api_key in str(
             endpoint
         ):
             raise GatewayError("Invalid preview route")
@@ -187,4 +195,8 @@ class PreviewGateway:
         return GatewayApproval(target[0], stage, chunk, scope)
 
     def send(self, target: Target, confirm: Callable[[GatewayApproval], bool]) -> None:
-        run_locked(target, self.settings, self.transport, confirm=confirm)
+        if self.transport is None:
+            with self.settings.live_transport() as transport:
+                run_locked(target, self.settings, transport, confirm=confirm)
+        else:
+            run_locked(target, self.settings, self.transport, confirm=confirm)

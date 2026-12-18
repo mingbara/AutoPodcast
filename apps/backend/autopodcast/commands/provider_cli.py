@@ -10,21 +10,16 @@ import typer
 from autopodcast.commands import summary_cli as summary
 from autopodcast.episodes.episode import EpisodeError
 from autopodcast.providers.base import ProviderError
+from autopodcast.providers.cliproxy import MODEL, URL, LocalRoute
 from autopodcast.providers.gateway_usage import Format, Stage
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.summary import SummaryError
 
 if TYPE_CHECKING:
-    import httpx2
-
-    from autopodcast.episodes.gateway_summary import GatewayApproval
+    from autopodcast.episodes.gateway_summary import GatewayApproval, PreviewGateway
     from autopodcast.providers.gateway import GatewaySettings
 
 gateway_app = typer.Typer(no_args_is_help=True, help="Inspect the external Gateway configuration.")
-
-
-def _transport() -> "httpx2.BaseTransport":
-    raise ProviderError("Live Gateway connections disabled pending G6 verification")
 
 
 def _settings(model: str | None = None) -> "GatewaySettings":
@@ -33,9 +28,17 @@ def _settings(model: str | None = None) -> "GatewaySettings":
     except ModuleNotFoundError:
         raise ProviderError("Install the gateway extra to validate settings") from None
     env = os.environ
-    if not all(env.get(name) for name in ("AI_BASE_URL", "AI_MODEL", "AI_API_KEY")):
-        raise ProviderError("Set AI_BASE_URL, AI_MODEL and AI_API_KEY")
-    if model is not None and model != env["AI_MODEL"]:
+    local = None
+    if directory := env.get("AI_CLIPROXY_DIR"):
+        if env.get("AI_API_KEY"):
+            raise ProviderError("Unset AI_API_KEY when using AI_CLIPROXY_DIR")
+        local = LocalRoute.load(Path(directory))
+    url = env.get("AI_BASE_URL", URL if local else "")
+    alias = env.get("AI_MODEL", MODEL if local else "")
+    key = local.key if local else env.get("AI_API_KEY", "")
+    if not (url and alias and key):
+        raise ProviderError("Set AI_CLIPROXY_DIR or supply AI_BASE_URL, AI_MODEL and AI_API_KEY")
+    if model is not None and model != alias:
         raise ProviderError("Only the configured AI_MODEL is allowed")
     timeout = env.get("AI_TIMEOUT_SECONDS", "300")
     mode = env.get("AI_RESPONSE_FORMAT", "json_schema")
@@ -49,12 +52,12 @@ def _settings(model: str | None = None) -> "GatewaySettings":
         raise ProviderError("Require AI_MAX_RETRIES=0 and ALLOW_PAID_API=false")
     if env.get("ALLOW_CLOUD_EXPORT", "false") not in ("true", "false"):
         raise ProviderError("Invalid ALLOW_CLOUD_EXPORT")
-    settings = GatewaySettings(
-        env["AI_BASE_URL"], env["AI_API_KEY"], env["AI_MODEL"], cast(Format, mode), int(timeout)
-    )
+    settings = GatewaySettings(url, key, alias, cast(Format, mode), int(timeout), local)
     endpoint = settings.endpoint()
     if settings.api_key in settings.base_url or settings.api_key in str(endpoint):
         raise ProviderError("Invalid Gateway destination")
+    if local:
+        settings.verify_local()
     return settings
 
 
@@ -66,12 +69,16 @@ def _error(error: ProviderError) -> None:
 @gateway_app.command("status")
 def status() -> None:
     """Validate local settings only, without contacting the Gateway."""
-    typer.echo("Live Gateway connections disabled pending G6 verification")
     try:
         settings = _settings()
     except ProviderError as exc:
         _error(exc)
         return
+    typer.echo(
+        "Local CLIProxyAPI settings verified"
+        if settings.local
+        else "Settings only. Live dispatch disabled without AI_CLIPROXY_DIR"
+    )
     typer.echo(
         f"Configured {settings.endpoint()} model={settings.model} format={settings.response_format}"
     )
@@ -82,7 +89,7 @@ def _probe(show_model: bool) -> None:
         settings = _settings()
         from autopodcast.providers.gateway import configured_model_listed
 
-        with _transport() as transport:
+        with settings.live_transport() as transport:
             listed = configured_model_listed(settings, transport)
         if show_model:
             typer.echo(settings.model if listed else "Configured model absent from list")
@@ -115,21 +122,37 @@ def _confirm(approval: "GatewayApproval") -> bool:
         "reduce": "map summaries and raw transcript evidence",
     }[approval.stage]
     typer.echo(f"Includes {contents}, task metadata, prompt and schema. No audio.")
-    typer.echo("Cloud transfer is possible even through a loopback Gateway.")
+    typer.echo(
+        "Cloud transfer via CLIProxyAPI v8.1.31 to OpenAI Codex. "
+        "Verify one account and no retries or fallback."
+    )
     return typer.confirm(
         "Verified upstream, privacy and no paid use, and approve this one transfer?"
     )
 
 
-def _gateway(workspace: Path, stage: Stage, model: str | None) -> None:
+def _summary_settings(model: str | None = None) -> "GatewaySettings":
     settings = _settings(model)
     if os.getenv("ALLOW_CLOUD_EXPORT") != "true":
         raise ProviderError("Gateway summary requires ALLOW_CLOUD_EXPORT=true")
+    settings.verify_local()
+    return settings
+
+
+def preview_gateway() -> "PreviewGateway":
+    settings = _summary_settings()
+    from autopodcast.episodes.gateway_summary import PreviewGateway
+
+    return PreviewGateway(settings, None)
+
+
+def _gateway(workspace: Path, stage: Stage, model: str | None) -> None:
+    settings = _summary_settings(model)
     if not summary._interactive_terminal():
         raise ProviderError("Run in a terminal for one-time confirmation")
     from autopodcast.episodes.gateway_summary import run_gateway_next
 
-    with _transport() as transport:
+    with settings.live_transport() as transport:
         saved = run_gateway_next(
             workspace, settings, transport, confirm=_confirm, expected_stage=stage
         )

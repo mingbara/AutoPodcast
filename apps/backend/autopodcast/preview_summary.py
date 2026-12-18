@@ -52,6 +52,7 @@ class SummaryOptions(Contract):
 
 class GatewayOptions(Contract):
     provider: Literal["gateway"]
+    gateway_live: bool = False
     model: ModelName
 
 
@@ -63,6 +64,7 @@ class SummaryConsent(Contract):
 class GatewayConsent(Contract):
     approval: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
     gateway_no_paid: bool
+    gateway_live: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,6 +200,7 @@ class PreviewSummaries:
             "attempt": last[1] if last is not None and last[0] == name else None,
             "usage": usage,
             "gateway_usage": gateway_usage,
+            "gateway_live": bool(self._gateway and self._gateway.live),
             "gateway_model": self._gateway.settings.model if self._gateway else None,
         }
 
@@ -269,12 +272,12 @@ class PreviewSummaries:
             **scope,
         }
 
-    def prepare_gateway(self, name: str, model: str) -> dict[str, object]:
+    def prepare_gateway(self, name: str, model: str, *, live: bool) -> dict[str, object]:
         with self._lock:
             gateway = self._gateway
             if gateway is None or self._closed:
                 raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE)
-            if self._active is not None or model != gateway.settings.model:
+            if self._active is not None or model != gateway.settings.model or live != gateway.live:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             self._approval = None
             with self.inbox.open_episode(name, shared=False) as (path, identity):
@@ -294,6 +297,7 @@ class PreviewSummaries:
                 )
         return {
             "provider": "gateway",
+            "gateway_live": gateway.live,
             "approval": permit.token,
             "stage": stage,
             "chunk": request.chunk,
@@ -305,8 +309,11 @@ class PreviewSummaries:
             "body_sha256": request.scope.body_sha256,
         }
 
-    def send(self, name: str, token: str, *, included_only: bool, gateway: bool = False) -> None:
+    def send(
+        self, name: str, token: str, *, included_only: bool, gateway_live: bool | None = None
+    ) -> None:
         with self._lock:
+            gateway = gateway_live is not None
             if self._closed or (self._gateway is None if gateway else self.runner is None):
                 raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE)
             approval = self._approval
@@ -314,6 +321,7 @@ class PreviewSummaries:
                 included_only is not True
                 or self._active is not None
                 or approval is None
+                or (gateway and self._gateway is not None and self._gateway.live != gateway_live)
                 or gateway != isinstance(approval, _GatewayPermit)
                 or name != approval.workspace
                 or not secrets.compare_digest(token, approval.token)

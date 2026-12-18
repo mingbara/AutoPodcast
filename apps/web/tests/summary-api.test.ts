@@ -100,6 +100,7 @@ test("usage treats unavailable differently from zero and keeps exact decimal cou
 test("Gateway scope requires the configured model, endpoint and request digest", () => {
   const data = {
     provider: "gateway",
+    gateway_live: true,
     model: "approved",
     approval: "a".repeat(32),
     bytes: 150,
@@ -114,6 +115,7 @@ test("Gateway scope requires the configured model, endpoint and request digest",
   const status = readSummaryStatus({
     enabled: false,
     gateway_model: "approved",
+    gateway_live: true,
     next: "direct",
     chunk: null,
   });
@@ -122,8 +124,16 @@ test("Gateway scope requires the configured model, endpoint and request digest",
     scopeMatches({ ...status, gateway_model: "other" }, approved),
     false,
   );
+  assert.equal(
+    scopeMatches({ ...status, gateway_live: false }, approved),
+    false,
+  );
+  assert.throws(() =>
+    readSummaryStatus({ ...status, gateway_live: undefined }),
+  );
   assert.throws(() => readApproval(data, "approved", "medium"));
   for (const change of [
+    { gateway_live: undefined },
     { endpoint: "https://key@example.org/v1/chat/completions" },
     { body_sha256: "" },
     { model: "other" },

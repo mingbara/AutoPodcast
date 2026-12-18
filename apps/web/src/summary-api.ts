@@ -27,6 +27,7 @@ export type Usage = {
 export type SummaryStatus = {
   next: string;
   enabled: boolean;
+  gateway_live?: boolean;
   gateway_model?: string | null;
   gateway_usage?: GatewayUsage | null;
   chunk?: string | null;
@@ -53,6 +54,7 @@ export type Approval = Scope &
       }
     | {
         provider: "gateway";
+        gateway_live: boolean;
         endpoint: string;
         task_id: string;
         body_sha256: string;
@@ -126,7 +128,8 @@ export function readSummaryStatus(value: unknown): SummaryStatus {
     typeof row.next !== "string" ||
     typeof row.enabled !== "boolean" ||
     (row.gateway_model != null &&
-      (typeof row.gateway_model !== "string" ||
+      (typeof row.gateway_live !== "boolean" ||
+        typeof row.gateway_model !== "string" ||
         !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(row.gateway_model))) ||
     (row.chunk != null && typeof row.chunk !== "string") ||
     ((row.next === "direct" || row.next === "reduce") && row.chunk !== null) ||
@@ -170,6 +173,7 @@ export function readApproval(
     throw new Error("Invalid scope");
   if (scope.provider === "gateway") {
     if (
+      typeof scope.gateway_live !== "boolean" ||
       effort !== null ||
       typeof scope.endpoint !== "string" ||
       !/^https?:\/\/[^/?#@\s]+\/v1\/chat\/completions$/.test(scope.endpoint) ||
@@ -201,7 +205,8 @@ export function readApproval(
 export function scopeMatches(status: SummaryStatus, scope: Approval) {
   return (
     (scope.provider === "gateway"
-      ? status.gateway_model === scope.model
+      ? status.gateway_model === scope.model &&
+        status.gateway_live === scope.gateway_live
       : status.enabled === true) &&
     status.next === scope.stage &&
     status.chunk === scope.chunk

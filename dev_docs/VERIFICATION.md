@@ -52,6 +52,12 @@ On 2026-12-18 (Australia/Brisbane), the operator checked the account for Direct 
 
 The two-station summary cited both segments and correctly described the offset between the two ten-day cycles. An offline copy without the validated result or export receipt entered `review_reduce`. Importing the retained response reproduced the original validated JSON and Markdown byte for byte. A repeat export reused the note and all three Gateway receipts stayed unchanged.
 
+### G7 installation and rollback
+
+Use [setup and rollback](../README.md#use-cliproxyapi-for-summaries) in clean non-editable installs with and without the Gateway extra. Open a synthetic inbox created by the previous release. Check that the current React bundle works with explicit Gateway opt-in, then restart without Gateway and reopen using the prior build. Compare workspace file contents. The offline suite must still reject pending attempts across providers, preserve old receipts and support manual repair.
+
+Inject a mock at the HTTP transport for the operational CLI and preview. Reject alternate paths, credentials, models and formats, stale simulation approvals, changed account files and mismatched reported models. Run the G5 browser check again with `--cloud-labels` appended to both the fixture and driver commands using a fresh directory. The fixture-only alias `fixture-cloud-only` exercises real consent wording with in-memory responses. Never point a browser driver at an operator session. Check the shared Docker wrapper and the base install without HTTP dependencies. A model-list GET is a separate diagnostic and grants no inference permission.
+
 ### Checking G6 charges
 
 For a Codex device login, check the same account and workspace used by CLIProxyAPI. Follow the [OpenAI usage guide](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan). Compare the plan allowance, purchased credit history and any purchases or automatic reloads across the test window. Check the applicable billing record separately for money charged. Record the time zone and any concurrent usage privately. Repeat the check after the run, allowing for reporting delays.

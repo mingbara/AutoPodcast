@@ -13,6 +13,7 @@ import httpx2
 from pydantic import BaseModel, Field, RootModel
 
 from autopodcast.providers.base import ProviderError, SummaryResponse
+from autopodcast.providers.cliproxy import MODEL, URL, LocalRoute
 from autopodcast.providers.gateway_usage import MODEL_PATTERN
 from autopodcast.providers.gateway_usage import Format as Format
 from autopodcast.providers.gateway_usage import GatewayUsage as GatewayUsage
@@ -34,6 +35,25 @@ class GatewaySettings:
     model: str
     response_format: Format = "json_schema"
     timeout_seconds: int = 300
+
+    local: LocalRoute | None = field(default=None, repr=False)
+
+    def verify_local(self) -> None:
+        if (
+            self.local is None
+            or self.base_url != URL
+            or self.model != MODEL
+            or self.response_format != "json_schema"
+            or self.api_key != self.local.key
+            or LocalRoute.load(self.local.directory) != self.local
+        ):
+            raise GatewayError(
+                "Live requests require the verified CLIProxyAPI route and AI_CLIPROXY_DIR"
+            )
+
+    def live_transport(self) -> httpx2.BaseTransport:
+        self.verify_local()
+        return httpx2.HTTPTransport(verify=True, trust_env=False, retries=0)
 
     def endpoint(self) -> httpx2.URL:
         if (
@@ -230,6 +250,10 @@ class GatewayProvider:
                 result = _decode(response)
                 if _echoes_key(result.response, settings.api_key):
                     raise GatewayError("Unsafe Gateway reply discarded")
+                if settings.local and result.reported_model != settings.model:
+                    raise GatewayError(
+                        "CLIProxyAPI model missing or changed. Check delivery before continuing."
+                    )
                 return result
         except httpx2.TimeoutException:
             raise GatewayError("Gateway timeout, delivery unknown") from None

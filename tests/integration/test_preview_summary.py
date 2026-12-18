@@ -24,6 +24,7 @@ from autopodcast.codex.codex_usage import Execution, TokenCounts
 from autopodcast.episodes.episode import _workspace_lock, advance_episode, create_workspace
 from autopodcast.episodes.gateway_summary import PreviewGateway
 from autopodcast.preview_server import PreviewServer
+from autopodcast.providers.cliproxy import URL
 from autopodcast.providers.gateway import GatewaySettings
 from autopodcast.speech.asr import ASRSegment
 
@@ -436,9 +437,21 @@ def test_real_browser_provider_requires_explicit_inbox_opt_in(
     assert events == [False, True]
 
 
-def simulated_gateway(direct: Fake, mapped: Fake, *, reject_direct: bool = False) -> PreviewGateway:
+class CloudLabels(PreviewGateway):
+    """Exercise the cloud consent UI while retaining only an in-memory mock."""
+
+    @property
+    def live(self) -> bool:
+        return True
+
+
+def simulated_gateway(
+    direct: Fake, mapped: Fake, *, reject_direct: bool = False, cloud_labels: bool = False
+) -> PreviewGateway:
     settings = GatewaySettings(
-        "https://gateway.example/v1", "private-fixture-credential", "podcast-summary"
+        URL if cloud_labels else "https://gateway.example/v1",
+        "private-fixture-credential",
+        "fixture-cloud-only" if cloud_labels else "podcast-summary",
     )
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -469,21 +482,26 @@ def simulated_gateway(direct: Fake, mapped: Fake, *, reject_direct: bool = False
             },
         )
 
-    return PreviewGateway(settings, httpx2.MockTransport(handler))
+    route = CloudLabels if cloud_labels else PreviewGateway
+    return route(settings, httpx2.MockTransport(handler))
 
 
 @pytest.mark.allow_hosts(["127.0.0.1"])
 @pytest.mark.parametrize("multi", [False, True])
-def test_gateway_browser_scope(tmp_path: Path, multi: bool) -> None:
+@pytest.mark.parametrize("live", [False, True])
+def test_gateway_browser_scope(tmp_path: Path, multi: bool, live: bool) -> None:
     root = tmp_path / "imports"
     root.mkdir(mode=0o700)
     workspace = synthetic(root, multi=multi)
     fake = Fake(workspace)
-    gateway = simulated_gateway(fake, fake)
+    gateway = simulated_gateway(fake, fake, cloud_labels=live)
     route = f"imports/{workspace.name}/"
     options: dict[str, object] = {"provider": "gateway", "model": gateway.settings.model}
     with _server(root, Fake(workspace), gateway=gateway) as server:
         prepare, send = route + "prepare-summary", route + "send-summary"
+        if live:
+            assert _request(server, prepare, options)[0] == 409
+        options["gateway_live"] = live
         assert _request(server, prepare, options | {"endpoint": "https://other.example"})[0] == 400
         assert _request(server, prepare, options | {"model": "other"})[0] == 409
         for index, stage in enumerate(["map", "map", "reduce"] if multi else ["direct"]):
@@ -494,9 +512,14 @@ def test_gateway_browser_scope(tmp_path: Path, multi: bool) -> None:
             code, _, body = _request(server, prepare, options)
             assert code == 200 and gateway.settings.api_key.encode() not in body
             scope = json.loads(body)
+            assert scope["gateway_live"] is status["gateway_live"] is live
             assert scope["endpoint"] == str(gateway.settings.endpoint())
             assert scope["stage"] == stage and len(scope["body_sha256"]) == 64
             consent: dict[str, object] = {"approval": scope["approval"], "gateway_no_paid": True}
+            if live:
+                assert _request(server, send, consent)[0] == 409
+            assert _request(server, send, consent | {"gateway_live": not live})[0] == 409
+            consent["gateway_live"] = live
             assert _request(server, send, consent | {"approval": stale})[0] == 409
             assert _request(server, send, consent | {"gateway_no_paid": False})[0] == 409
             assert (

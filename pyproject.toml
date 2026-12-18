@@ -74,6 +74,7 @@ root = "tests/e2e"
 extraPaths = ["apps/backend", "tests/integration"]
 
 [tool.mypy]
+mypy_path = "apps/backend"
 python_version = "3.12"
 files = ["apps/backend", "tests"]
 strict = true

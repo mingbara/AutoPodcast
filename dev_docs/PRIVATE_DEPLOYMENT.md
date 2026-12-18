@@ -6,7 +6,9 @@
 
 [ADR-003](AI_GATEWAY.md) uses an independently operated Gateway. The [local CLIProxyAPI project](../README.md#local-cliproxyapi) runs separately from the PostgreSQL-only development stack. Its container has outbound network access, access to its own client key and write access to its own OAuth state. The loopback publish limits host exposure. Do not attach untrusted containers to the project network. A local login does not establish upstream billing or retention policy. The local backend holds the Gateway credential. Neither the browser nor the read-only publication service needs it.
 
-Before a G6 test, record the approved endpoint, version, model alias, actual upstream, account permissions, retention, logging, cost policy and allowed egress privately. Verify TLS for remote access. Check the route for automatic retries, credential rotation and fallback to other models or paid services. A single client request can cause several upstream calls. Stop if routing or billing is uncertain. Recheck after any route change.
+Before a G6 test or [supervised workspace request](../README.md#use-cliproxyapi-for-summaries), record the approved endpoint, version, model alias, actual upstream, account permissions, retention, logging, cost policy and allowed egress privately. Verify TLS for remote access. Check the route for automatic retries, credential rotation and fallback to other models or paid services. A single client request can cause several upstream calls. Stop if routing or billing is uncertain. Recheck after any route change.
+
+For the local route, keep port 8317 on trusted loopback and use only the pinned Compose service. The client checks private files and the reported model. It cannot attest the process listening on the port or its actual upstream. Recheck the container and account after changes. An OAuth file refresh invalidates an open preview session for Gateway sends. Stop and restart the preview before authorizing another request.
 
 A successful storage drill grants no inference permission. To withdraw Gateway access, disable the route, revoke its credential and reconcile unresolved requests before any further send.
 

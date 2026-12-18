@@ -1,6 +1,6 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及合成 Direct、兩筆 Map、Reduce 與離線復原測試。G6 已完成。LiteLLM 等有需求時再安排相容性測試，不列入 G7 前置條件。
+**G7 已開放逐筆確認的 [CLIProxyAPI 摘要](../README.md#use-cliproxyapi-for-summaries)。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。既有 Codex CLI 與人工交換維持可用。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及合成 Direct、兩筆 Map、Reduce 與離線復原測試。G6 已完成。LiteLLM 等有需求時再安排相容性測試，不列入 G7 前置條件。
 
 ## 決策與範圍
 
@@ -18,7 +18,7 @@ AutoPodcast Python 後端（任務包、授權、驗證、復原）
 
 OpenAI-compatible Chat Completions 是上圖 HTTP 請求和回應的格式。後端用通用 HTTP 函式庫直接呼叫 Gateway。Gateway 由操作者獨立部署及管理，負責上游認證、路由與配額。專案不自建代理服務、不安裝 OpenAI 或 LiteLLM SDK，也不把 Gateway 加入 PostgreSQL Compose。逐一整合各家 SDK 會重複 Gateway 已提供的功能，代價是第一版只支援共同介面，特殊模型參數需另行驗證。
 
-G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與設定繼續可用，`manual` 保留離線交換。未設定 Gateway 時仍可轉錄、讀取、驗證及匯出。選用 Gateway 不檢查 Codex 登入，也不需要本機安裝 Codex CLI。
+新安裝環境優先推薦 `gateway`。既有 `codex` 指令與設定繼續可用，`manual` 保留離線交換。未設定 Gateway 時仍可轉錄、讀取、驗證及匯出。選用 Gateway 不檢查 Codex 登入，也不需要本機安裝 Codex CLI。
 
 ## G1 共用執行介面
 
@@ -58,7 +58,7 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 - `codex` 沿用明示模型、推理強度、訂閱計費與互動確認。Reduce 須提供 `--export-dir`。
 - `gateway` 只允許 `AI_MODEL`，選用的 `--model` 必須與它一致。摘要須有 `ALLOW_CLOUD_EXPORT=true`，仍需在終端逐次確認資料範圍、路由、上游及無額外費用。付費與自動重試均停用。
 
-`podcast-ai gateway status` 只做本機驗證。缺少必要設定或選用依賴時回傳非零狀態。`gateway test` 和 `gateway models` 在模擬測試中各查詢一次模型清單，前者只確認清單可讀，後者僅顯示已配置且列出的別名。清單不支援時提示操作者，摘要不依賴清單。G6 前所有真實 Gateway 連線均停用。
+`podcast-ai gateway status` 只做本機驗證。缺少必要設定或選用依賴時回傳非零狀態。`gateway test` 和 `gateway models` 在指定本機服務時各查詢一次模型清單，前者只確認清單可讀，後者僅顯示已配置且列出的別名。清單不支援時提示操作者，摘要不依賴清單。
 
 ## G5 本機 React 預覽
 
@@ -75,19 +75,26 @@ CLIProxyAPI v8.1.31 搭配 gpt-6-luna 與 json_schema 的四次合成測試共�
 
 依[帳務核對步驟](VERIFICATION.md#checking-g6-charges)，分別確認訂閱用量、已購點數消耗及新增扣款。應以相同帳號和工作區的紀錄核對測試時段。若只有 token 收據或無法區分同期其他活動，單筆實際費用維持未知。
 
-[本機 CLIProxyAPI](../README.md#local-cliproxyapi) 使用獨立的 Docker Compose 專案及裝置登入。帳號資料和本機用戶端金鑰留在私有目錄，與既有 Codex CLI 登入檔分開。一般 CLI 和 UI 仍未開放真實 Gateway 摘要。
+[本機 CLIProxyAPI](../README.md#local-cliproxyapi) 使用獨立的 Docker Compose 專案及裝置登入。帳號資料和本機用戶端金鑰留在私有目錄，與既有 Codex CLI 登入檔分開。
 
 [驗收測試](VERIFICATION.md#gateway-acceptance)僅建立合成雨量逐字稿，不接受外部工作區。Direct 一筆、兩個 map 和最後的 reduce 各自確認。若回報模型缺失或與核准模型不符，停止後續驗收。模型清單和 HTTP 成功狀態都不足以驗證推理品質、費用或資料政策。
 
+## G7 啟用與升級
+
+- 新安裝建議使用 CLIProxyAPI v8.1.31、Codex `gpt-6-luna` 與 `json_schema`。在 CLI 指定 `--provider gateway`，React 預覽另須明確指定 `--gateway --import-dir PATH`。摘要需要 `ALLOW_CLOUD_EXPORT=true` 與逐次確認。預覽和確認均核對 `gateway_live`，舊版模擬頁面無法授權實際傳送。
+- 後端與 Docker 腳本共用[本機設定檢查](../apps/backend/autopodcast/providers/cliproxy.py)。只讀取指定私有目錄，核對原始政策、單一 Codex 帳號與檔案權限。每次確認後再比對金鑰、帳號檔名及內容雜湊。OAuth 更新也會中止舊授權，請核對帳號並重啟預覽。雜湊只留在記憶體。操作者仍須核對執行中的版本、上游、資料政策與計費。
+- 回報模型缺失或不符時停止並保留未決收據。既有工作區、收據、驗證與離線復原格式不變。停用及回退步驟見[操作指南](../README.md#use-cliproxyapi-for-summaries)。
+
 ## 設定契約
 
-[設定範本](../.env.example) 需由後端透過程序環境變數提供，CLI 不會自動載入 dotenv。以下為 G4 支援的設定，連接埠與模型別名僅供舉例。
+[設定範本](../.env.example) 需由後端透過程序環境變數提供，CLI 不會自動載入 dotenv。以下為已驗證組合。請填入私有目錄的絕對路徑，金鑰留空。
 
 ```dotenv
 SUMMARY_PROVIDER=gateway
+AI_CLIPROXY_DIR=
 AI_BASE_URL=http://127.0.0.1:8317/v1
 AI_API_KEY=
-AI_MODEL=podcast-summary
+AI_MODEL=gpt-6-luna
 AI_TIMEOUT_SECONDS=300
 AI_MAX_RETRIES=0
 AI_RESPONSE_FORMAT=json_schema
@@ -95,7 +102,7 @@ ALLOW_CLOUD_EXPORT=false
 ALLOW_PAID_API=false
 ```
 
-- 使用另一個服務時可改成 `http://127.0.0.1:4000/v1` 或 `https://ai.example.com/v1`。核對該服務的金鑰、模型別名、輸出能力、上游、費用與授權。舊目的地的同意不沿用。
+- 日常連線限本機 CLIProxyAPI。只設定舊版 URL、金鑰與模型可做離線設定檢查，無法啟用傳送。其他格式與 HTTPS 仍保留通用介面測試。
 - 只允許後端配置的目的地與模型。遠端要求 HTTPS 並驗證憑證，HTTP 限 loopback。拒絕 URL 內嵌憑證、查詢參數、片段及重新導向。瀏覽器不能指定任意 URL 或取得金鑰。
 - 由後端私密設定提供 Gateway 金鑰。範本留空。缺少必要設定或指定不支援的格式時，在發送前停止。第一版重試次數固定為零。
 - 雲端傳輸、付費及[私人儲存發布](PUBLICATION.md)各自授權。設定值、登入成功或選擇模型均不能取代單次確認。即使使用 loopback，上游仍可能在雲端。無法確認上游、計費或資料政策時停止。

@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from autopodcast.codex.codex_provider import LocalCodex
-from autopodcast.commands.provider_cli import gateway_app, register_stages
+from autopodcast.commands.provider_cli import gateway_app, preview_gateway, register_stages
 from autopodcast.commands.publication import app as publication_app
 from autopodcast.commands.summary_cli import app as summary_app
 from autopodcast.commands.summary_cli import summarize_next_command
@@ -28,6 +28,7 @@ from autopodcast.exports.obsidian import export_note
 from autopodcast.media.audio import AudioError
 from autopodcast.media.ingestion import IngestionError, ingest_file
 from autopodcast.preview_server import serve_preview
+from autopodcast.providers.base import ProviderError
 from autopodcast.speech.asr import ASRBackend, ASRError, transcribe_pcm
 from autopodcast.speech.checkpoint import CheckpointError, checkpoint_status
 from autopodcast.speech.sherpa_backend import RUNTIME_VERSION
@@ -260,6 +261,10 @@ def episode_preview_command(
     codex: Annotated[
         bool, typer.Option(help="Opt in to browser Codex summaries and Standard token capture.")
     ] = False,
+    gateway: Annotated[
+        bool,
+        typer.Option("--gateway", help="Enable supervised CLIProxyAPI cloud summaries in React."),
+    ] = False,
     react_ui: Annotated[
         bool,
         typer.Option("--react", help="Require the React library and fail if assets are missing."),
@@ -273,6 +278,10 @@ def episode_preview_command(
     try:
         if react_ui and native_ui:
             raise EpisodeError("Choose either --react or --native")
+        if gateway:
+            if native_ui or import_dir is None:
+                raise EpisodeError("Browser Gateway requires --import-dir and React")
+            react_ui = True
         if codex and import_dir is None:
             raise EpisodeError("Browser Codex requires --import-dir")
         if model_dir is not None and (import_dir is None or not model_dir.is_dir()):
@@ -290,11 +299,19 @@ def episode_preview_command(
             backend=local_backend if model_dir is not None else None,
             summary_runner=LocalCodex() if codex else None,
             summary_usage_events=codex,
+            gateway=preview_gateway() if gateway else None,
             react_ui=react_ui if react_ui or native_ui else None,
         )
     except KeyboardInterrupt:
         return
-    except (EpisodeError, IngestionError, JSONInputError, SummaryError, OSError) as exc:
+    except (
+        ProviderError,
+        EpisodeError,
+        IngestionError,
+        JSONInputError,
+        SummaryError,
+        OSError,
+    ) as exc:
         reason = "Cannot start preview or read workspace" if isinstance(exc, OSError) else str(exc)
         typer.echo(f"Episode preview failed: {reason}", err=True)
         raise typer.Exit(code=1) from None

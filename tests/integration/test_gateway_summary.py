@@ -27,6 +27,7 @@ from autopodcast.episodes.episode import (
 )
 from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
 from autopodcast.episodes.summary_plan import supervised_plan
+from autopodcast.providers.cliproxy import MODEL, URL, policy
 from autopodcast.providers.gateway import Format, GatewayError, GatewaySettings
 from autopodcast.providers.gateway_usage import GatewayReceipt, Stage
 from autopodcast.speech.asr import ASRSegment
@@ -107,14 +108,14 @@ def _reply(task: Path, chunk: str | None = None, *, invalid: bool = False) -> st
     )
 
 
-def _response(content: str) -> httpx2.Response:
+def _response(content: str, model: str = "resolved-model") -> httpx2.Response:
     return httpx2.Response(
         200,
         json={
             "choices": [
                 {"message": {"role": "assistant", "content": content}, "finish_reason": "stop"}
             ],
-            "model": "resolved-model",
+            "model": model,
             "usage": {"prompt_tokens": 12, "completion_tokens": 5},
         },
     )
@@ -350,6 +351,7 @@ def test_model_names_cannot_copy_gateway_key_into_receipts(tmp_path: Path) -> No
 
 @pytest.fixture
 def gateway_cli(monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    monkeypatch.delenv("AI_CLIPROXY_DIR", raising=False)
     for key, value in {
         "SUMMARY_PROVIDER": "gateway",
         "AI_BASE_URL": SETTINGS.base_url,
@@ -371,7 +373,7 @@ def test_cli_local_status_and_live_gate(gateway_cli: CliRunner) -> None:
     assert SETTINGS.api_key not in status.output
     for command in ("test", "models"):
         result = gateway_cli.invoke(app, ["gateway", command])
-        assert result.exit_code == 1 and "disabled pending G6" in result.output
+        assert result.exit_code == 1 and "AI_CLIPROXY_DIR" in result.output
 
 
 @pytest.mark.parametrize(
@@ -393,35 +395,131 @@ def test_cli_invalid_settings(gateway_cli: CliRunner, key: str, value: str) -> N
     assert SETTINGS.api_key not in result.output
 
 
+LOCAL_KEY = "a" * 64
+
+
+@pytest.fixture
+def local_cli(tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    directory = tmp_path / "local"
+    directory.mkdir(mode=0o700)
+    config = directory / "config.yaml"
+    config.write_text(json.dumps(policy(LOCAL_KEY), indent=2))
+    config.chmod(0o600)
+    (directory / "auth").mkdir(mode=0o700)
+    account = directory / "auth/codex-local.json"
+    account.write_text('{"type":"codex"}')
+    account.chmod(0o600)
+    for name in ["AI_BASE_URL", "AI_MODEL", "AI_API_KEY"]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("AI_CLIPROXY_DIR", str(directory))
+    return gateway_cli
+
+
+def test_local_route_restrictions(local_cli: CliRunner, tmp_path: Path) -> None:
+    assert local_cli.invoke(app, ["gateway", "status"]).exit_code == 0
+    for name, value in [
+        ("AI_MODEL", "other"),
+        ("AI_API_KEY", "second"),
+        ("AI_BASE_URL", "https://example.org/v1"),
+        ("AI_RESPONSE_FORMAT", "text"),
+    ]:
+        result = local_cli.invoke(app, ["gateway", "status"], env={name: value})
+        assert result.exit_code == 1 and LOCAL_KEY not in result.output
+    args = ["episode", "preview", "--gateway"]
+    assert local_cli.invoke(app, args).exit_code == 1
+    args.extend(["--import-dir", str(tmp_path)])
+    assert local_cli.invoke(app, [*args, "--native"]).exit_code == 1
+    assert local_cli.invoke(app, args, env={"ALLOW_CLOUD_EXPORT": "false"}).exit_code == 1
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_local_account_change_blocks_dispatch(
+    tmp_path: Path, local_cli: CliRunner, rename: bool
+) -> None:
+    workspace, task = _workspace(tmp_path)
+    settings = provider_cli.preview_gateway().settings
+
+    def replace_account(_: GatewayApproval) -> bool:
+        root = tmp_path / "local/auth"
+        account = root / "codex-local.json"
+        if rename:
+            account.rename(root / "codex-other.json")
+        else:
+            account.write_text('{"type":"codex","account_id":"other"}')
+        return True
+
+    with pytest.raises(GatewayError, match="verified"):
+        run_gateway_next(
+            workspace,
+            settings,
+            httpx2.MockTransport(lambda _: pytest.fail()),
+            confirm=replace_account,
+        )
+    assert not (task / "gateway-usage").exists()
+
+
+def test_local_preview_dispatch(
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, task = _workspace(tmp_path)
+    calls: list[str] = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        calls.append(str(request.url))
+        return _response(_reply(task), MODEL)
+
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
+    gateway = provider_cli.preview_gateway()
+    assert gateway.live
+    with episode_summary_target(workspace) as target:
+        scope = gateway.preview(target, "direct", None)
+        assert not calls
+        gateway.send(target, lambda actual: actual == scope)
+    assert calls == [URL + "/chat/completions"]
+    assert (task / "validated.json").exists()
+
+
+def test_local_model_mismatch_stops(tmp_path: Path, local_cli: CliRunner) -> None:
+    workspace, task = _workspace(tmp_path)
+    settings = provider_cli.preview_gateway().settings
+    with pytest.raises(GatewayError, match="model missing or changed"):
+        run_gateway_next(
+            workspace,
+            settings,
+            httpx2.MockTransport(lambda _: _response(_reply(task))),
+            confirm=lambda _: True,
+        )
+    assert not (task / "validated.json").exists()
+    _blocked(workspace, "review_attempt")
+
+
 @pytest.mark.parametrize("status", [200, 404, 302, 401])
 def test_cli_diagnostics(
-    gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, status: int
+    local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
     calls: list[str] = []
 
     def probe(request: httpx2.Request) -> httpx2.Response:
         assert request.method == "GET" and not request.content
-        assert request.headers["authorization"] == f"Bearer {SETTINGS.api_key}"
+        assert request.headers["authorization"] == f"Bearer {LOCAL_KEY}"
         assert request.extensions["timeout"]["read"] == 13
         calls.append(str(request.url))
-        return httpx2.Response(
-            status, json={"data": [{"id": "other-secret"}, {"id": SETTINGS.model}]}
-        )
+        return httpx2.Response(status, json={"data": [{"id": "other-secret"}, {"id": MODEL}]})
 
-    monkeypatch.setattr(provider_cli, "_transport", lambda: httpx2.MockTransport(probe))
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(probe))
     for command in ("test", "models"):
-        result = gateway_cli.invoke(app, ["gateway", command])
+        result = local_cli.invoke(app, ["gateway", command])
         assert result.exit_code == (0 if status == 200 else 1), result.output
-        assert (SETTINGS.model in result.output) == (command == "models" and status == 200)
-        assert "other-secret" not in result.output and SETTINGS.api_key not in result.output
+        assert (MODEL in result.output) == (command == "models" and status == 200)
+        assert "other-secret" not in result.output and LOCAL_KEY not in result.output
         if status == 404:
             assert "listing unavailable" in result.output
-    assert calls == [SETTINGS.base_url + "/models"] * 2
+    assert calls == [URL + "/models"] * 2
 
 
 @pytest.mark.parametrize("multi", [False, True])
 def test_cli_gateway_steps(
-    tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, multi: bool
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, multi: bool
 ) -> None:
     workspace, task = _workspace(tmp_path, multi=multi)
     monkeypatch.setenv("PATH", "")
@@ -431,10 +529,10 @@ def test_cli_gateway_steps(
     def send(request: httpx2.Request) -> httpx2.Response:
         calls.append(request.method)
         chunk = f"c{len(calls):03}" if multi and len(calls) <= 2 else None
-        return _response(_reply(task, chunk))
+        return _response(_reply(task, chunk), MODEL)
 
-    monkeypatch.setattr(provider_cli, "_transport", lambda: httpx2.MockTransport(send))
-    args = ["--workspace", str(workspace), "--model", SETTINGS.model]
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
+    args = ["--workspace", str(workspace), "--model", MODEL]
     stages = ["map", "map", "reduce"] if multi else ["direct"]
     first = ["summary", "run-" + stages[0], *args]
     for command, env in [
@@ -444,15 +542,15 @@ def test_cli_gateway_steps(
         (first, {"SUMMARY_PROVIDER": "unknown"}),
         (first + ["--effort", "low"], {}),
     ]:
-        assert gateway_cli.invoke(app, command, env=env, input="y\n").exit_code == 1
-    cancelled = gateway_cli.invoke(app, first, input="n\n")
+        assert local_cli.invoke(app, command, env=env, input="y\n").exit_code == 1
+    cancelled = local_cli.invoke(app, first, input="n\n")
     assert cancelled.exit_code == 1 and "cancelled" in cancelled.output
     assert not calls and not (task / "gateway-usage").exists()
     for index, stage in enumerate(stages, 1):
-        result = gateway_cli.invoke(app, ["summary", "run-" + stage, *args], input="y\n")
+        result = local_cli.invoke(app, ["summary", "run-" + stage, *args], input="y\n")
         assert result.exit_code == 0, (result.output, result.exception)
-        assert SETTINGS.api_key not in result.output and task.name in result.output
-        assert SETTINGS.model in result.output and "sha256=" in result.output
+        assert LOCAL_KEY not in result.output and task.name in result.output
+        assert MODEL in result.output and "sha256=" in result.output
         assert "Cloud transfer" in result.output
         assert {
             "direct": "entire raw transcript",

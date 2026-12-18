@@ -2,7 +2,7 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-**AI Gateway development (G6).** A [local CLIProxyAPI instance](#local-cliproxyapi) supports device login and separately authorized synthetic compatibility checks. The [provider CLI and React preview](dev_docs/AI_GATEWAY.md) still use injected test transports for Gateway summaries. Use supervised Codex or manual exchange for real workspaces.
+**Recommended cloud summaries for new installations.** Use [supervised CLIProxyAPI](#use-cliproxyapi-for-summaries) with the verified local Docker route, Codex gpt-6-luna and JSON Schema. Existing Codex CLI and manual workflows keep their settings. Cloud transfer stays off by default.
 
 [Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the storage architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. The [read-only React library](dev_docs/PUBLICATION.md#read-only-library) supports search, version selection and citations. The [private publication service](dev_docs/PUBLICATION.md#private-service-integration) runs with isolated test storage. The [deployment and recovery guide](dev_docs/PRIVATE_DEPLOYMENT.md) describes the isolated restore drill and remaining production gates. No hosted deployment has been approved. Codex approval does not authorize storage uploads.
 
@@ -18,7 +18,7 @@ podcast-ai summary run-reduce --help
 
 Pass `--provider` or export `SUMMARY_PROVIDER` for these three commands. Codex requires explicit `--model`, `--effort`, `--included-only` and interactive approval. Codex reduce also requires `--export-dir`. Existing commands keep their behavior.
 
-To check Gateway configuration, install the optional extra with `uv sync --locked --inexact --extra gateway`. Supply the [Gateway settings](.env.example) through the process environment. The CLI never loads a local dotenv file. Run `podcast-ai gateway status` for offline validation. Missing settings or dependencies return a nonzero status. The `gateway test`, `gateway models` and Gateway summary commands stop before network access outside the simulated tests.
+See [CLIProxyAPI setup](#local-cliproxyapi) for device login and [Gateway settings](.env.example) for backend environment variables. The CLI never loads a local dotenv file.
 
 ### Try the offline Gateway preview
 
@@ -49,6 +49,40 @@ To authorize this container to access your Codex account, start a device login i
 Keep that command running while you open the displayed OpenAI URL and enter its fresh code. Wait for completion, then repeat `check`. Never send the code or credentials to anyone. The check expects 401 for missing and invalid client keys and 200 for the generated key. A nonempty model list confirms discovery only. No inference occurs during the check.
 
 The [wrapper](infrastructure/cliproxy.py) stores the random client key and dedicated OAuth state under the ignored `.cliproxyapi/` directory. Keep these files private and unchanged. Use `.venv/bin/python infrastructure/cliproxy.py down` to stop the service. This retains the account files. Revoke account authorization separately to withdraw access. See [G6 acceptance](dev_docs/VERIFICATION.md#gateway-acceptance) before testing inference.
+
+### Use CLIProxyAPI for summaries
+
+From the project root in the development shell, complete [local setup](#local-cliproxyapi) and confirm the pinned v8.1.31 service is running. Use a trusted machine. Verify the [upstream controls](dev_docs/PRIVATE_DEPLOYMENT.md#external-ai-gateway), account, data policy and included usage before sending. The [synthetic results](dev_docs/VERIFICATION.md#cliproxyapi-synthetic-results) apply only to the tested account and time windows.
+
+Run these commands in a fresh shell without other AI settings. The backend reads the generated client key from the private directory. Leave `AI_API_KEY` unset. The local defaults are `http://127.0.0.1:8317/v1`, `gpt-6-luna` and `json_schema`. Conflicting overrides stop the command.
+
+```sh
+uv sync --locked --inexact --extra gateway
+export AI_CLIPROXY_DIR="$PWD/.cliproxyapi"
+.venv/bin/podcast-ai gateway status
+.venv/bin/podcast-ai gateway models
+```
+
+`status` only reads local configuration. `models` and `test` each make one authenticated model-list GET. These checks cannot verify the running image, actual upstream identity, retention or billing. Only proceed if those are known and the operator has rights to share the material.
+
+For React, use Node 24.20.0 and npm 11.19.0 to build the current bundle and open the printed private URL. Use an existing private imports directory or create one for new imports. Add `--model-dir` with a provisioned X-ASR directory and the `sherpa` extra to transcribe new imports.
+
+```sh
+npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+npm --prefix apps/web run build
+mkdir -p -m 700 ./data/imports
+ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai episode preview --gateway --import-dir ./data/imports --port 0
+```
+
+Open a transcribed import and select the model under **摘要與筆記**. Preview the request, check the destination and scope, then confirm once. Each map and the final reduce require separate approvals. Add `--codex` only to offer the existing Codex CLI alongside Gateway. The native preview cannot enable Gateway. Opening the page never sends a transcript.
+
+For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` with `run-map` or `run-reduce` as needed. Review each prompt in a terminal. Press Enter to cancel.
+
+```sh
+ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai summary run-direct --provider gateway --workspace ./data/example
+```
+
+**Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. If the OAuth file changes, including a token refresh, check the account and restart the preview before approving again. To disable, stop the preview, unset `AI_CLIPROXY_DIR` and `ALLOW_CLOUD_EXPORT`, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
 
 ## Repository layout
 
@@ -131,7 +165,7 @@ uv run --locked --offline podcast-ai episode preview --import-dir ./data/imports
 
 Use your existing private import directory, or pass completed workspace paths for playback without enabling upload. With `--import-dir`, choose **匯入本機** to save a WAV or MP3 without starting transcription. To enable **開始轉錄** and **繼續轉錄**, add `--model-dir /path/to/provisioned-xasr-model` and use the installed `sherpa` extra as in the command below. **暫停轉錄** waits for the current audio window. Once the transcript is saved, open **查看逐字稿** to read it and see which subtitle downloads are available, or use **下載 JSON** directly. The library finds saved imports without re-upload. **重新整理** rechecks saved state; it does not resend operations.
 
-Validated episodes have cited playback. The React player shows playback position, speed, and mute and volume controls; if the browser controls volume at the device level, it shows that instead of a volume slider. With the timeline focused, arrow keys move five seconds and Page Up/Down move 30 seconds. In either preview, turn on **顯示摘要時間點** beside the summary heading when you want to jump from a summary item to the audio. The switch is off by default and remembers the choice in the same browser tab and preview address. Transcript timestamps remain visible. For imported episodes, **摘要與筆記** shows existing local usage and offers **下載 Obsidian 筆記** once a summary is validated, even without `--codex`. To send summaries from React, start with `--react --codex`, an existing `--import-dir` and the provisioned absolute, file-backed `CODEX_HOME`. Choose a model and effort, preview the exact request scope, attest that extra credits are zero and auto-reload is off, and confirm each request separately. This uses the same Standard-speed Python path as the native preview. Refresh and navigation never resend. If the current review step has one eligible retained reply, open **離線復原摘要** directly in React. Download the original or open a repair copy, edit it or load UTF-8 JSON (up to 512 KiB), then choose **驗證並匯入**. A stale or uncertain import requires a fresh check and explicitly opening the current version; older edits on that episode page remain copy-only. Copy anything you want to keep before navigating away. This works without `--codex` and never overwrites the original. **原生預覽** remains available as a fallback. The full URL is private and must not be shared. Node is only needed to build. Python-only wheels without the bundle still support the native preview; see the [frontend build and verification notes](dev_docs/VERIFICATION.md#react-migration-acceptance).
+Validated episodes have cited playback. The React player shows playback position, speed, and mute and volume controls; if the browser controls volume at the device level, it shows that instead of a volume slider. With the timeline focused, arrow keys move five seconds and Page Up/Down move 30 seconds. In either preview, turn on **顯示摘要時間點** beside the summary heading when you want to jump from a summary item to the audio. The switch is off by default and remembers the choice in the same browser tab and preview address. Transcript timestamps remain visible. For imported episodes, **摘要與筆記** shows existing local usage and offers **下載 Obsidian 筆記** once a summary is validated, even without `--codex`. For [Gateway summaries](#use-cliproxyapi-for-summaries), enable `--gateway`. For Codex CLI summaries from React, start with `--react --codex`, an existing `--import-dir` and the provisioned absolute, file-backed `CODEX_HOME`. Choose a model and effort, preview the exact request scope, attest that extra credits are zero and auto-reload is off, and confirm each request separately. This uses the same Standard-speed Python path as the native preview. Refresh and navigation never resend. If the current review step has one eligible retained reply, open **離線復原摘要** directly in React. Download the original or open a repair copy, edit it or load UTF-8 JSON (up to 512 KiB), then choose **驗證並匯入**. A stale or uncertain import requires a fresh check and explicitly opening the current version; older edits on that episode page remain copy-only. Copy anything you want to keep before navigating away. This works without `--codex` and never overwrites the original. **原生預覽** remains available as a fallback. The full URL is private and must not be shared. Node is only needed to build. Python-only wheels without the bundle still support the native preview; see the [frontend build and verification notes](dev_docs/VERIFICATION.md#react-migration-acceptance).
 
 ### Import a new audio file in the browser
 

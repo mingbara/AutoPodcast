@@ -271,6 +271,9 @@ function SummaryRequest({
     status.enabled ? "codex" : "gateway",
   );
   const gateway = provider === "gateway";
+  const gatewayLabel = status.gateway_live
+    ? "CLIProxyAPI 雲端傳送"
+    : "離線模擬";
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [scope, setScope] = useState<Approval>();
@@ -298,7 +301,7 @@ function SummaryRequest({
         endpoint,
         "prepare-summary",
         gateway
-          ? { provider, model }
+          ? { provider, model, gateway_live: status.gateway_live }
           : {
               model: model.trim(),
               effort,
@@ -355,13 +358,13 @@ function SummaryRequest({
                 }}
               >
                 <option value="codex">OpenAI Codex</option>
-                <option value="gateway">Gateway（離線模擬）</option>
+                <option value="gateway">Gateway（{gatewayLabel}）</option>
               </select>
             </label>
           )}
           {gateway ? (
             <label className="grid min-w-0 gap-1 md:col-span-2">
-              Gateway 模型（離線模擬）
+              Gateway 模型（{gatewayLabel}）
               <select
                 className="select w-full min-h-11"
                 value={model}
@@ -433,7 +436,9 @@ function SummaryRequest({
           <h3>確認本次資料範圍</h3>
           <p>
             {scope.provider === "gateway"
-              ? "Gateway 模擬傳輸範圍"
+              ? scope.gateway_live
+                ? "透過 CLIProxyAPI 送給 OpenAI Codex"
+                : "Gateway 模擬傳輸範圍"
               : "送給 OpenAI Codex"}
             ：{scopeText[scope.stage]}
             {scope.chunk && `（${scope.chunk}）`}
@@ -449,10 +454,14 @@ function SummaryRequest({
                 bytes。
               </p>
               <p>
-                模擬目的地 <code>{scope.endpoint}</code>
+                {scope.gateway_live ? "本機代理" : "模擬目的地"}{" "}
+                <code>{scope.endpoint}</code>
               </p>
               <p className="hint">
-                本次不會連線。實際使用時，即使目的地在本機，上游仍可能將資料傳至雲端。每次只授權一筆請求，五分鐘後失效。
+                {scope.gateway_live
+                  ? "上述資料會傳至雲端。請確認代理版本為 v8.1.31，且不會重試或切換帳號與模型。"
+                  : "本次不會連線。"}
+                每次只授權一筆請求，五分鐘後失效。
               </p>
               <details>
                 <summary className="cursor-pointer min-h-11 py-2">
@@ -484,7 +493,9 @@ function SummaryRequest({
               onChange={(e) => setIncluded(e.currentTarget.checked)}
             />
             {scope.provider === "gateway"
-              ? "我確認本次模擬的資料範圍、目的地與上游政策，且不使用付費服務。"
+              ? scope.gateway_live
+                ? "我已核對傳送範圍、上游資料政策和帳號，確認只用訂閱額度，無額外費用。"
+                : "我確認本次模擬的資料範圍、目的地與上游政策，且不使用付費服務。"
               : "我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。"}
           </label>
           <button
@@ -493,7 +504,7 @@ function SummaryRequest({
             disabled={!included}
             onClick={() => void confirm()}
           >
-            {scope.provider === "gateway"
+            {scope.provider === "gateway" && !scope.gateway_live
               ? "確認並模擬這一次"
               : "確認並送出這一次"}
           </button>

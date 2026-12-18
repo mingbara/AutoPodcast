@@ -6,7 +6,9 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 **Phase 0 is not signed off; Phase 1 has passed a supervised real-episode workflow trial, not the full MVP gate.** The local CLI supports content-addressed ingestion, bounded decode, checkpointed transcription with X-ASR as the provisional default and optional Whisper small, SRT/WebVTT, map progress, individually confirmed Codex maps and reduce, manual reduce/import, offline summary revisions and non-overwriting Obsidian-compatible export. The target workflow runs automatically after authorization with optional human quality review and revision. Today the cloud path remains supervised; real-episode quality evidence and full vault integration remain open.
 
-**Next work — [G7](AI_GATEWAY.md).** Enable the verified CLIProxyAPI route with explicit per-request consent. Rehearse installation, upgrade and rollback.
+**G7 — [supervised CLIProxyAPI](../README.md#use-cliproxyapi-for-summaries).** New installations can opt into the verified local Docker route from the CLI and React preview. Existing Codex and manual workflows remain available. The only recommended combination is v8.1.31, Codex gpt-6-luna and JSON Schema.
+
+**Next work — Plan D.** Define whole-episode authorization, interruption and recovery using synthetic fixtures first. Keep the current one-request confirmation until that boundary is reviewed. Real-episode quality, unattended use, RSS and background jobs remain open.
 
 **[Hybrid storage (ADR-002)](HYBRID_STORAGE.md).** C1 includes the PostgreSQL schema, disposable tests and [persistent Compose development](../README.md#local-postgresql-development). Production will use managed PostgreSQL. C2 adds [offline file inspection](../README.md#offline-publication-preview) and [private publication records](PUBLICATION.md). C3 implements private publication with a filesystem object adapter in isolation. C4 covers authenticated reading and catalog search. C5 has a tested [local recovery drill](PRIVATE_DEPLOYMENT.md). External deployment, physical phone access and operator approval are blocked. RSS, scheduling and background workers remain deferred. No storage provider, budget, deployment or transfer has been authorized.
 
@@ -29,6 +31,14 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 - **Model-independent ASR interface**: a trusted injected backend can return bounded timestamped raw segments that are validated and converted into an in-memory `Transcript` v1.0. The experimental CLI now uses an X-ASR adapter and publishes JSON, but word-level metadata and managed transcript revision history are not provided. See the [ASR interface decision](ASR_INTERFACE.md).
 
 ## Verification snapshot
+
+**G7 — installation, supervised dispatch and rollback.** Shared private policy validation, restricted operational HTTP to the tested loopback route and bound browser approvals to simulation or cloud mode. No schema or data migration. The operator must verify the running service, account and billing. An OAuth refresh requires reopening the preview.
+
+- Independent review identified same-name credential replacement and the risk of a browser driver selecting a real route. Bound approval to an in-memory credential fingerprint and gave the mock a fixture-only model. Re-review found no outstanding issues.
+- The standalone wrapper mypy check initially failed to locate typed backend sources. Added the backend search path. Static checks including the wrapper passed. Focused offline tests passed (124 passed, two live deselected).
+- Clean non-editable base, Gateway and native-only installs passed. Reopened a synthetic G6 inbox with G7 enabled, disabled and then the G6 wheel. All inbox files remained byte-identical. Local status and a model-list GET found gpt-6-luna. No inference, private episode transfer or new billing test.
+- Frontend checks, 18 tests, build and native syntax passed. Installed-wheel Chrome checks covered both Gateway labels with mock transports, keyboard consent, 320–1440 px layouts, direct repair, map/reduce, usage, library twice, jobs, Codex simulation, offline reload and native/React playback and recovery.
+- `make test` and `make check` each passed with 654 passed, one skipped and 37 deselected. Verified 225 relative references across 15 Markdown files, settings consistency and local React startup with the configured route and an empty temporary inbox.
 
 **G6 scope complete.** Keep CLIProxyAPI as the only compatibility target. Removed duplicate simulated cases and restricted the live harness to this service. Defer LiteLLM until needed. Existing synthetic and operator billing evidence stands. No new live requests. Independent review found no issues. make static, make test and make check passed (647 passed, one skipped, 37 deselected per suite). Checked 214 local references across 15 Markdown files and the settings example.
 

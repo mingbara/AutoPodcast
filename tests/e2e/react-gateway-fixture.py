@@ -25,7 +25,12 @@ def main(root: Path) -> None:
         import_dir=inbox,
         react_ui=True,
         summary_runner=Fake(direct),
-        gateway=simulated_gateway(Fake(direct), Fake(multi), reject_direct=True),
+        gateway=simulated_gateway(
+            Fake(direct),
+            Fake(multi),
+            reject_direct=True,
+            cloud_labels="--cloud-labels" in sys.argv[2:],
+        ),
     )
 
 

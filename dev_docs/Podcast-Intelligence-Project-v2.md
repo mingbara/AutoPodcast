@@ -12,11 +12,11 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 ## 2. 摘要服務決策（ADR-003）
 
-[方案 G](AI_GATEWAY.md) 取代 ADR-001 的 Codex-first 預設策略。G0 只更新設計。G7 完成後，新安裝環境優先推薦已驗證的外部 Gateway，既有使用者維持原設定。後端直接以 HTTP 呼叫 Gateway 的 Chat Completions 介面，無需另建服務或引入 AI SDK。
+[方案 G](AI_GATEWAY.md) 取代 ADR-001 的 Codex-first 預設策略。新安裝環境優先推薦已驗證的外部 Gateway，既有使用者維持原設定。後端直接以 HTTP 呼叫 Gateway 的 Chat Completions 介面，無需另建服務或引入 AI SDK。
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI | G6 已通過本機 CLIProxyAPI 登入、模型清單、合成 Direct、Map、Reduce 及離線復原測試。一般摘要入口仍限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
+| gateway | CLIProxyAPI | G6 已通過本機 CLIProxyAPI 登入、模型清單、合成 Direct、Map、Reduce 及離線復原測試。G7 僅開放 v8.1.31、Codex gpt-6-luna、json_schema，逐筆確認 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
@@ -68,7 +68,7 @@ flowchart TD
 | Database | PostgreSQL（開發用 Docker Compose，正式用託管服務） | 已發布單集、版本、摘要投影及查詢 |
 | Storage | 本機工作區、私有物件儲存 | 本機保存原稿，雲端保存獲准逐字稿與摘要 |
 | Queue | Celery + Redis（第二階段） | 背景工作、排程 |
-| Summary | 外部 Gateway（離線測試中）／Codex CLI／人工交換 | 摘要生成與本機驗證 |
+| Summary | 本機 CLIProxyAPI（雲端推理）／Codex CLI／人工交換 | 摘要生成與本機驗證 |
 | ASR runtime 候選 | faster-whisper / sherpa-onnx / whisper.cpp | 本地辨識；尚未選定 |
 | ASR model 候選 | X-ASR zh-en `punct-int8` / 多語 Whisper `small` | 第一輪用 sherpa-onnx 在本機 CPU 比較；SenseVoice 為備選 |
 | Audio | FFmpeg / ffprobe | 解碼與檢查 |
@@ -358,11 +358,11 @@ C2 已提供 [`episode publication-preview`](../README.md#offline-publication-pr
 
 非同步建立任務回 202 + job_id，驗證錯誤 422，重複工作 409 或回既有 ID。所有路由需認證及所有權檢查（即使個人部署）。
 
-G4 已提供 [CLI 指令與設定](AI_GATEWAY.md)。以下指令可檢查本機設定及指定摘要階段。真實 Gateway 連線仍停用。
+G4 已提供 [CLI 指令與設定](AI_GATEWAY.md)。以下指令可檢查本機設定及指定摘要階段。使用前依[操作指南](../README.md#use-cliproxyapi-for-summaries)設定 AI_CLIPROXY_DIR，摘要另需 ALLOW_CLOUD_EXPORT=true。
 
 ```bash
 podcast-ai gateway status
-podcast-ai summary run-direct --workspace ./data/example --provider gateway --model podcast-summary
+podcast-ai summary run-direct --workspace ./data/example --provider gateway --model gpt-6-luna
 ```
 
 預定 CLI（待開發，不是現有可執行 command）：
@@ -533,8 +533,8 @@ Exit gate：一集音訊可從匯入到經授權的自動摘要，再生成可�
 方案 C 隔離實作後先完成[外部 Gateway 整合](AI_GATEWAY.md)，再規劃方案 D 整集授權與流程整合。C4 實機及 C5 正式部署仍須獨立驗收。
 
 - G0 定義架構與授權範圍。G1 抽離執行介面，G2 接入 HTTP，G3 串接摘要與復原。
-- G4 提供通用 CLI。G5 的[本機預覽](AI_GATEWAY.md#g5-本機-react-預覽)支援模型選擇、單次授權、進度、用量與離線復原，僅以模擬服務驗證。
-- G6 分別記錄各服務與模型的[實測結果](VERIFICATION.md#gateway-acceptance)。G7 才調整新安裝建議並驗證升級與回退。
+- G4 提供通用 CLI。G5 的[本機預覽](AI_GATEWAY.md#g5-本機-react-預覽)支援模型選擇、單次授權、進度、用量與離線復原，G7 加入實際雲端傳送與模擬模式的授權隔離。
+- G6 分別記錄各服務與模型的[實測結果](VERIFICATION.md#gateway-acceptance)。G7 調整新安裝建議並驗證升級與回退。
 
 ### Future feature — manual audio URL import
 

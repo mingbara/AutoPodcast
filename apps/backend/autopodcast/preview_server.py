@@ -495,7 +495,9 @@ class _Handler(BaseHTTPRequestHandler):
             if action == "prepare-summary":
                 options = parse_json(RootModel[SummaryOptions | GatewayOptions], body).root
                 if isinstance(options, GatewayOptions):
-                    receipt = service.prepare_gateway(name, options.model)
+                    receipt = service.prepare_gateway(
+                        name, options.model, live=options.gateway_live
+                    )
                 else:
                     receipt = service.prepare(name, options.model, options.effort)
                 code = HTTPStatus.OK
@@ -503,7 +505,10 @@ class _Handler(BaseHTTPRequestHandler):
                 consent = parse_json(RootModel[SummaryConsent | GatewayConsent], body).root
                 if isinstance(consent, GatewayConsent):
                     service.send(
-                        name, consent.approval, included_only=consent.gateway_no_paid, gateway=True
+                        name,
+                        consent.approval,
+                        included_only=consent.gateway_no_paid,
+                        gateway_live=consent.gateway_live,
                     )
                 else:
                     service.send(name, consent.approval, included_only=consent.included_only)
