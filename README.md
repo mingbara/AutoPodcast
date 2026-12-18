@@ -2,9 +2,23 @@
 
 A local-first podcast intelligence system. An experimental Linux CLI can ingest and transcribe a local audio file with provisioned X-ASR (default) or Whisper small, prepare a local manual summary package, validate a returned summary and export an Obsidian-compatible note. It can also write SRT or WebVTT from an existing transcript. The target workflow runs automatically after authorization, with optional human quality review. Today cloud summarization is still supervised. See [project status](dev_docs/PROJECT_STATUS.md), the [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) and the [development strategy](dev_docs/DEVELOPMENT.md).
 
-**AI Gateway development (G3).** The backend runs direct and incremental map/reduce summaries in synthetic workspace tests using an injected transport. No live Gateway route is enabled. Today use supervised Codex or manual exchange. [ADR-003](dev_docs/AI_GATEWAY.md) describes direct HTTP requests from the backend to an independently managed CLIProxyAPI or LiteLLM service. The [example settings](.env.example) and proposed Gateway commands are not active. No Gateway installation is required for current workflows.
+**AI Gateway development (G4).** The [provider CLI](dev_docs/AI_GATEWAY.md) supports local configuration checks and synthetic Gateway tests. Live connections remain disabled pending G6. Use supervised Codex or manual exchange for real workspaces.
 
 [Hybrid storage plan (ADR-002)](dev_docs/HYBRID_STORAGE.md) describes the storage architecture. PostgreSQL is the only application database in the plan. Use [Docker Compose](#local-postgresql-development) for persistent development and a disposable cluster for tests. Production will use managed PostgreSQL. Offline browsing and processing will continue to use local workspace files. Only explicitly published items will appear in the remote library. RSS and background workers remain deferred. Local processing will continue to work without a database server. The [read-only React library](dev_docs/PUBLICATION.md#read-only-library) supports search, version selection and citations. The [private publication service](dev_docs/PUBLICATION.md#private-service-integration) runs with isolated test storage. The [deployment and recovery guide](dev_docs/PRIVATE_DEPLOYMENT.md) describes the isolated restore drill and remaining production gates. No hosted deployment has been approved. Codex approval does not authorize storage uploads.
+
+## Select a summary provider
+
+For a prepared single-chunk workspace, create a private package locally with the first command. For longer episodes use `run-map` once per pending chunk, import each reply, then use `run-reduce`. The planner refuses a mismatched stage.
+
+```sh
+podcast-ai summary run-direct --workspace ./data/example --provider manual
+podcast-ai summary run-map --help
+podcast-ai summary run-reduce --help
+```
+
+Pass `--provider` or export `SUMMARY_PROVIDER` for these three commands. Codex requires explicit `--model`, `--effort`, `--included-only` and interactive approval. Codex reduce also requires `--export-dir`. Existing commands keep their behavior.
+
+To check Gateway configuration, install the optional extra with `uv sync --locked --inexact --extra gateway`. Supply the [Gateway settings](.env.example) through the process environment. The CLI never loads a local dotenv file. Run `podcast-ai gateway status` for offline validation. Missing settings or dependencies return a nonzero status. The `gateway test`, `gateway models` and Gateway summary commands stop before network access outside the simulated tests.
 
 ## Repository layout
 

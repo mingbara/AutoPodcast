@@ -19,7 +19,9 @@
 
 G2 exposes httpx2 through the optional `gateway` extra independently of the database group. Verify installation in a disposable environment with `uv sync --locked --offline --no-dev --extra gateway` after caching dependencies. Check that `podcast-ai --help` works and the adapter imports without SQLAlchemy. The default dev group still provides httpx2 for offline tests. Inject a fresh MockTransport and an explicit confirmation callback. The caller owns transport lifetime and must independently check upstream, credentials and billing before requesting consent. Avoid AI SDKs, an in-process proxy and new database tables. G3–G5 share validation and recovery across CLI and preview. Keep live dispatch disabled for unverified combinations. Follow [G6 acceptance](VERIFICATION.md#gateway-acceptance) before G7 recommends a route to new users.
 
-G3 runs one selected stage through `run_gateway_next` under the episode lock. Keep Gateway HTTP imports out of offline planning and manual recovery. A private start receipt precedes dispatch. Retain bounded candidate replies before importing through the existing validators. Use the existing offline export path after completion. The Gateway has no CLI or browser dispatch yet.
+G3 runs one selected stage through `run_gateway_next` under the episode lock. Keep Gateway HTTP imports out of offline planning and manual recovery. A private start receipt precedes dispatch. Retain bounded candidate replies before importing through the existing validators. Use the existing offline export path after completion. G4 exposes the planner through explicit CLI stage selection. Browser integration remains open.
+
+G4 reads the process environment only for the new commands. Keep optional HTTP imports lazy. Inject mock transports in tests and leave real requests disabled through G5. The optional model-list GET shares bounded response handling with summaries. Never require a model-list probe before summarizing. For non-editable install checks add `--reinstall-package autopodcast` to rebuild the local project when uv has cached an older wheel.
 
 ### Hybrid storage sequence
 
@@ -88,7 +90,7 @@ Use typed settings validated once at startup. Precedence: CLI overrides environm
 
 | Setting | Development baseline |
 |---|---|
-| `SUMMARY_PROVIDER` | G4 proposes `gateway`, `codex` or `manual`. Preserve existing selections. No process or network request on selection. |
+| `SUMMARY_PROVIDER` | The three `summary run-*` commands require `gateway`, `codex` or `manual` via the environment or `--provider`. No process or network request on selection. |
 | `ALLOW_CLOUD_EXPORT`, `ALLOW_PAID_API` | Both `false`. Require explicit scoped consent for an episode or feed before any transcript transfer. Paid API is independently gated and never an automatic fallback. |
 | `ASR_DEVICE`, `ASR_COMPUTE_TYPE`, `ASR_MODEL` | Start `cpu`, `int8`; record the selected model from Phase 0 (`large-v3` is a spec example, not a speed guarantee). |
 | `DATA_DIR`, `OBSIDIAN_EXPORT_DIR` | Use gitignored `./data` and `./exports`; tests allocate temporary directories. Never test writes against a personal vault. |
@@ -110,7 +112,7 @@ Keep the [two applications](../README.md#repository-layout) together under `apps
 
 | Package | Owns |
 |---|---|
-| `commands` | Typer groups for summary, publication and test-data commands |
+| `commands` | Typer groups for summary, Gateway diagnostics, publication and test-data commands |
 | `episodes` | Local workspace lifecycle, labels, and read-only preview data |
 | `media` | Local file ingestion and FFmpeg decoding |
 | `speech` | Transcript contract, ASR, checkpoints, and subtitle rendering |
@@ -121,7 +123,7 @@ Keep the [two applications](../README.md#repository-layout) together under `apps
 | `datasets` | Speech fixture management, synchronization, and evaluation |
 | `storage` | Atomic files, bounded JSON, PostgreSQL catalog, private service and reader API |
 
-Use the new subpackage paths for imports. The previously documented Python imports (`audio`, `asr`, `captions`, `transcript`) and existing string-based test patch targets resolve to the same module objects via thin aliases. Other old flat imports must move to their owning subpackage. CLI commands and on-disk formats are unchanged.
+Use the new subpackage paths for imports. The previously documented Python imports (`audio`, `asr`, `captions`, `transcript`) and existing string-based test patch targets resolve to the same module objects via thin aliases. Other old flat imports must move to their owning subpackage. Existing CLI commands and on-disk formats remain compatible.
 
 ### Local preview frontend
 

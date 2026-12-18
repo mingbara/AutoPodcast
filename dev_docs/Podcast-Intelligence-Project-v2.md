@@ -16,7 +16,7 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G3 已以模擬傳輸測試工作區摘要與復原，尚未開放使用。逐組驗證目的地、上游模型、格式與計費 |
+| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G4 已支援 CLI 設定檢查，摘要與診斷限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
@@ -358,13 +358,19 @@ C2 已提供 [`episode publication-preview`](../README.md#offline-publication-pr
 
 非同步建立任務回 202 + job_id，驗證錯誤 422，重複工作 409 或回既有 ID。所有路由需認證及所有權檢查（即使個人部署）。
 
+G4 已提供 [CLI 指令與設定](AI_GATEWAY.md)。以下指令可檢查本機設定及指定摘要階段。真實 Gateway 連線仍停用。
+
+```bash
+podcast-ai gateway status
+podcast-ai summary run-direct --workspace ./data/example --provider gateway --model podcast-summary
+```
+
 預定 CLI（待開發，不是現有可執行 command）：
 
 ```bash
 podcast-ai ingest episode.mp3
 podcast-ai subscribe https://example.org/feed.xml
 podcast-ai transcribe ep_001 --asr large-v3
-podcast-ai summary run-direct --workspace ./data/example --provider gateway --model podcast-summary
 # 人工備援
 podcast-ai summary prepare ep_001 --provider manual --language zh-TW
 podcast-ai summary import task_001 summary.json

@@ -145,7 +145,7 @@ _STATUS_ERRORS = {
 }
 
 
-def _decode(response: httpx2.Response) -> GatewayResponse:
+def _bounded_body(response: httpx2.Response) -> bytes:
     status = response.status_code
     if status != 200:
         raise GatewayError(_STATUS_ERRORS.get(status, f"Gateway HTTP {status}"))
@@ -156,8 +156,42 @@ def _decode(response: httpx2.Response) -> GatewayResponse:
         if len(body) + len(part) > _ENVELOPE_LIMIT:
             raise GatewayError("Oversized Gateway response")
         body.extend(part)
+    return bytes(body)
+
+
+class _Model(BaseModel):
+    id: str
+
+
+class _Models(BaseModel):
+    data: list[_Model]
+
+
+def configured_model_listed(settings: GatewaySettings, transport: httpx2.BaseTransport) -> bool:
+    """Probe the optional model list once without exposing unrelated model IDs."""
+    request = httpx2.Request(
+        "GET",
+        settings.endpoint().copy_with(path="/v1/models"),
+        headers={"Authorization": f"Bearer {settings.api_key}", "Accept-Encoding": "identity"},
+        extensions={"timeout": httpx2.Timeout(settings.timeout_seconds).as_dict()},
+    )
     try:
-        result = parse_json(_Envelope, bytes(body))
+        with closing(transport.handle_request(request)) as response:
+            if response.status_code in (404, 405, 501):
+                raise GatewayError(
+                    "Optional model listing unavailable. Check the configured route."
+                )
+            models = parse_json(_Models, _bounded_body(response))
+            return any(item.id == settings.model for item in models.data)
+    except JSONInputError:
+        raise GatewayError("Invalid Gateway model list") from None
+    except (httpx2.HTTPError, OSError):
+        raise GatewayError("Gateway diagnostic failed") from None
+
+
+def _decode(response: httpx2.Response) -> GatewayResponse:
+    try:
+        result = parse_json(_Envelope, _bounded_body(response))
     except JSONInputError:
         raise GatewayError("Incomplete or invalid Gateway response") from None
     content = result.choices[0].message.content.encode()

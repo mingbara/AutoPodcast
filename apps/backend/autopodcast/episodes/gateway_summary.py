@@ -91,13 +91,16 @@ def run_gateway_next(
     transport: httpx2.BaseTransport,
     *,
     confirm: Callable[[GatewayApproval], bool],
+    expected_stage: Stage | None = None,
 ) -> Path:
     """Select and validate one step. The caller must verify billing and route eligibility."""
     with episode_summary_target(workspace) as target:
-        plan = supervised_plan(*target, allow_direct=True)
+        plan = supervised_plan(*target, allow_direct=expected_stage != "map")
         stage = plan["next"]
         if stage not in ("direct", "map", "reduce"):
             raise SummaryError(f"Gateway dispatch blocked: {stage}")
+        if expected_stage is not None and stage != expected_stage:
+            raise SummaryError(f"Expected {expected_stage}, next stage is {stage}")
         chunk = plan.get("chunk")
         task = target[2] / "summary-tasks" / target[0]
         request, files = _snapshot(target, stage, chunk)
@@ -109,7 +112,7 @@ def run_gateway_next(
             if confirm(GatewayApproval(target[0], stage, chunk, scope)) is not True:
                 return False
             if (
-                supervised_plan(*target, allow_direct=True) != plan
+                supervised_plan(*target, allow_direct=expected_stage != "map") != plan
                 or _snapshot(target, stage, chunk)[1] != files
             ):
                 raise SummaryError("Summary inputs changed during Gateway confirmation")

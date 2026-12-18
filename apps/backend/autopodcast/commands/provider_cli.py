@@ -1,0 +1,180 @@
+"""Explicit provider selection for one supervised workspace step."""
+
+import os
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, cast
+
+import typer
+
+from autopodcast.commands import summary_cli as summary
+from autopodcast.episodes.episode import EpisodeError
+from autopodcast.providers.base import ProviderError
+from autopodcast.providers.gateway_usage import Format, Stage
+from autopodcast.storage.json_input import JSONInputError
+from autopodcast.summaries.summary import SummaryError
+
+if TYPE_CHECKING:
+    import httpx2
+
+    from autopodcast.episodes.gateway_summary import GatewayApproval
+    from autopodcast.providers.gateway import GatewaySettings
+
+gateway_app = typer.Typer(no_args_is_help=True, help="Inspect the external Gateway configuration.")
+
+
+def _transport() -> "httpx2.BaseTransport":
+    raise ProviderError("Live Gateway connections disabled pending G6 verification")
+
+
+def _settings(model: str | None = None) -> "GatewaySettings":
+    try:
+        from autopodcast.providers.gateway import GatewaySettings
+    except ModuleNotFoundError:
+        raise ProviderError("Install the gateway extra to validate settings") from None
+    env = os.environ
+    if not all(env.get(name) for name in ("AI_BASE_URL", "AI_MODEL", "AI_API_KEY")):
+        raise ProviderError("Set AI_BASE_URL, AI_MODEL and AI_API_KEY")
+    if model is not None and model != env["AI_MODEL"]:
+        raise ProviderError("Only the configured AI_MODEL is allowed")
+    timeout = env.get("AI_TIMEOUT_SECONDS", "300")
+    mode = env.get("AI_RESPONSE_FORMAT", "json_schema")
+    if not re.fullmatch("[0-9]{1,4}", timeout) or mode not in (
+        "json_schema",
+        "json_object",
+        "text",
+    ):
+        raise ProviderError("Invalid AI_TIMEOUT_SECONDS or AI_RESPONSE_FORMAT")
+    if env.get("AI_MAX_RETRIES", "0") != "0" or env.get("ALLOW_PAID_API", "false") != "false":
+        raise ProviderError("Require AI_MAX_RETRIES=0 and ALLOW_PAID_API=false")
+    if env.get("ALLOW_CLOUD_EXPORT", "false") not in ("true", "false"):
+        raise ProviderError("Invalid ALLOW_CLOUD_EXPORT")
+    settings = GatewaySettings(
+        env["AI_BASE_URL"], env["AI_API_KEY"], env["AI_MODEL"], cast(Format, mode), int(timeout)
+    )
+    endpoint = settings.endpoint()
+    if settings.api_key in settings.base_url or settings.api_key in str(endpoint):
+        raise ProviderError("Invalid Gateway destination")
+    return settings
+
+
+def _error(error: ProviderError) -> None:
+    typer.echo(str(error), err=True)
+    raise typer.Exit(1)
+
+
+@gateway_app.command("status")
+def status() -> None:
+    """Validate local settings only, without contacting the Gateway."""
+    typer.echo("Live Gateway connections disabled pending G6 verification")
+    try:
+        settings = _settings()
+    except ProviderError as exc:
+        _error(exc)
+        return
+    typer.echo(
+        f"Configured {settings.endpoint()} model={settings.model} format={settings.response_format}"
+    )
+
+
+def _probe(show_model: bool) -> None:
+    try:
+        settings = _settings()
+        from autopodcast.providers.gateway import configured_model_listed
+
+        with _transport() as transport:
+            listed = configured_model_listed(settings, transport)
+        if show_model:
+            typer.echo(settings.model if listed else "Configured model absent from list")
+        else:
+            typer.echo("Model list reachable. Inference and billing unverified.")
+    except ProviderError as exc:
+        _error(exc)
+
+
+@gateway_app.command("models")
+def models() -> None:
+    """Check the optional model list for the configured model only."""
+    _probe(True)
+
+
+@gateway_app.command("test")
+def test_connection() -> None:
+    """Check model-list connectivity without inference."""
+    _probe(False)
+
+
+def _confirm(approval: "GatewayApproval") -> bool:
+    scope = approval.scope
+    typer.echo(f"Task {approval.task_id} {approval.stage} {approval.chunk or ''}")
+    typer.echo(f"{scope.endpoint} model={scope.model} format={scope.response_format}")
+    typer.echo(f"{scope.size_bytes} bytes sha256={scope.body_sha256}")
+    contents = {
+        "direct": "the entire raw transcript",
+        "map": "this chunk's raw transcript",
+        "reduce": "map summaries and raw transcript evidence",
+    }[approval.stage]
+    typer.echo(f"Includes {contents}, task metadata, prompt and schema. No audio.")
+    typer.echo("Cloud transfer is possible even through a loopback Gateway.")
+    return typer.confirm(
+        "Verified upstream, privacy and no paid use, and approve this one transfer?"
+    )
+
+
+def _gateway(workspace: Path, stage: Stage, model: str | None) -> None:
+    settings = _settings(model)
+    if os.getenv("ALLOW_CLOUD_EXPORT") != "true":
+        raise ProviderError("Gateway summary requires ALLOW_CLOUD_EXPORT=true")
+    if not summary._interactive_terminal():
+        raise ProviderError("Run in a terminal for one-time confirmation")
+    from autopodcast.episodes.gateway_summary import run_gateway_next
+
+    with _transport() as transport:
+        saved = run_gateway_next(
+            workspace, settings, transport, confirm=_confirm, expected_stage=stage
+        )
+    typer.echo(f"Validated {stage} result saved at {str(saved)!a}")
+
+
+def _stage_command(app: typer.Typer, stage: Stage) -> None:
+    @app.command(f"run-{stage}", help=f"Run one eligible {stage} step in a prepared workspace.")
+    def run(
+        workspace: Annotated[Path, typer.Option()],
+        provider: Annotated[str | None, typer.Option(help="gateway, codex or manual")] = None,
+        model: str | None = None,
+        effort: str | None = None,
+        included_only: summary.IncludedOnly = False,
+        export_dir: Path | None = None,
+    ) -> None:
+        selected = provider if provider is not None else os.getenv("SUMMARY_PROVIDER")
+        try:
+            if selected not in ("gateway", "manual", "codex"):
+                raise ProviderError(
+                    "Select gateway, codex or manual via --provider or SUMMARY_PROVIDER"
+                )
+            if selected != "codex" and (
+                effort is not None or included_only or export_dir is not None
+            ):
+                raise ProviderError("--effort, --included-only and --export-dir require codex")
+            if selected == "gateway":
+                _gateway(workspace, stage, model)
+                return
+            if selected == "manual" and model is not None:
+                raise ProviderError("Manual exchange takes no model")
+            if stage == "map" and export_dir is not None:
+                raise ProviderError("Cannot export a map")
+            summary.run_workspace_stage(
+                workspace, stage, selected, model, effort, included_only, export_dir
+            )
+        except ProviderError as exc:
+            _error(exc)
+        except (OSError, SummaryError, EpisodeError, JSONInputError):
+            typer.echo(
+                "Workspace step failed. Check episode status before another request.", err=True
+            )
+            raise typer.Exit(1) from None
+
+
+def register_stages(app: typer.Typer) -> None:
+    for stage in ("direct", "map", "reduce"):
+        _stage_command(app, stage)

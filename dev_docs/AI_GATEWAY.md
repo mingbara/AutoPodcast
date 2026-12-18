@@ -1,6 +1,6 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G3 已以模擬傳輸測試工作區摘要及復原。G4–G7 尚未實作或驗收。** 目前可用的方式仍是逐次確認的 Codex CLI 和人工交換。下列設定與指令均為規劃，不能用來啟用服務。
+**G4 已支援通用 CLI 與本機設定檢查。** Gateway 摘要與連線診斷只在離線測試注入模擬傳輸。實際工作區可用逐次確認的 Codex CLI 和人工交換。G5–G7 尚未驗收。
 
 ## 決策與範圍
 
@@ -28,7 +28,7 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 
 ## G2 HTTP 介面
 
-[GatewayProvider](../apps/backend/autopodcast/providers/gateway.py) 使用選用的 `gateway` 依賴組合。呼叫端須提供傳輸物件及逐次確認函式。G2 僅在[離線測試](../tests/unit/test_gateway.py)注入模擬傳輸。沒有預設網路連線、環境變數讀取、CLI 或 UI 入口。
+[GatewayProvider](../apps/backend/autopodcast/providers/gateway.py) 使用選用的 `gateway` 依賴組合。呼叫端須提供傳輸物件及逐次確認函式。G2 僅在[離線測試](../tests/unit/test_gateway.py)注入模擬傳輸。介面本身不讀取環境變數，也不建立預設網路連線。
 
 - 基底網址須以 `/v1` 或 `/v1/` 結尾。明文 HTTP 只接受 `127.0.0.1` 或 `[::1]`。正式連線前須另驗證 TLS、路由及計費政策。
 - 送出前對序列化的 JSON 計算 SHA-256，確認範圍包含目的地、模型、格式、雜湊及位元組數。確認後只處理同一份請求一次。逾時設定套用於各項 HTTP 操作，預設 300 秒。
@@ -37,7 +37,7 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 
 ## G3 工作區摘要與復原
 
-[工作區執行入口](../apps/backend/autopodcast/episodes/gateway_summary.py)每次鎖定一個工作區，依既有逐字稿和驗證結果選出整集直出、下一個缺少的 map 或最後的 reduce。確認範圍包含任務 ID、階段、分批編號及 G2 的請求資訊。確認後再次檢查計畫與任務包。取消或輸入不一致時不送出。操作者尚無 Gateway 指令，測試透過程式注入模擬傳輸。
+[工作區執行入口](../apps/backend/autopodcast/episodes/gateway_summary.py)每次鎖定一個工作區，依既有逐字稿和驗證結果選出整集直出、下一個缺少的 map 或最後的 reduce。確認範圍包含任務 ID、階段、分批編號及 G2 的請求資訊。確認後再次檢查計畫與任務包。取消或輸入不一致時不送出。G4 的 CLI 測試沿用同一個執行入口。
 
 | 工作區內的狀態 | 處理方式 |
 |---|---|
@@ -50,9 +50,19 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 
 [收據](../apps/backend/autopodcast/providers/gateway_usage.py)只記錄任務、階段、分批、請求雜湊、格式、模型、執行狀態、耗時及可用的 token 計數。費用未知。若設定的模型名稱包含金鑰，在確認前拒絕。若服務回報的模型名稱包含金鑰或格式無效，收據中的回報名稱為 `null`。舊 Codex 收據維持原樣。工作區的監督執行共用復原檢查，切換服務不會解除未決嘗試。現有 `summary usage` 仍只列出 Codex 收據。
 
+## G4 通用 CLI 與診斷
+
+[CLI](../apps/backend/autopodcast/commands/provider_cli.py) 的 `summary run-direct`、`run-map`、`run-reduce` 都需要 `--workspace PATH`。優先使用 `--provider`，其次讀取 `SUMMARY_PROVIDER`，兩者皆未指定時停止。每次只執行指定階段的一步。Map 選擇下一個缺少的分批。既有專用指令不讀取這項設定。
+
+- `manual` 只準備私有任務包。取得回覆後使用既有匯入指令。
+- `codex` 沿用明示模型、推理強度、訂閱計費與互動確認。Reduce 須提供 `--export-dir`。
+- `gateway` 只允許 `AI_MODEL`，選用的 `--model` 必須與它一致。摘要須有 `ALLOW_CLOUD_EXPORT=true`，仍需在終端逐次確認資料範圍、路由、上游及無額外費用。付費與自動重試均停用。
+
+`podcast-ai gateway status` 只做本機驗證。缺少必要設定或選用依賴時回傳非零狀態。`gateway test` 和 `gateway models` 在模擬測試中各查詢一次模型清單，前者只確認清單可讀，後者僅顯示已配置且列出的別名。清單不支援時提示操作者，摘要不依賴清單。G6 前所有真實 Gateway 連線均停用。
+
 ## 設定契約
 
-[設定範本](../.env.example) 目前僅供設計參考。以下為 G4 預計支援的後端設定，連接埠與模型別名僅供舉例。
+[設定範本](../.env.example) 需由後端透過程序環境變數提供，CLI 不會自動載入 dotenv。以下為 G4 支援的設定，連接埠與模型別名僅供舉例。
 
 ```dotenv
 SUMMARY_PROVIDER=gateway
@@ -102,7 +112,7 @@ ALLOW_PAID_API=false
 | G6 | 分別驗證 CLIProxyAPI、LiteLLM | 經授權的合成資料實測，逐組記錄版本、模型、輸出能力及限制 |
 | G7 | 新安裝推薦與升級指引 | 僅推薦通過驗證的組合，舊工作區、收據與設定回歸通過 |
 
-G4 擬新增 `podcast-ai summary run-direct`、`run-map`、`run-reduce` 及 `podcast-ai gateway status`、`test`、`models`。`status` 只讀本機設定。G1–G5 使用離線替身，真實傳送須通過[獨立驗收](VERIFICATION.md#gateway-acceptance)。
+G4 已新增 `podcast-ai summary run-direct`、`run-map`、`run-reduce` 及 `podcast-ai gateway status`、`test`、`models`。`status` 只讀本機設定。G1–G5 使用離線替身，真實傳送須通過[獨立驗收](VERIFICATION.md#gateway-acceptance)。
 
 **回退方式**　停用 Gateway，明確選回人工交換或已驗證的 Codex 路徑。保留原始檔、收據與未決嘗試，先確認先前請求狀態。無資料庫遷移或自動轉送。
 

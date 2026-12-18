@@ -7,9 +7,12 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from typer.testing import CliRunner
 
 import autopodcast.episodes.gateway_summary as pipeline
+from autopodcast.cli import app
 from autopodcast.codex.codex_usage import UsageAttempt
+from autopodcast.commands import provider_cli, summary_cli
 from autopodcast.episodes.episode import (
     EpisodeError,
     advance_episode,
@@ -333,3 +336,127 @@ def test_model_names_cannot_copy_gateway_key_into_receipts(tmp_path: Path) -> No
     receipt = (task / "gateway-usage/direct.json").read_text()
     assert json.loads(receipt)["reported_model"] is None
     assert SETTINGS.api_key not in receipt
+
+
+@pytest.fixture
+def gateway_cli(monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    for key, value in {
+        "SUMMARY_PROVIDER": "gateway",
+        "AI_BASE_URL": SETTINGS.base_url,
+        "AI_API_KEY": SETTINGS.api_key,
+        "AI_MODEL": SETTINGS.model,
+        "AI_RESPONSE_FORMAT": "json_schema",
+        "AI_TIMEOUT_SECONDS": "13",
+        "AI_MAX_RETRIES": "0",
+        "ALLOW_PAID_API": "false",
+        "ALLOW_CLOUD_EXPORT": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    return CliRunner()
+
+
+def test_cli_local_status_and_live_gate(gateway_cli: CliRunner) -> None:
+    status = gateway_cli.invoke(app, ["gateway", "status"])
+    assert status.exit_code == 0 and SETTINGS.model in status.output
+    assert SETTINGS.api_key not in status.output
+    for command in ("test", "models"):
+        result = gateway_cli.invoke(app, ["gateway", command])
+        assert result.exit_code == 1 and "disabled pending G6" in result.output
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("AI_API_KEY", ""),
+        ("AI_MAX_RETRIES", "1"),
+        ("AI_TIMEOUT_SECONDS", "0"),
+        ("AI_RESPONSE_FORMAT", "auto"),
+        ("ALLOW_PAID_API", "true"),
+        ("AI_BASE_URL", f"https://{SETTINGS.api_key}.example/v1"),
+        ("AI_MODEL", SETTINGS.api_key),
+        ("ALLOW_CLOUD_EXPORT", "yes"),
+    ],
+)
+def test_cli_invalid_settings(gateway_cli: CliRunner, key: str, value: str) -> None:
+    result = gateway_cli.invoke(app, ["gateway", "status"], env={key: value})
+    assert result.exit_code == 1
+    assert SETTINGS.api_key not in result.output
+
+
+@pytest.mark.parametrize("status", [200, 404, 302, 401])
+def test_cli_diagnostics(
+    gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    calls: list[str] = []
+
+    def probe(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET" and not request.content
+        assert request.headers["authorization"] == f"Bearer {SETTINGS.api_key}"
+        assert request.extensions["timeout"]["read"] == 13
+        calls.append(str(request.url))
+        return httpx2.Response(
+            status, json={"data": [{"id": "other-secret"}, {"id": SETTINGS.model}]}
+        )
+
+    monkeypatch.setattr(provider_cli, "_transport", lambda: httpx2.MockTransport(probe))
+    for command in ("test", "models"):
+        result = gateway_cli.invoke(app, ["gateway", command])
+        assert result.exit_code == (0 if status == 200 else 1), result.output
+        assert (SETTINGS.model in result.output) == (command == "models" and status == 200)
+        assert "other-secret" not in result.output and SETTINGS.api_key not in result.output
+        if status == 404:
+            assert "listing unavailable" in result.output
+    assert calls == [SETTINGS.base_url + "/models"] * 2
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_cli_gateway_steps(
+    tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, multi: bool
+) -> None:
+    workspace, task = _workspace(tmp_path, multi=multi)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    calls: list[str] = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.method)
+        chunk = f"c{len(calls):03}" if multi and len(calls) <= 2 else None
+        return _response(_reply(task, chunk))
+
+    monkeypatch.setattr(provider_cli, "_transport", lambda: httpx2.MockTransport(send))
+    args = ["--workspace", str(workspace), "--model", SETTINGS.model]
+    stages = ["map", "map", "reduce"] if multi else ["direct"]
+    first = ["summary", "run-" + stages[0], *args]
+    for command, env in [
+        (["summary", "run-reduce", *args], {}),
+        (first, {"ALLOW_CLOUD_EXPORT": "false"}),
+        (first, {"AI_MODEL": "other"}),
+        (first, {"SUMMARY_PROVIDER": "unknown"}),
+        (first + ["--effort", "low"], {}),
+    ]:
+        assert gateway_cli.invoke(app, command, env=env, input="y\n").exit_code == 1
+    cancelled = gateway_cli.invoke(app, first, input="n\n")
+    assert cancelled.exit_code == 1 and "cancelled" in cancelled.output
+    assert not calls and not (task / "gateway-usage").exists()
+    for index, stage in enumerate(stages, 1):
+        result = gateway_cli.invoke(app, ["summary", "run-" + stage, *args], input="y\n")
+        assert result.exit_code == 0, (result.output, result.exception)
+        assert SETTINGS.api_key not in result.output and task.name in result.output
+        assert SETTINGS.model in result.output and "sha256=" in result.output
+        assert "Cloud transfer" in result.output
+        assert {
+            "direct": "entire raw transcript",
+            "map": "chunk's raw transcript",
+            "reduce": "map summaries and raw transcript evidence",
+        }[stage] in result.output
+        assert calls == ["POST"] * index
+    assert (task / "validated.json").is_file()
+
+
+def test_cli_override_and_codex_billing(tmp_path: Path, gateway_cli: CliRunner) -> None:
+    workspace, _ = _workspace(tmp_path)
+    args = ["summary", "run-direct", "--workspace", str(workspace), "--provider"]
+    denied = gateway_cli.invoke(app, args + ["codex"])
+    assert denied.exit_code == 1 and "--included-only" in denied.output
+    offline = gateway_cli.invoke(app, args + ["manual"], env={"AI_BASE_URL": "invalid"})
+    assert offline.exit_code == 0 and Path(json.loads(offline.output)["package"]).exists()

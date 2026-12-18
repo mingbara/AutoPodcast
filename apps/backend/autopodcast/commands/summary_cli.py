@@ -821,3 +821,48 @@ def _fail(exc: OSError | SummaryError | EpisodeError | JSONInputError) -> None:
     message = "Cannot read or write task files" if isinstance(exc, OSError) else str(exc)
     typer.echo(f"Summary task failed: {message}", err=True)
     raise typer.Exit(code=1) from None
+
+
+def run_workspace_stage(
+    workspace: Path,
+    stage: str,
+    provider: str,
+    model: str | None,
+    effort: str | None,
+    included_only: bool,
+    export_dir: Path | None,
+) -> None:
+    """Use the existing manual exchange and supervised Codex paths under one lock."""
+    try:
+        with episode_summary_target(workspace) as target:
+            plan = supervised_plan(*target, allow_direct=stage == "direct")
+            if plan["next"] != stage:
+                raise SummaryError(f"Expected {stage}, next stage is {plan['next']}")
+            if provider == "manual":
+                if stage == "direct":
+                    package = direct_prepare(*target).path
+                elif stage == "map":
+                    package = map_prepare(*target, require_plan_field(plan, "chunk"))
+                else:
+                    package = reduce_prepare(*target)
+                typer.echo(
+                    json.dumps(
+                        {"package": str(package), "notice": "Private local package. No upload."}
+                    )
+                )
+                return
+            settings = _cloud_settings(f"run-{stage}", model, effort, included_only)
+            if stage == "direct":
+                if not _CODEX_DIRECT_ENABLED:
+                    raise CodexError("Codex direct is disabled")
+                _send_direct(target, settings, included_only, export_dir)
+            elif stage == "map":
+                _send_map(target, require_plan_field(plan, "chunk"), settings, included_only)
+            elif export_dir is None:
+                raise CodexError("Provide --export-dir before a reduce request")
+            else:
+                _send_reduce(target, settings, included_only, export_dir)
+    except CodexCancelled as exc:
+        typer.echo(str(exc))
+    except (OSError, SummaryError, CodexError, EpisodeError, JSONInputError) as exc:
+        _codex_fail(exc)

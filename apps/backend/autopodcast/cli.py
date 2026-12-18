@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from autopodcast.codex.codex_provider import LocalCodex
+from autopodcast.commands.provider_cli import gateway_app, register_stages
 from autopodcast.commands.publication import app as publication_app
 from autopodcast.commands.summary_cli import app as summary_app
 from autopodcast.commands.summary_cli import summarize_next_command
@@ -43,6 +44,8 @@ from autopodcast.summaries.summary import SummaryError
 
 app = typer.Typer(no_args_is_help=True, help="Local-first podcast intelligence tools.")
 app.command("test-data")(test_data)
+register_stages(summary_app)
+app.add_typer(gateway_app, name="gateway")
 app.add_typer(summary_app, name="summary")
 app.add_typer(publication_app, name="publication")
 episode_app = typer.Typer(no_args_is_help=True, help="Prepare and resume local episodes.")
