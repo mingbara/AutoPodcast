@@ -34,10 +34,24 @@ For G6, obtain explicit permission for the synthetic fixture, destination, upstr
 
 | Gateway | Version, route, model and format | Auth and model selection | Direct / map / reduce | Usage, recovery and export |
 |---|---|---|---|---|
-| CLIProxyAPI | v8.1.31, loopback Docker, Codex gpt-6-luna, json_schema | Device login and model discovery passed (401/401/200, 21 listed) | One authorized synthetic Direct passed. Map and reduce not run | Input 1,206, output 791, total 1,997 tokens. Cited Markdown passed. Live recovery and cost unverified |
+| CLIProxyAPI | v8.1.31, loopback Docker, Codex gpt-6-luna, json_schema | Device login and model discovery passed (401/401/200, 21 listed) | Direct, two maps and reduce passed with separate approvals | 14,047 tokens across four requests. Cited Markdown and offline recovery passed. Operator confirmed no paid credit use or new charges in either test window |
 | LiteLLM | Unverified | Not run | Not run | Not run |
 
 Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
+
+#### CLIProxyAPI synthetic results
+
+On 2026-12-18 (Australia/Brisbane), the operator checked the account for Direct (11:09–11:20) and map/reduce (11:28–11:30). Both windows showed zero paid credits consumed and zero additional charges according to the operator. The account had no additional balance and automatic reload was off before map/reduce. No independent billing statement or per-request financial record was available. These findings apply only to those windows.
+
+| Step | Input tokens | Output tokens | Total tokens |
+|---|---:|---:|---:|
+| Direct | 1,206 | 791 | 1,997 |
+| Map c001 | 2,392 | 610 | 3,002 |
+| Map c002 | 2,393 | 661 | 3,054 |
+| Reduce | 4,942 | 1,052 | 5,994 |
+| All four | 10,933 | 3,114 | 14,047 |
+
+The two-station summary cited both segments and correctly described the offset between the two ten-day cycles. An offline copy without the validated result or export receipt entered `review_reduce`. Importing the retained response reproduced the original validated JSON and Markdown byte for byte. A repeat export reused the note and all three Gateway receipts stayed unchanged.
 
 ### Checking G6 charges
 

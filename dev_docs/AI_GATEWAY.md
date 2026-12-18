@@ -1,6 +1,6 @@
 # ADR-003　方案 G：透過外部 AI Gateway 產生摘要
 
-**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及一次合成 Direct 測試。完整相容性與 G7 尚未驗收。
+**G5 已接入本機 React 預覽。** [離線示範](../README.md#try-the-offline-gateway-preview)只使用合成資料及模擬傳輸。真實工作區仍使用逐次確認的 Codex CLI 或人工交換。G6 已完成本機 CLIProxyAPI 啟動、裝置登入、模型清單及合成 Direct、兩筆 Map、Reduce 與離線復原測試。LiteLLM 與 G7 尚未驗收。
 
 ## 決策與範圍
 
@@ -70,6 +70,8 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 - 各服務分開顯示最近一筆本機收據。Gateway 保留可用的精確 token 數，未回報的欄位及費用標示未知。未啟用服務仍可讀取已有紀錄和修復回覆。
 
 ## G6 獨立服務實測
+
+CLIProxyAPI v8.1.31 搭配 gpt-6-luna 與 json_schema 的四次合成測試共使用 14,047 tokens。操作者核對兩個測試時段，確認付費點數消耗及額外扣款均為零。這項結果只適用於該帳號的測試時段。
 
 依[帳務核對步驟](VERIFICATION.md#checking-g6-charges)，分別確認訂閱用量、已購點數消耗及新增扣款。應以相同帳號和工作區的紀錄核對測試時段。若只有 token 收據或無法區分同期其他活動，單筆實際費用維持未知。
 

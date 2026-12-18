@@ -16,7 +16,7 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G6 已通過本機 CLIProxyAPI 登入、模型清單及一次合成 Direct 測試。一般摘要入口仍限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
+| gateway | CLIProxyAPI 或 LiteLLM 等獨立服務 | G6 已通過本機 CLIProxyAPI 登入、模型清單、合成 Direct、Map、Reduce 及離線復原測試。一般摘要入口仍限模擬傳輸。逐組驗證目的地、上游模型、格式與計費 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
