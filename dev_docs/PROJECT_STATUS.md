@@ -30,6 +30,10 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+**G6 — billing evidence.** Added [account reconciliation steps](VERIFICATION.md#checking-g6-charges) for the synthetic tests. The previous Direct run reported 1,997 tokens. Gateway receipts have no settled cost field and no account statement was available for independent verification. Additional charges and credit deductions remain unknown pending account evidence. No inference was repeated to estimate cost.
+
+- Confirmed the local policy and single-account file checks. The original Docker container was absent at this check. The pinned image remained available. All 103 focused offline cases passed with two live cases deselected. Checked 213 local references across 15 Markdown files, the settings example and the live matrix. No code or UI changes.
+
 **G6 — CLIProxyAPI setup and compatibility harness.** Added an optional digest-pinned [Compose service](../infrastructure/cliproxy.compose.yml), private client key and dedicated device login. The PostgreSQL stack is unchanged. Synthetic live tests require a private terminal and per-request confirmation. Normal application Gateway dispatch remains disabled.
 
 - Verified Docker startup, loopback binding, missing and invalid credentials (401 each), and accepted credentials (200). The model count changed from zero to 21 after the operator signed in. Confirmed one active Codex credential. Closed the old waiting login container and left the main service running.

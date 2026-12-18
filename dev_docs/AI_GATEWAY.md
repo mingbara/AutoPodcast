@@ -71,6 +71,8 @@ G7 通過後，新安裝環境優先推薦 `gateway`。既有 `codex` 指令與�
 
 ## G6 獨立服務實測
 
+依[帳務核對步驟](VERIFICATION.md#checking-g6-charges)，分別確認訂閱用量、已購點數消耗及新增扣款。應以相同帳號和工作區的紀錄核對測試時段。若只有 token 收據或無法區分同期其他活動，單筆實際費用維持未知。
+
 [本機 CLIProxyAPI](../README.md#local-cliproxyapi) 使用獨立的 Docker Compose 專案及裝置登入。帳號資料和本機用戶端金鑰留在私有目錄，與既有 Codex CLI 登入檔分開。一般 CLI 和 UI 仍未開放真實 Gateway 摘要。
 
 [驗收測試](VERIFICATION.md#gateway-acceptance)僅建立合成雨量逐字稿，不接受外部工作區。Direct 一筆、兩個 map 和最後的 reduce 各自確認。若回報模型缺失或與核准模型不符，停止後續驗收。模型清單和 HTTP 成功狀態都不足以驗證推理品質、費用或資料政策。

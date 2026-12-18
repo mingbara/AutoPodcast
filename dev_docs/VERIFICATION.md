@@ -39,6 +39,12 @@ For G6, obtain explicit permission for the synthetic fixture, destination, upstr
 
 Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
 
+### Checking G6 charges
+
+For a Codex device login, check the same account and workspace used by CLIProxyAPI. Follow the [OpenAI usage guide](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan). Compare the plan allowance, purchased credit history and any purchases or automatic reloads across the test window. Check the applicable billing record separately for money charged. Record the time zone and any concurrent usage privately. Repeat the check after the run, allowing for reporting delays.
+
+Keep token counts, purchased credits consumed and new charges separate. A zero current balance, disabled reloads or a null Gateway receipt cost cannot establish what happened earlier. If only aggregate history is available and other activity prevents attribution, leave the per-request amount unknown. Record whether evidence came from the operator or a billing record. Never commit billing screenshots, account identifiers or credentials. Stop before further inference when billing policy is uncertain.
+
 ### Running a G6 case
 
 Use a private development shell with FFmpeg and the locked test dependencies. Complete [local setup](../README.md#local-cliproxyapi) first. Check the account and deployment controls privately. The local wrapper expects the original generated policy, a single active Codex credential, optionally its empty lock file, and a listed alias. Credentials persist across restarts. If any precondition is unclear, stop. The checks cannot establish the actual upstream account or pricing.
