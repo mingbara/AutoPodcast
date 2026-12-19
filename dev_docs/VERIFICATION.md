@@ -104,6 +104,7 @@ Each command selects a single [live test case](../tests/integration/test_gateway
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
+- D2. Exercise one simulated approval for Direct or ordered Map and Reduce. Reject live transports and local credentials for this mode. Verify cancellation, changed map bytes, interruption after a checkpoint, fresh consent on resume, unknown delivery and no replay after completion.
 
 ## Regression cases to implement
 

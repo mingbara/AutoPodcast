@@ -27,6 +27,7 @@ from autopodcast.episodes.episode import (
     episode_summary_target,
 )
 from autopodcast.episodes.episode_preview import open_episode_preview
+from autopodcast.episodes.gateway_episode import EpisodeScope, run_episode
 from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.providers.cliproxy import MODEL, URL, policy
@@ -935,3 +936,129 @@ def test_gateway_progress_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     receipt = task / "gateway-usage" / "reduce.json"
     receipt.write_bytes(b"{}")
     assert progress()["gateway_usage"] is None
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_episode_scope_success(tmp_path: Path, multi: bool) -> None:
+    workspace, task = _workspace(tmp_path, multi=multi)
+    approvals: list[EpisodeScope] = []
+    chunks = ["c001", "c002", None] if multi else [None]
+    calls: list[str | None] = []
+
+    def approve(scope: EpisodeScope) -> bool:
+        approvals.append(scope)
+        assert SETTINGS.api_key not in repr(scope)
+        assert scope.model == SETTINGS.model and scope.language == "en"
+        assert [chunk for _, chunk in scope.steps] == chunks
+        return True
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        chunk = chunks[len(calls)]
+        calls.append(chunk)
+        return _response(_reply(task, chunk), SETTINGS.model)
+
+    transport = httpx2.MockTransport(send)
+    run_episode(workspace, SETTINGS, transport, confirm_simulation=approve)
+    with pytest.raises(SummaryError, match="export"):
+        run_episode(workspace, SETTINGS, transport, confirm_simulation=approve)
+    assert len(approvals) == 1 and calls == chunks
+    assert (task / "validated.json").exists()
+
+
+def test_episode_scope_pause_and_resume(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    calls: list[str | None] = []
+    approvals: list[EpisodeScope] = []
+
+    def approve(scope: EpisodeScope) -> bool:
+        approvals.append(scope)
+        return True
+
+    def pause(stage: Stage, chunk: str | None) -> None:
+        assert (stage, chunk) == ("map", "c001")
+        raise KeyboardInterrupt
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        chunk = ("c001", "c002", None)[len(calls)]
+        calls.append(chunk)
+        return _response(_reply(task, chunk), SETTINGS.model)
+
+    transport = httpx2.MockTransport(send)
+    with pytest.raises(KeyboardInterrupt):
+        run_episode(workspace, SETTINGS, transport, confirm_simulation=approve, on_validated=pause)
+    assert calls == ["c001"]
+    run_episode(workspace, SETTINGS, transport, confirm_simulation=approve)
+    assert len(approvals) == 2 and approvals[1].steps == (("map", "c002"), ("reduce", None))
+    assert calls == ["c001", "c002", None]
+
+
+def test_episode_scope_rejects_changed_map(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    calls: list[str] = []
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append("map")
+        return _response(_reply(task, "c001"), SETTINGS.model)
+
+    def mutate(stage: Stage, chunk: str | None) -> None:
+        path = task / "map-results" / "c001.json"
+        path.write_bytes(path.read_bytes() + b" ")
+
+    with pytest.raises(SummaryError, match="scope changed"):
+        run_episode(
+            workspace,
+            SETTINGS,
+            httpx2.MockTransport(send),
+            confirm_simulation=lambda _: True,
+            on_validated=mutate,
+        )
+    assert calls == ["map"]
+
+
+def test_episode_scope_rejects_live_and_cancel(tmp_path: Path, local_cli: CliRunner) -> None:
+    workspace, task = _workspace(tmp_path)
+    transport = httpx2.MockTransport(lambda _: pytest.fail())
+    with pytest.raises(GatewayError, match="offline simulation"):
+        run_episode(
+            workspace,
+            provider_cli.preview_gateway().settings,
+            transport,
+            confirm_simulation=lambda _: pytest.fail(),
+        )
+    with pytest.raises(GatewayError, match="offline simulation"):
+        run_episode(
+            workspace, SETTINGS, httpx2.BaseTransport(), confirm_simulation=lambda _: pytest.fail()
+        )
+    with pytest.raises(GatewayError, match="cancelled"):
+        run_episode(workspace, SETTINGS, transport, confirm_simulation=lambda _: False)
+    assert not (task / "gateway-usage").exists()
+
+
+def test_episode_scope_uncertain_delivery(tmp_path: Path) -> None:
+    workspace, _ = _workspace(tmp_path, multi=True)
+    calls: list[str] = []
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append("attempt")
+        raise httpx2.ReadTimeout("synthetic")
+
+    transport = httpx2.MockTransport(send)
+    with pytest.raises(GatewayError, match="unknown"):
+        run_episode(workspace, SETTINGS, transport, confirm_simulation=lambda _: True)
+    with pytest.raises(SummaryError, match="review_attempt"):
+        run_episode(workspace, SETTINGS, transport, confirm_simulation=lambda _: pytest.fail())
+    assert calls == ["attempt"]
+
+
+def test_episode_scope_redacts_destination_before_approval(tmp_path: Path) -> None:
+    workspace, task = _workspace(tmp_path)
+    settings = replace(SETTINGS, base_url=f"https://{SETTINGS.api_key}.example/v1")
+    with pytest.raises(GatewayError, match="Invalid Gateway destination") as error:
+        run_episode(
+            workspace,
+            settings,
+            httpx2.MockTransport(lambda _: pytest.fail()),
+            confirm_simulation=lambda _: pytest.fail(),
+        )
+    assert SETTINGS.api_key not in str(error.value)
+    assert not (task / "gateway-usage").exists()
