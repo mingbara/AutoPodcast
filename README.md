@@ -92,6 +92,8 @@ ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai gateway run-episode --workspace "$W
 
 Press Enter at any confirmation to stop before sending. Run the same command again to continue from validated work. A timeout, interrupted dispatch or invalid reply can require local review. Check `gateway progress` and resolve the pending attempt before continuing. An `export` result means the summary is ready for local export. The command never publishes or exports notes automatically.
 
+In **摘要與筆記**, the bar counts validated Maps. The remaining estimate includes the final Reduce. Choose **先不送出** to dismiss a preview before dispatch. Reopen the episode to continue from validated results. **本集 Gateway 累計用量** sums each field across available receipts. Missing counts stay unknown. The most recent receipt is shown separately. Each real episode request still requires its own confirmation.
+
 For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` with `run-map` or `run-reduce` as needed. Review each prompt in a terminal. Press Enter to cancel.
 
 ```sh

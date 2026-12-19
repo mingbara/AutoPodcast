@@ -93,13 +93,33 @@ async function main() {
     assert.equal(writes.filter(v=>v==="send-summary").length,1);
     await page.getByRole("link",{name:"回單集庫"}).click();
     await page.getByRole("link",{name:/分段測試/}).click();
+    await preview(/c001/);
+    await panel.getByRole("button",{name:"先不送出"}).press("Enter");
+    assert.equal(await send.count(),0);
+    assert.ok(await panel.getByRole("button",{name:"預覽要送出的內容"}).evaluate(el=>el===document.activeElement));
+    assert.equal(writes.filter(v=>v==="send-summary").length,1);
+    let completed=0;
     for(const step of [/c001/,/c002/,/已驗證的分段摘要/]) {
+      if(completed<2) {
+        await panel.getByText(new RegExp("預計還需 "+(3-completed)+" 次請求")).waitFor();
+        assert.equal(await panel.getByRole("progressbar").getAttribute("value"),String(completed));
+      }
+      completed++;
       await preview(step);
       await send.click();
       await send.waitFor({state:"hidden"});
     }
     await note.waitFor();
     await panel.getByText(/9007199254740993.*輸出 0.*合計 未知/).waitFor();
+    const totals = panel.getByRole("region",{name:"本集 Gateway 累計用量"});
+    await totals.getByText(/27021597764222979.*輸出 0.*合計 未知/).waitFor();
+    await totals.getByText(/3 筆收據/).waitFor();
+    for (const width of [320,360,768,1280,1440]) {
+      await page.setViewportSize({width,height:820});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if (process.env.GATEWAY_SHOTS && (width===320 || width===1280))
+        await totals.screenshot({path:process.env.GATEWAY_SHOTS+"/totals-"+width+".png"});
+    }
     const translation = page.getByText("AI 翻譯 · 合成證據", {exact:true});
     await translation.waitFor();
     assert.match(await translation.locator("..").innerText(), /Synthetic evidence <script>/);

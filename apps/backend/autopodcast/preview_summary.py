@@ -33,11 +33,11 @@ from autopodcast.episodes.episode_labels import load_episode_labels
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.exports.obsidian import _render
 from autopodcast.preview_import import ImportFailure, ImportInbox
-from autopodcast.providers.gateway_usage import ModelName, latest_gateway_usage
+from autopodcast.providers.gateway_usage import ModelName, episode_usage, latest_gateway_usage
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.map_reduce import ResumePlan, require_plan_field
 from autopodcast.summaries.summary import Contract, SummaryError
-from autopodcast.summaries.summary_tasks import load_export_source
+from autopodcast.summaries.summary_tasks import _load_task, load_export_source
 
 if TYPE_CHECKING:
     from autopodcast.episodes.gateway_summary import GatewayApproval, PreviewGateway
@@ -185,8 +185,17 @@ class PreviewSummaries:
         if active == name:
             return {"next": "running", "enabled": self.runner is not None}
         with self.inbox.open_episode(name, shared=True) as (path, identity):
-            _, plan = _plan(path, identity)
-            gateway_usage = latest_gateway_usage(path / "summary-tasks" / identity.task_id)
+            source, plan = _plan(path, identity)
+            task = path / "summary-tasks" / identity.task_id
+            gateway_usage = latest_gateway_usage(task)
+            totals = None
+            if gateway_usage:
+                try:
+                    _, manifest, _ = _load_task(identity.task_id, source, path)
+                    counts = episode_usage(task, set(manifest.chunk_ids))
+                    totals = {key: str(value) for key, value in counts.items() if value is not None}
+                except (OSError, JSONInputError, SummaryError):
+                    totals = {"state": "unavailable"}
             try:
                 usage = latest_usage(path / "summary-tasks" / identity.task_id)
             except (OSError, JSONInputError, SummaryError):
@@ -200,6 +209,7 @@ class PreviewSummaries:
             "attempt": last[1] if last is not None and last[0] == name else None,
             "usage": usage,
             "gateway_usage": gateway_usage,
+            "gateway_totals": totals,
             "gateway_live": bool(self._gateway and self._gateway.live),
             "gateway_model": self._gateway.settings.model if self._gateway else None,
         }

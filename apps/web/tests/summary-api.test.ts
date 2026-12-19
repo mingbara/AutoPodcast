@@ -163,3 +163,28 @@ test("Gateway usage preserves partial decimal counts and isolates damaged receip
     { state: "unavailable" },
   );
 });
+
+test("episode totals keep decimal counts exact and reject malformed receipts", () => {
+  const status = { next: "export", enabled: false };
+  const counts = {
+    receipts: "3",
+    prompt_tokens: "27021597764222979",
+    completion_tokens: "0",
+  };
+  assert.deepEqual(
+    readSummaryStatus({ ...status, gateway_totals: counts }).gateway_totals,
+    counts,
+  );
+  assert.equal(readSummaryStatus(status).gateway_totals, null);
+  for (const bad of [
+    { state: "unavailable" },
+    { ...counts, total_tokens: 0 },
+    { ...counts, receipts: "0" },
+    { ...counts, prompt_tokens: "-1" },
+  ]) {
+    assert.equal(
+      readSummaryStatus({ ...status, gateway_totals: bad }).gateway_totals,
+      "unavailable",
+    );
+  }
+});

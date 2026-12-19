@@ -106,6 +106,22 @@ Each command selects a single [live test case](../tests/integration/test_gateway
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
 - D2. Exercise one simulated approval for Direct or ordered Map and Reduce. Reject live transports and local credentials for this mode. Verify cancellation, changed map bytes, interruption after a checkpoint, fresh consent on resume, unknown delivery and no replay after completion.
 - D3. Exercise `gateway run-episode` with an injected transport and the verified local settings fixture. Check terminal and cloud opt-in, one approval per POST, cancellation and resume, account changes, invalid responses, timeouts, redacted output, final usage and no dispatch for a completed task.
+- D4. In the installed React wheel, test exact decimal episode totals, unknown counts, narrow reflow, cancellation with focus restoration, retained checkpoints and one confirmation per simulated send. The combined live check below applies only to the synthetic fixture.
+
+#### D4 synthetic episode acceptance
+
+Obtain new permission for exactly Map c001, Map c002 and Reduce, once each under one confirmation. Review the [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway), pinned container and active account. Check retention, rights, logging, no paid use, no retries, no rotation and no fallback. The fixture generates two 90-day rainfall series and sends task metadata, prompt and schema. Reduce includes validated maps and their evidence. No external input is accepted. Use the locked development environment and a private terminal.
+
+```sh
+.venv/bin/python infrastructure/cliproxy.py check
+AI_CLIPROXY_DIR="$PWD/.cliproxyapi" ALLOW_CLOUD_EXPORT=true \
+  .venv/bin/python -m pytest -qs --tb=short --run-live --cloud-consent \
+  --force-enable-socket tests/integration/test_gateway_summary.py::test_d4_rainfall_live
+```
+
+Leave `AI_API_KEY` unset. Verify CLIProxyAPI v8.1.31, Codex gpt-6-luna and JSON Schema. Press Enter to stop or type the displayed task-specific challenge after verifying all three scopes. The runner stops at the first failure. Reconcile receipts before considering any fresh authorization. Never rerun automatically. Check account billing independently.
+
+On 2026-12-20 around 00:43–00:45 in Brisbane, a single authorized run passed. The maps used 3,343 and 3,103 tokens and Reduce used 5,706. All three receipts matched their request hashes and model. Citations, coverage and local Markdown export passed. No monetary amount was reported.
 
 ## Regression cases to implement
 

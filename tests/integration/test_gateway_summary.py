@@ -1128,3 +1128,117 @@ def test_episode_run_stops(
         blocked = local_cli.invoke(app, args, input="y\n")
         assert blocked.exit_code == 1 and "review_" in blocked.output
         assert calls == ["POST"]
+
+
+def _rainfall_episode(
+    root: Path,
+    settings: GatewaySettings,
+    transport: httpx2.BaseTransport,
+    confirm: Callable[[str], bool],
+) -> None:
+    """D4 only. No external workspace or user-supplied transcript."""
+    workspace, task = _workspace(root, multi=True, readings=True)
+    steps = [("map", "c001"), ("map", "c002"), ("reduce", None)]
+    approved: list[GatewayApproval] = []
+
+    def permit(request: GatewayApproval) -> bool:
+        if (
+            request.task_id != task.name
+            or len(approved) >= len(steps)
+            or steps[len(approved)] != (request.stage, request.chunk)
+            or request.scope.model != MODEL
+            or request.scope.endpoint != URL + "/chat/completions"
+            or request.scope.response_format != "json_schema"
+        ):
+            return False
+        if not approved and not confirm(task.name):
+            return False
+        approved.append(request)
+        return True
+
+    def validated(stage: Stage, chunk: str | None) -> None:
+        receipt = GatewayReceipt.model_validate_json(
+            (task / "gateway-usage" / f"{chunk or stage}.json").read_bytes()
+        )
+        assert receipt.state == "response_received" and receipt.reported_model == MODEL
+        assert receipt.body_sha256 == approved[-1].scope.body_sha256
+        saved = task / "map-results" / f"{chunk}.json" if chunk else task / "validated.json"
+        result = json.loads(saved.read_bytes())
+        assert result["locations"]
+        assert result["summary"]["coverage"]["chunk_ids"] == (
+            [chunk] if chunk else ["c001", "c002"]
+        )
+        print(f"Validated {chunk or stage}. Tokens {receipt.tokens}", flush=True)
+
+    run_episode(workspace, settings, transport, confirm_step=permit, on_validated=validated)
+    assert len(approved) == 3
+    notes = root / "notes"
+    notes.mkdir(mode=0o700)
+    advance_episode(workspace, lambda _: pytest.fail("Unexpected ASR"), export_dir=notes)
+    (note,) = notes.glob("*.md")
+    assert "[[#^" in note.read_text()
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_episode_run_fixture(tmp_path: Path, local_cli: CliRunner, allow: bool) -> None:
+    settings = provider_cli.preview_gateway().settings
+    calls: list[str | None] = []
+    approvals: list[str] = []
+
+    def confirm(task: str) -> bool:
+        approvals.append(task)
+        return allow
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        chunk = ("c001", "c002", None)[len(calls)]
+        calls.append(chunk)
+        task = tmp_path / "episode" / "summary-tasks" / approvals[0]
+        return _response(_reply(task, chunk), MODEL)
+
+    transport = httpx2.MockTransport(send)
+    if allow:
+        _rainfall_episode(tmp_path, settings, transport, confirm)
+        assert calls == ["c001", "c002", None]
+    else:
+        with pytest.raises(GatewayError, match="cancelled"):
+            _rainfall_episode(tmp_path, settings, transport, confirm)
+        assert not calls
+    assert len(approvals) == 1
+
+
+@pytest.mark.live
+def test_d4_rainfall_live(tmp_path: Path, pytestconfig: pytest.Config) -> None:
+    if not all(
+        pytestconfig.getoption(flag)
+        for flag in ("--run-live", "--cloud-consent", "--force-enable-socket")
+    ) or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        pytest.fail("Require all live flags and private interactive terminal")
+    settings = provider_cli._summary_settings()
+
+    def confirm(task: str) -> bool:
+        print(f"D4 rainfall v1 | {task} | CLIProxyAPI v8.1.31 | {settings.endpoint()}")
+        print(f"OpenAI Codex {MODEL} json_schema | Map c001, Map c002, Reduce once each.")
+        print("Two synthetic 90-day readings, metadata, prompt, schema, summaries and evidence.")
+        print("Verify rights, privacy, account, no paid use, no retries, rotation or fallback.")
+        challenge = f"approve three {task[-12:]}"
+        return input(f"Type '{challenge}' for these three requests or Enter to stop: ") == challenge
+
+    with settings.live_transport() as transport:
+        _rainfall_episode(tmp_path, settings, transport, confirm)
+
+
+def test_episode_run_fixture_changed_before_consent(tmp_path: Path, local_cli: CliRunner) -> None:
+    def change(task: str) -> bool:
+        manifest = tmp_path / "episode" / "summary-tasks" / task / "manifest.json"
+        raw = json.loads(manifest.read_bytes())
+        raw["language"] = "zh-TW"
+        manifest.write_text(json.dumps(raw))
+        return True
+
+    with pytest.raises(SummaryError, match="scope changed"):
+        _rainfall_episode(
+            tmp_path,
+            provider_cli.preview_gateway().settings,
+            httpx2.MockTransport(lambda _: pytest.fail()),
+            change,
+        )

@@ -538,6 +538,12 @@ def test_gateway_browser_scope(tmp_path: Path, multi: bool, live: bool) -> None:
         assert _wait(server, route, "export")["attempt"] == "validated"
     with _server(root, None) as server:
         saved = _wait(server, route, "export")
+        count = 3 if multi else 1
+        assert saved["gateway_totals"] == {
+            "receipts": str(count),
+            "prompt_tokens": str(9007199254740993 * count),
+            "completion_tokens": "0",
+        }
         assert saved["gateway_model"] is None and saved["gateway_usage"]["tokens"] == {
             "prompt_tokens": "9007199254740993",
             "completion_tokens": "0",
@@ -545,7 +551,8 @@ def test_gateway_browser_scope(tmp_path: Path, multi: bool, live: bool) -> None:
         assert _request(server, route + "note")[0] == 200
         for receipt in (fake.task / "gateway-usage").glob("*.json"):
             receipt.write_bytes(b"invalid")
-        assert _wait(server, route, "export")["gateway_usage"] == {"state": "unavailable"}
+        damaged = _wait(server, route, "export")
+        assert damaged["gateway_usage"] == damaged["gateway_totals"] == {"state": "unavailable"}
 
 
 @pytest.mark.allow_hosts(["127.0.0.1"])

@@ -122,7 +122,7 @@ export function SummaryPanel({
   else if (actionable(stage) && status) {
     info =
       !status.enabled && !status.gateway_model
-        ? "尚無已驗證的摘要。啟動預覽時加上 --codex 才能送出。"
+        ? "尚無已驗證的摘要。啟動預覽時加上 --gateway 或 --codex 才能送出。"
         : `下一步：${stageLabel(stage)}${stage === "map" ? ` · ${status.chunk}（已驗證 ${status.validated_maps}/${status.total_chunks}）` : ""}。`;
     if (status.attempt === "stopped") info += " 上次操作已停止。";
   } else if (stage)
@@ -151,7 +151,24 @@ export function SummaryPanel({
         <p className="hint" role="status">
           {info}
         </p>
-        {write && !done && (
+        {status?.gateway_model &&
+          stage === "map" &&
+          status.total_chunks &&
+          status.validated_maps !== undefined && (
+            <div className="grid gap-1">
+              <progress
+                aria-label="已驗證的分段摘要"
+                className="w-full accent-primary"
+                max={status.total_chunks}
+                value={status.validated_maps}
+              />
+              <p className="hint">
+                預計還需 {status.total_chunks - status.validated_maps + 1}{" "}
+                次請求，含最後一次合併。已驗證的分段會保留。
+              </p>
+            </div>
+          )}
+        {write && !done && !(write.phase === "accepted" && canPrepare) && (
           <p className="notice" role="status">
             {write.message}
           </p>
@@ -179,6 +196,29 @@ export function SummaryPanel({
           >
             下載 Obsidian 筆記
           </a>
+        )}
+        {status?.gateway_totals && (
+          <section
+            className="summary-receipt wrap-anywhere"
+            aria-labelledby="gateway-total-heading"
+          >
+            <h3 id="gateway-total-heading">本集 Gateway 累計用量</h3>
+            {status.gateway_totals === "unavailable" ? (
+              <p>無法核對本集收據，暫不顯示合計。</p>
+            ) : (
+              <>
+                <p className="tabular-nums">
+                  輸入 {status.gateway_totals.prompt_tokens ?? "未知"} · 輸出{" "}
+                  {status.gateway_totals.completion_tokens ?? "未知"} · 合計{" "}
+                  {status.gateway_totals.total_tokens ?? "未知"} tokens
+                </p>
+                <p className="hint">
+                  依本機 {status.gateway_totals.receipts}{" "}
+                  筆收據統計，實際費用請查閱帳單。
+                </p>
+              </>
+            )}
+          </section>
         )}
         {status?.gateway_usage && (
           <GatewayReceipt receipt={status.gateway_usage} />
@@ -282,6 +322,7 @@ function SummaryRequest({
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
   const consent = useRef<HTMLInputElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (scope) consent.current?.focus();
   }, [scope]);
@@ -416,7 +457,7 @@ function SummaryRequest({
               </label>
             </>
           )}
-          <button className={button} type="submit">
+          <button ref={previewButton} className={button} type="submit">
             預覽要送出的內容
           </button>
         </fieldset>
@@ -507,6 +548,16 @@ function SummaryRequest({
             {scope.provider === "gateway" && !scope.gateway_live
               ? "確認並模擬這一次"
               : "確認並送出這一次"}
+          </button>
+          <button
+            className="btn btn-ghost min-h-11"
+            type="button"
+            onClick={() => {
+              clear();
+              previewButton.current?.focus();
+            }}
+          >
+            先不送出
           </button>
         </div>
       )}
