@@ -110,6 +110,8 @@ def _render(
         lines.extend(["## 引文", ""])
         for quote in summary.quotes:
             entry(quote.quote, quote.segment_ids)
+            if quote.translation:
+                lines.extend([f"AI 翻譯 · {_literal(quote.translation)}", ""])
     for title, items in (
         ("參考資料", summary.references),
         ("分析", summary.critical_analysis),

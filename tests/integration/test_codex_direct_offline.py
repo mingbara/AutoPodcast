@@ -111,7 +111,9 @@ def test_codex_direct_requires_gate_billing_terminal_and_confirmation(
     assert not (root / "codex-usage").exists() and not (root / "validated.json").exists()
 
 
-@pytest.mark.parametrize("mode", ["success", "bad reply", "changed inputs", "no response"])
+@pytest.mark.parametrize(
+    "mode", ["success", "bad reply", "selection", "changed inputs", "no response"]
+)
 def test_codex_direct_confirms_once_and_recovers_locally(
     task: tuple[Package, Path, Path], monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -119,6 +121,10 @@ def test_codex_direct_confirms_once_and_recovers_locally(
     root = issued.path
     seen: list[int] = []
     payload = _reply(issued, invalid=mode == "bad reply")
+    if mode == "selection":
+        reply = json.loads(payload)
+        reply["quotes"] = [{"segment_ids": ["s0001"], "translation": "測試"}]
+        payload = json.dumps(reply).encode()
     original_prompt = b""
     monkeypatch.setattr(cli, "_interactive_terminal", lambda: True)
 
@@ -161,7 +167,7 @@ def test_codex_direct_confirms_once_and_recovers_locally(
         assert json.loads(final.read_bytes())["locations"][0]["segment_id"] == "s0001"
         assert len(list(notes.glob("*.md"))) == 1
         assert "already exists" in _invoke(task, "--included-only").output
-    elif mode in ("bad reply", "changed inputs"):
+    elif mode in ("bad reply", "selection", "changed inputs"):
         assert result.exit_code == 1 and "unvalidated response saved locally" in result.output
         assert not final.exists() and not list(notes.iterdir())
         if mode == "changed inputs":

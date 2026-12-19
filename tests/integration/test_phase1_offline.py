@@ -448,6 +448,7 @@ def test_episode_workspace_resumes_local_audio_to_note(
                 "speaker": None,
                 "verification_status": None,
                 "ai_context": None,
+                "translation": None,
             }
 
         points = [entry(EXCERPTS[0], "segment-1"), entry(EXCERPTS[1], "segment-2")]

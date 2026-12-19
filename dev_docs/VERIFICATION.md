@@ -38,6 +38,8 @@ For G6, obtain explicit permission for the synthetic fixture, destination, upstr
 
 Record each tested combination separately, including unsupported optional capabilities, sanitized failures and unknown usage. An HTTP success alone cannot qualify a model. Require validated citations and complete chunk coverage. A synthetic pass grants no permission for another send, unattended work or publication.
 
+The original G6 run used the excerpt schema. The selection schema has separate evidence below. Offline cases must exercise English evidence with zh-TW prose, translated and untranslated selections, exact original text in storage, prompt and wire schema, invalid or duplicate IDs, legacy recovery, and Markdown export. The browser fixture checks a translated quote and keyboard citation jump after Reduce.
+
 #### CLIProxyAPI synthetic results
 
 On 2026-12-18 (Australia/Brisbane), the operator checked the account for Direct (11:09–11:20) and map/reduce (11:28–11:30). Both windows showed zero paid credits consumed and zero additional charges according to the operator. The account had no additional balance and automatic reload was off before map/reduce. No independent billing statement or per-request financial record was available. These findings apply only to those windows.
@@ -51,6 +53,20 @@ On 2026-12-18 (Australia/Brisbane), the operator checked the account for Direct 
 | All four | 10,933 | 3,114 | 14,047 |
 
 The two-station summary cited both segments and correctly described the offset between the two ten-day cycles. An offline copy without the validated result or export receipt entered `review_reduce`. Importing the retained response reproduced the original validated JSON and Markdown byte for byte. A repeat export reused the note and all three Gateway receipts stayed unchanged.
+
+#### Gateway segment selection results
+
+On 2026-12-19 from 10:07 to 10:10 in Brisbane, the pinned CLIProxyAPI v8.1.31 route reported `gpt-6-luna` on four individually confirmed JSON Schema calls. Both synthetic rainfall tests passed coverage, citations, receipts and Markdown export. The receipts contain no prices. Account-side charges and paid credit consumption have not been verified for this run.
+
+| Step | Input tokens | Output tokens | Total tokens |
+|---|---:|---:|---:|
+| Direct | 1,289 | 680 | 1,969 |
+| Map c001 | 2,483 | 610 | 3,093 |
+| Map c002 | 2,484 | 560 | 3,044 |
+| Reduce | 4,920 | 1,081 | 6,001 |
+| All four | 11,176 | 2,931 | 14,107 |
+
+All live `quotes` arrays were empty. A separate offline replay injected five selections into in-memory copies of these four responses. Each resolved to the exact original segment. Preview and Markdown checks confirmed separate translation labels. This covers local extraction and display. Live translation quality and nonempty quote selection remain unverified.
 
 ### G7 installation and rollback
 

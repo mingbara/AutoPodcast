@@ -100,6 +100,19 @@ async function main() {
     }
     await note.waitFor();
     await panel.getByText(/9007199254740993.*輸出 0.*合計 未知/).waitFor();
+    const translation = page.getByText("AI 翻譯 · 合成證據", {exact:true});
+    await translation.waitFor();
+    assert.match(await translation.locator("..").innerText(), /Synthetic evidence <script>/);
+    await page.getByRole("switch", {name:"顯示摘要時間點"}).check();
+    const jump = translation.locator("..").getByRole("button", {name:"跳到 0:00"});
+    for(const width of [360,1280]) {
+      await page.setViewportSize({width,height:820});
+      await translation.scrollIntoViewIfNeeded();
+      if (process.env.GATEWAY_SHOTS)
+        await page.screenshot({path:process.env.GATEWAY_SHOTS+"/quote-"+width+".png"});
+    }
+    await jump.press("Enter");
+    assert.equal(await page.locator("#raw-segment-1").getAttribute("aria-current"),"true");
     assert.equal(writes.filter(v=>v==="send-summary").length,4);
     assert.deepEqual(errors,[]);
     console.log("React Gateway consent, reflow, offline repair, maps, reduce and usage passed.");

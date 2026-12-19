@@ -121,6 +121,9 @@ function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
                     </p>
                   )}
                   <p>{entry.text}</p>
+                  {entry.translation && (
+                    <p className="annotation">AI 翻譯 · {entry.translation}</p>
+                  )}
                   {entry.ai_context && (
                     <p className="annotation">AI 補充：{entry.ai_context}</p>
                   )}

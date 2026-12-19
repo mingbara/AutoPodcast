@@ -469,6 +469,8 @@ def simulated_gateway(
         reply = json.loads(raw)
         if reject_direct and single:
             reply["quotes"] = [{"quote": "fabricated", "segment_ids": ["segment-1"]}]
+        elif b"MAP SUMMARIES JSONL" in prompt:
+            reply["quotes"] = [{"translation": "合成證據", "segment_ids": ["segment-1"]}]
         return httpx2.Response(
             200,
             json={

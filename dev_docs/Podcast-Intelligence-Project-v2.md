@@ -219,6 +219,8 @@ Phase 1 支援本機修訂已驗證的整集摘要：`revision-prepare` 輸出�
 
 實作 Pydantic models，對 claims、quotes、references 等定義 typed objects，而非任意字串。主張包含 speaker、claim、evidence_segment_ids、verification_status；引文包含 quote、segment_ids；概念區分原文解釋及 AI 補充。時間由本地程式依 segment IDs 計算，不接受模型憑空產生的時間。原文引文須做正規化後 substring 核查；缺 chunk 或無效引用則標記 INVALID_RESPONSE，不進入 completed。
 
+Gateway 的傳輸格式與本機摘要分開。模型選取單一原始段落並可翻譯整段，回傳例如 `{"segment_ids":["s0001"],"translation":"中午開始下雨。"}`。無需翻譯時使用 `null`。本機依 [ADR-003](AI_GATEWAY.md) 填入完整原文 `quote`，保留有內容的 `translation`。預覽和筆記分開標示 AI 翻譯。翻譯不參與原文比對。只發布摘要也可能包含完整引用段落。
+
 ### 6.4 Provider interface
 
 方案 G 從現有 Runner 抽離共用的單次執行介面。後端傳入已核准的任務包、輸出 Schema 及設定，取得候選回覆、可用的用量資料或分類錯誤。人工交換維持獨立的準備及匯入流程。持久化佇列延後至 Phase 2。

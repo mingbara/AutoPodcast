@@ -25,6 +25,7 @@ from autopodcast.episodes.episode import (
     episode_status,
     episode_summary_target,
 )
+from autopodcast.episodes.episode_preview import open_episode_preview
 from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.providers.cliproxy import MODEL, URL, policy
@@ -39,7 +40,9 @@ from autopodcast.summaries.summary import SummaryError
 SETTINGS = GatewaySettings("https://gateway.example/v1", "private-test-key", "podcast/summary")
 
 
-def _workspace(tmp_path: Path, *, multi: bool = False, readings: bool = False) -> tuple[Path, Path]:
+def _workspace(
+    tmp_path: Path, *, multi: bool = False, readings: bool = False, bilingual: bool = False
+) -> tuple[Path, Path]:
     class Synthetic:
         model_id = "synthetic"
         checkpoint_key = "synthetic-v1"
@@ -49,7 +52,13 @@ def _workspace(tmp_path: Path, *, multi: bool = False, readings: bool = False) -
                 ASRSegment(
                     i * 500,
                     (i + 1) * 500,
-                    _reading(i, multi) if readings else f"Excerpt {i + 1}. 观察气温。" + "x" * 4100,
+                    _reading(i, multi)
+                    if readings
+                    else (
+                        "Rain starts at noon."
+                        if bilingual
+                        else f"Excerpt {i + 1}. 观察气温。" + "x" * 4100
+                    ),
                 )
                 for i in range(2 if multi else 1)
             ]
@@ -58,7 +67,9 @@ def _workspace(tmp_path: Path, *, multi: bool = False, readings: bool = False) -
     with wave.open(str(source), "wb") as f:
         f.setparams((1, 1, 16000, 0, "NONE", ""))
         f.writeframes(b"\x81" * 16000)
-    workspace = create_workspace(source, tmp_path / "episode", "x-asr", "en")
+    workspace = create_workspace(
+        source, tmp_path / "episode", "x-asr", "zh-TW" if bilingual else "en"
+    )
     advance_episode(workspace, lambda _: Synthetic())
     (task,) = (workspace / "summary-tasks").iterdir()
     return workspace, task
@@ -100,8 +111,8 @@ def _reply(task: Path, chunk: str | None = None, *, invalid: bool = False) -> st
             "coverage": {"status": "complete", "chunk_ids": chunks},
             "quotes": [
                 {
-                    "quote": "invented" if invalid else f"Excerpt {indices[0]}.",
-                    "segment_ids": [ids[0]],
+                    "translation": None,
+                    "segment_ids": ["segment-999" if invalid else ids[0]],
                 }
             ],
         }
@@ -162,7 +173,7 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
         )
 
     if invalid:
-        with pytest.raises(SummaryError, match="Quote not found"):
+        with pytest.raises(SummaryError, match="Unknown or duplicate quote"):
             run()
         assert not (task / "validated.json").exists()
         _blocked(workspace, "review_direct")
@@ -200,35 +211,68 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
     assert len(list(usage.parent.iterdir())) == 1
 
 
-@pytest.mark.parametrize("quote", ["观察气温。", "觀察氣溫。", None])
-def test_map_quotes_preserve_source_script(tmp_path: Path, quote: str | None) -> None:
-    workspace, task = _workspace(tmp_path, multi=True)
-    reply = json.loads(_reply(task, "c001"))
-    reply["tldr"][0]["text"] = "觀察氣溫。"
-    if quote is None:
-        reply["quotes"] = []
-    else:
-        reply["quotes"][0]["quote"] = quote
+@pytest.mark.parametrize("translation", ["中午開始下雨。", None])
+def test_english_quote_in_chinese_summary(tmp_path: Path, translation: str | None) -> None:
+    workspace, task = _workspace(tmp_path, bilingual=True)
+    reply = json.loads(_reply(task))
+    reply["tldr"][0]["text"] = "中午有雨。"
+    reply["quotes"][0]["translation"] = translation
 
     def send(post: httpx2.Request) -> httpx2.Response:
-        system, user = json.loads(post.content)["messages"]
-        assert "Simplified and Traditional Chinese" in system["content"]
-        assert '"quotes": []' in system["content"]
-        assert "观察气温。" in user["content"]
+        body = json.loads(post.content)
+        schema = body["response_format"]["json_schema"]["schema"]
+        assert set(schema["$defs"]["QuoteSelection"]["properties"]) == {
+            "segment_ids",
+            "translation",
+        }
+        assert "Quote" not in schema["$defs"]
+        prompt = body["messages"][1]["content"]
+        assert "Rain starts at noon." in prompt and "verbatim" not in prompt
         return _response(json.dumps(reply))
 
-    def run() -> Path:
-        return run_gateway_next(
-            workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True
-        )
+    path = run_gateway_next(workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True)
+    saved = json.loads(path.read_bytes())["summary"]
+    assert saved["language"] == "zh-TW" and saved["tldr"] == reply["tldr"]
+    expected = {"quote": "Rain starts at noon.", "segment_ids": ["segment-1"]}
+    if translation:
+        expected["translation"] = translation
+    assert saved["quotes"] == [expected]
+    with open_episode_preview(workspace) as (preview, _):
+        (section,) = (section for section in preview.sections if section.id == "quotes")
+        (entry,) = section.entries
+        assert entry.text == "Rain starts at noon." and entry.translation == translation
+        assert entry.segment_ids == ["segment-1"]
+    assert json.loads((task / "gateway-direct-response.json").read_bytes()) == reply
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    advance_episode(workspace, lambda _: pytest.fail(), export_dir=notes)
+    note = next(notes.glob("*.md")).read_text()
+    assert "Rain starts at noon" in note
+    assert ("AI 翻譯 · 中午開始下雨。" in note) == bool(translation)
 
-    if quote == "觀察氣溫。":
-        with pytest.raises(SummaryError, match="Quote not found"):
-            run()
-        _blocked(workspace, "review_map")
-        assert not (task / "map-results/c001.json").exists()
+
+@pytest.mark.parametrize("case", ["duplicate", "other_chunk", "translated_quote", "multiple"])
+def test_invalid_map_selections_require_review(tmp_path: Path, case: str) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    reply = json.loads(_reply(task, "c001"))
+    item = reply["quotes"][0]
+    if case == "duplicate":
+        reply["quotes"].append(item)
+    elif case == "other_chunk":
+        item["segment_ids"] = ["segment-2"]
+    elif case == "multiple":
+        item["segment_ids"].append("segment-2")
     else:
-        assert json.loads(run().read_bytes())["summary"] == reply
+        item["quote"] = "觀察氣溫。"
+    with pytest.raises(SummaryError):
+        run_gateway_next(
+            workspace,
+            SETTINGS,
+            httpx2.MockTransport(lambda _: _response(json.dumps(reply))),
+            confirm=lambda _: True,
+        )
+    _blocked(workspace, "review_map")
+    assert not (task / "map-results/c001.json").exists()
     assert json.loads((task / "gateway-map-response-c001.json").read_bytes()) == reply
 
 
@@ -239,6 +283,7 @@ def test_incremental_maps_and_reduce(tmp_path: Path, invalid_stage: str | None) 
 
     def send(post: httpx2.Request) -> httpx2.Response:
         prompt = json.loads(post.content)["messages"][1]["content"]
+        assert "verbatim" not in prompt
         stage = "reduce" if "MAP SUMMARIES JSONL (DATA)" in prompt else "map"
         chunk = None
         if stage == "map":
@@ -253,7 +298,7 @@ def test_incremental_maps_and_reduce(tmp_path: Path, invalid_stage: str | None) 
         )
 
     if invalid_stage == "map":
-        with pytest.raises(SummaryError, match="Quote not found"):
+        with pytest.raises(SummaryError, match="Unknown or duplicate quote"):
             run()
         _blocked(workspace, "review_map")
         draft = tmp_path / "fixed.json"
@@ -267,12 +312,14 @@ def test_incremental_maps_and_reduce(tmp_path: Path, invalid_stage: str | None) 
             reduce_prepare(*target)
     assert run().name == "c002.json"
     if invalid_stage == "reduce":
-        with pytest.raises(SummaryError, match="Quote not found"):
+        with pytest.raises(SummaryError, match="Unknown or duplicate quote"):
             run()
         _blocked(workspace, "review_reduce")
         assert not (task / "validated.json").exists()
     else:
         assert run() == task / "validated.json"
+        saved = json.loads((task / "validated.json").read_bytes())
+        assert saved["summary"]["quotes"][0]["quote"] == "Excerpt 1. 观察气温。" + "x" * 4100
         _blocked(workspace, "export")
     assert calls == ["c001", "c002", "reduce"]
     assert len(list((task / "gateway-usage").glob("*.json"))) == 3

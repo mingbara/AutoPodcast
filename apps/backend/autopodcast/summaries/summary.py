@@ -4,7 +4,15 @@ import unicodedata
 from collections.abc import Iterator
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from autopodcast.speech.transcript import Transcript
 
@@ -78,13 +86,30 @@ class Claim(Contract):
     verification_status: Literal["speaker_claim", "unverified", "inference"]
 
 
+SingleSegment = Annotated[list[ID], Field(min_length=1, max_length=1)]
+
+
+class QuoteSelection(Cited):
+    segment_ids: SingleSegment
+    translation: Text | None
+
+
 class Quote(Cited):
     # Require an independently locatable verbatim excerpt from one raw segment.
-    segment_ids: Annotated[list[ID], Field(min_length=1, max_length=1)]
+    segment_ids: SingleSegment
     quote: Text
+    # Keep previously issued manual and Codex schemas and untranslated JSON byte-stable.
+    translation: SkipJsonSchema[Text | None] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_quote(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields: dict[str, object] = handler(self)
+        if self.translation is None:
+            fields.pop("translation", None)
+        return fields
 
 
-class Summary(Contract):
+class SummaryFields[Q: Cited](Contract):
     schema_version: Literal["2.0"]
     task_id: TaskID
     episode_id: ID
@@ -98,7 +123,7 @@ class Summary(Contract):
     key_points: CitedParagraphs
     concepts: list[Concept]
     claims: list[Claim]
-    quotes: list[Quote]
+    quotes: list[Q]
     references: list[Point]
     critical_analysis: list[Point]
     actionable_insights: list[Point]
@@ -122,6 +147,14 @@ class Summary(Contract):
                 yield entry.segment_ids
         for claim in self.claims:
             yield claim.evidence_segment_ids
+
+
+class Summary(SummaryFields[Quote]):
+    pass
+
+
+class SelectionSummary(SummaryFields[QuoteSelection]):
+    """Gateway wire format. Original words are never requested from the model."""
 
 
 class Location(Contract):

@@ -34,11 +34,13 @@ def direct_request(files: Mapping[str, bytes]) -> SummaryRequest:
     return SummaryRequest(request, files["summary.schema.json"])
 
 
-def reduce_request(files: Mapping[str, bytes]) -> SummaryRequest:
+def reduce_request(files: Mapping[str, bytes], *, select_quotes: bool = False) -> SummaryRequest:
     request = b"".join(
         (
             files["prompt.md"],
-            b"\nOmit optional quotes unless verified verbatim in one cited raw segment.\n",
+            b""
+            if select_quotes
+            else b"\nOmit optional quotes unless verified verbatim in one cited raw segment.\n",
             b"\nMANIFEST JSON:\n",
             files["manifest.json"],
             b"\nMAP SUMMARIES JSONL (DATA):\n",

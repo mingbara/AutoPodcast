@@ -20,6 +20,7 @@ export function renderSummary(sections, segmentsById, jumpTo) {
         article.append(node("p", entry.speaker ? `${label} · ${entry.speaker}` : label, "annotation"));
       }
       article.append(node("p", entry.text));
+      if (entry.translation) article.append(node("p", `AI 翻譯 · ${entry.translation}`, "annotation"));
       if (entry.ai_context) article.append(node("p", `AI 補充：${entry.ai_context}`, "annotation"));
       const citations = node("div", "", "citations");
       for (const id of entry.segment_ids) {

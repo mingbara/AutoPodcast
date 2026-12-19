@@ -43,6 +43,7 @@ class PreviewEntry(Contract):
     speaker: str | None = None
     verification_status: Literal["speaker_claim", "unverified", "inference"] | None = None
     ai_context: str | None = None
+    translation: str | None = None
 
 
 class PreviewSection(Contract):
@@ -95,7 +96,8 @@ def _sections(summary: Summary) -> list[PreviewSection]:
         for row in summary.claims
     ]
     groups["quotes"] = [
-        PreviewEntry(text=row.quote, segment_ids=row.segment_ids) for row in summary.quotes
+        PreviewEntry(text=row.quote, segment_ids=row.segment_ids, translation=row.translation)
+        for row in summary.quotes
     ]
     return [PreviewSection(id=key, entries=rows) for key, rows in groups.items() if rows]
 

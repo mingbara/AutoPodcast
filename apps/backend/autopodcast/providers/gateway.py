@@ -136,12 +136,11 @@ def _body(prompt: bytes, schema: bytes, settings: GatewaySettings) -> bytes:
             raise GatewayError("Expected an object schema")
         instruction = (
             "Return only JSON matching the supplied schema. Do not use tools. "
-            "Use the requested summary language for prose only. For each quotes[].quote, "
-            "copy a contiguous substring of raw_text from the single cited segment. "
-            "Preserve punctuation, spelling and the original script. Never translate a quote or "
-            "convert between Simplified and Traditional Chinese, even for a zh-TW summary. "
-            "Verify each quote against raw_text before returning it. Omit any uncertain "
-            'quote and return "quotes": [] if none can be verified.'
+            "Write summary prose in the manifest language. For quotes, select a single "
+            "segment ID per entry from supplied raw evidence. Never return a quote field. "
+            "The application copies the entire original segment locally. Provide translation "
+            "of that whole segment in the summary language when useful, otherwise null. "
+            "Use each selection once. Return an empty quotes array if none are needed."
         )
         payload: dict[str, object] = {"model": settings.model, "stream": False}
         if settings.response_format == "json_schema":

@@ -22,15 +22,17 @@ from autopodcast.providers.gateway import (
 from autopodcast.providers.gateway_usage import MODEL_PATTERN, GatewayReceipt, Stage
 from autopodcast.providers.requests import direct_request, map_request, reduce_request
 from autopodcast.storage.artifacts import publish_new_file, replace_local_file
-from autopodcast.summaries.direct import direct_import, prepare_direct_snapshot
+from autopodcast.summaries.direct import PROMPT_SELECTION, direct_import, prepare_direct_snapshot
 from autopodcast.summaries.map_reduce import (
+    MAP_PROMPT_SELECTION,
+    REDUCE_PROMPT_SELECTION,
     map_import,
     prepare_map_snapshot,
     prepare_reduce_snapshot,
     reduce_import,
 )
-from autopodcast.summaries.summary import SummaryError
-from autopodcast.summaries.summary_tasks import _safe_dir
+from autopodcast.summaries.summary import SelectionSummary, SummaryError
+from autopodcast.summaries.summary_tasks import _json, _parse, _safe_dir
 
 type Target = tuple[str, Path, Path]
 
@@ -48,19 +50,35 @@ def _snapshot(
 ) -> tuple[SummaryRequest, dict[str, bytes]]:
     if stage == "direct":
         _, files = prepare_direct_snapshot(*target)
-        return direct_request(files), files
-    if stage == "reduce":
+    elif stage == "reduce":
         _, files = prepare_reduce_snapshot(*target)
-        return reduce_request(files), files
-    if chunk is None:
-        raise SummaryError("Missing map chunk")
-    _, files = prepare_map_snapshot(*target, chunk, create=True)
-    return map_request(
-        files["manifest.json"],
-        files["transcript.jsonl"],
-        files["prompt.md"],
-        files["summary.schema.json"],
-    ), files
+    else:
+        if chunk is None:
+            raise SummaryError("Missing map chunk")
+        _, files = prepare_map_snapshot(*target, chunk, create=True)
+    # Leave the issued offline package intact. Only the approved HTTP request uses selections.
+    prompt = {
+        "direct": PROMPT_SELECTION,
+        "map": MAP_PROMPT_SELECTION,
+        "reduce": REDUCE_PROMPT_SELECTION,
+    }[stage]
+    wire = {
+        **files,
+        "prompt.md": prompt,
+        "summary.schema.json": _json(SelectionSummary.model_json_schema()),
+    }
+    if stage == "direct":
+        request = direct_request(wire)
+    elif stage == "reduce":
+        request = reduce_request(wire, select_quotes=True)
+    else:
+        request = map_request(
+            wire["manifest.json"],
+            wire["transcript.jsonl"],
+            wire["prompt.md"],
+            wire["summary.schema.json"],
+        )
+    return request, files
 
 
 def _finish(
@@ -161,6 +179,8 @@ def run_locked(
     saved = task / f"gateway-{stage}-response{suffix}.json"
     publish_new_file(saved, result.response)
     _finish(task, receipt, started, result, settings.api_key)
+    # Only offline recovery may import the old excerpt format.
+    _parse(SelectionSummary, result.response)
     if stage == "direct":
         return direct_import(*target, saved, sent_files=files)
     if stage == "reduce":

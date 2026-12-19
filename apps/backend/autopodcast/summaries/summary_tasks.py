@@ -21,7 +21,15 @@ from autopodcast.storage.json_input import (
     parse_json,
     read_bounded,
 )
-from autopodcast.summaries.summary import Manifest, Summary, SummaryError, ValidatedSummary, resolve
+from autopodcast.summaries.summary import (
+    Manifest,
+    Quote,
+    SelectionSummary,
+    Summary,
+    SummaryError,
+    ValidatedSummary,
+    resolve,
+)
 
 _RESPONSE_LIMIT = 512 * 1024
 _VALIDATED_LIMIT = 12 * 1024 * 1024
@@ -67,6 +75,32 @@ def _parse[T: BaseModel](model: type[T], data: bytes) -> T:
 
 def _json(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+
+def parse_stage_reply(raw: bytes, transcript: Transcript, gateway_reply: Path) -> Summary:
+    """Allow both retained legacy excerpts and ID-only selections in offline recovery."""
+    try:
+        return _parse(Summary, raw)
+    except SummaryError:
+        # Only the corresponding retained Gateway step can issue this wire format.
+        if gateway_reply.is_symlink() or not gateway_reply.is_file():
+            raise
+        selected = _parse(SelectionSummary, raw)
+    sources = {segment.id: segment.raw_text for segment in transcript.segments}
+    quotes: list[Quote] = []
+    seen: set[str] = set()
+    for item in selected.quotes:
+        source = item.segment_ids[0]
+        if source not in sources or source in seen or not sources[source].strip():
+            raise SummaryError("Unknown or duplicate quote segment ID")
+        seen.add(source)
+        quotes.append(
+            Quote(quote=sources[source], segment_ids=item.segment_ids, translation=item.translation)
+        )
+    summary = Summary(**selected.model_dump(exclude={"quotes"}), quotes=quotes)
+    if len(_json(summary.model_dump())) > _RESPONSE_LIMIT + 1:
+        raise SummaryError("Expanded summary exceeds the response limit")
+    return summary
 
 
 @dataclass(frozen=True)

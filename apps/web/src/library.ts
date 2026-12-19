@@ -89,6 +89,7 @@ export type Entry = {
   speaker: string | null;
   verification_status: string | null;
   ai_context: string | null;
+  translation?: string | null;
 };
 export type Preview = {
   version: 1;

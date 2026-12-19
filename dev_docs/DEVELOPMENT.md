@@ -27,6 +27,8 @@ G5 injects a `PreviewGateway` backed by an HTTPX2 MockTransport into the [synthe
 
 G6 uses an optional [isolated Compose project](../infrastructure/cliproxy.compose.yml) for CLIProxyAPI. Keep the PostgreSQL project unchanged. The wrapper runs with the host UID and GID, keeps the config read-only in the container and mounts a dedicated OAuth directory. Run `uv run --locked --offline mypy infrastructure/cliproxy.py` and `uv run --locked --offline pyright infrastructure/cliproxy.py` in addition to the default checks for wrapper changes. [Offline wrapper tests](../tests/integration/test_cliproxy.py) substitute a Docker executable. The two live pytest cases require an interactive terminal and the [G6 controls](VERIFICATION.md#gateway-acceptance).
 
+Gateway prompts and the selection schema are derived in memory for each approved request. Keep issued manual and Codex package bytes stable. Expand the selected IDs against the verified local transcript before publication. Retain verbatim legacy validation during recovery. The v1 preview adds a nullable `translation` field to entries. Keep the source and AI translation separate in all readers and the note exporter.
+
 G7 enables [supervised CLIProxyAPI](../README.md#use-cliproxyapi-for-summaries) for new installations. Use the shared read-only policy and account checks in the Docker wrapper and backend. Recheck the private configuration and credential fingerprint after confirmation. Require explicit cloud mode on both preview and send. A stale simulation client cannot authorize cloud traffic. Keep synthetic browser runs on injected transports even when exercising cloud labels. A missing or changed reported model stops automatic import and leaves an unresolved attempt.
 
 ### Hybrid storage sequence

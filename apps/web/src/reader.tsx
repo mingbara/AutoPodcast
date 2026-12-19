@@ -107,6 +107,9 @@ function Text({ data }: { data: Content }) {
                       </p>
                     )}
                     <p className="whitespace-pre-wrap">{row.text}</p>
+                    {row.translation && (
+                      <p className="annotation">AI 翻譯 · {row.translation}</p>
+                    )}
                     {row.ai_context && (
                       <p className="annotation">AI 補充 · {row.ai_context}</p>
                     )}
