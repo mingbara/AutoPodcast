@@ -1062,3 +1062,69 @@ def test_episode_scope_redacts_destination_before_approval(tmp_path: Path) -> No
         )
     assert SETTINGS.api_key not in str(error.value)
     assert not (task / "gateway-usage").exists()
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_episode_run_cli(
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, multi: bool
+) -> None:
+    workspace, task = _workspace(tmp_path, multi=multi)
+    args = ["gateway", "run-episode", "--workspace", str(workspace)]
+    calls: list[str | None] = []
+    chunks = ["c001", "c002", None] if multi else [None]
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "POST" and str(request.url) == URL + "/chat/completions"
+        chunk = chunks[len(calls)]
+        calls.append(chunk)
+        return _response(_reply(task, chunk), MODEL)
+
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: False)
+    assert local_cli.invoke(app, args, input="y\n").exit_code == 1
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    denied = local_cli.invoke(app, args, input="y\n", env={"ALLOW_CLOUD_EXPORT": "false"})
+    assert denied.exit_code == 1 and not calls
+    paused = local_cli.invoke(app, args, input="y\nn\n" if multi else "n\n")
+    assert paused.exit_code == 1 and "cancelled" in paused.output
+    assert calls == (["c001"] if multi else [])
+    remaining = len(chunks) - len(calls)
+    result = local_cli.invoke(app, args, input="y\n" * remaining)
+    assert result.exit_code == 0, result.output
+    assert result.output.count("Cloud transfer") == remaining
+    assert result.output.count("Validated ") == remaining
+    assert '"remaining_requests": 0' in result.output
+    assert f'"prompt_tokens": {12 * len(chunks)}' in result.output
+    assert LOCAL_KEY not in result.output and "Excerpt" not in result.output
+    done = local_cli.invoke(app, args, env={"ALLOW_CLOUD_EXPORT": "false"})
+    assert done.exit_code == 0 and "Already validated" in done.output
+    assert calls == chunks
+
+
+@pytest.mark.parametrize("failure", ["timeout", "invalid", "account"])
+def test_episode_run_stops(
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    args = ["gateway", "run-episode", "--workspace", str(workspace)]
+    calls: list[str] = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.method)
+        if failure == "timeout":
+            raise httpx2.ReadTimeout("synthetic")
+        if failure == "account":
+            (tmp_path / "local/auth/codex-local.json").write_text(
+                '{"type":"codex","account_id":"other"}'
+            )
+        return _response(_reply(task, "c001", invalid=failure == "invalid"), MODEL)
+
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    result = local_cli.invoke(app, args, input="y\ny\ny\n")
+    assert result.exit_code == 1 and calls == ["POST"]
+    assert not (task / "validated.json").exists()
+    if failure != "account":
+        blocked = local_cli.invoke(app, args, input="y\n")
+        assert blocked.exit_code == 1 and "review_" in blocked.output
+        assert calls == ["POST"]

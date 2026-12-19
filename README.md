@@ -82,6 +82,16 @@ ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai episode preview --gateway --import-
 
 Open a transcribed import and select the model under **摘要與筆記**. Preview the request, check the destination and scope, then confirm once. Each map and the final reduce require separate approvals. Add `--codex` only to offer the existing Codex CLI alongside Gateway. The native preview cannot enable Gateway. Opening the page never sends a transcript.
 
+To finish a prepared episode in one foreground session, set `WORKSPACE` to its directory and keep the terminal open. The command shows progress, picks Direct or the remaining Maps and Reduce, and asks before **each** cloud transfer.
+
+```sh
+export WORKSPACE="$PWD/data/imports/your-workspace"
+.venv/bin/podcast-ai gateway progress --workspace "$WORKSPACE"
+ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai gateway run-episode --workspace "$WORKSPACE"
+```
+
+Press Enter at any confirmation to stop before sending. Run the same command again to continue from validated work. A timeout, interrupted dispatch or invalid reply can require local review. Check `gateway progress` and resolve the pending attempt before continuing. An `export` result means the summary is ready for local export. The command never publishes or exports notes automatically.
+
 For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` with `run-map` or `run-reduce` as needed. Review each prompt in a terminal. Press Enter to cancel.
 
 ```sh

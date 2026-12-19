@@ -105,6 +105,7 @@ Each command selects a single [live test case](../tests/integration/test_gateway
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
 - D2. Exercise one simulated approval for Direct or ordered Map and Reduce. Reject live transports and local credentials for this mode. Verify cancellation, changed map bytes, interruption after a checkpoint, fresh consent on resume, unknown delivery and no replay after completion.
+- D3. Exercise `gateway run-episode` with an injected transport and the verified local settings fixture. Check terminal and cloud opt-in, one approval per POST, cancellation and resume, account changes, invalid responses, timeouts, redacted output, final usage and no dispatch for a completed task.
 
 ## Regression cases to implement
 

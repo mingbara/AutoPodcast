@@ -214,3 +214,36 @@ def progress(workspace: Annotated[Path, typer.Option()]) -> None:
     except (OSError, SummaryError, EpisodeError, JSONInputError):
         typer.echo("Unable to verify the local episode.", err=True)
         raise typer.Exit(1) from None
+
+
+@gateway_app.command("run-episode")
+def run_gateway_episode(workspace: Annotated[Path, typer.Option()]) -> None:
+    """Continue one prepared episode in the foreground, confirming every transfer."""
+    from autopodcast.episodes.summary_plan import gateway_progress
+
+    def validated(stage: Stage, chunk: str | None) -> None:
+        typer.echo(f"Validated {stage} {chunk or ''}".rstrip())
+
+    try:
+        current = gateway_progress(workspace)
+        typer.echo(json.dumps(current))
+        if current["next"] == "export":
+            typer.echo("Already validated. Ready for local export.")
+            return
+        if current["remaining_requests"] is None:
+            raise ProviderError("Resolve the local review or invalid result before continuing.")
+        settings = _summary_settings()
+        if not summary._interactive_terminal():
+            raise ProviderError("Run in a terminal to confirm each transfer")
+        from autopodcast.episodes.gateway_episode import run_episode
+
+        with settings.live_transport() as transport:
+            run_episode(
+                workspace, settings, transport, confirm_step=_confirm, on_validated=validated
+            )
+        progress(workspace)
+    except ProviderError as exc:
+        _error(exc)
+    except (OSError, SummaryError, EpisodeError, JSONInputError):
+        typer.echo("Episode stopped. Check gateway progress before continuing.", err=True)
+        raise typer.Exit(1) from None
