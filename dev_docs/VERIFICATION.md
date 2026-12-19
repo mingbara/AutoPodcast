@@ -29,6 +29,7 @@ Keep Python test modules in `tests/unit/` and `tests/integration/`. Share genera
 | G5 | Run applicable React and browser gates with synthetic data. Verify no request on page load, no credential exposure or arbitrary target, explicit scope confirmation and recovery. Check the native preview if shared behavior changes. |
 | G6 | Record CLIProxyAPI using the matrix below. Missing authorization or infrastructure blocks that live case. |
 | G7 | Rehearse clean install, upgrade and rollback. Check old settings, artifacts and pending attempts. Recommend only verified combinations. |
+| G8 | Check [multilingual episode quality](#g8-multilingual-episode-quality) separately for stored evidence, offline regressions and authorized real episodes. |
 
 For G6, obtain explicit permission for the synthetic fixture, destination, upstream model and each request. Check [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway) first. Use the live flags and socket opt-in above. Never run against a private installation in routine CI. Do not trigger quota or billing failures on a real account.
 
@@ -92,6 +93,13 @@ Only after the operator approves the route and intended transfers, set `AI_MODEL
 ```
 
 Each command selects a single [live test case](../tests/integration/test_gateway_summary.py). Direct uses two synthetic rainfall observations. Map/reduce uses 90 daily readings each for two invented stations. Review the destination, stage, model, format, size and request digest before typing each displayed confirmation. Press Enter to stop. No approval is reused. Verify actual upstream behavior privately even if the response reports the requested alias. A rejected reply, timeout, unexpected or missing model stops the run. Inspect private pytest temporary artifacts before authorizing any fresh run. Starting over creates a new synthetic workspace and could repeat an earlier transfer.
+
+### G8 multilingual episode quality
+
+1. Check existing workspaces locally first. Revalidate saved outputs and compare each citation time range with its transcript segment. Count old excerpt matches separately from whole-segment selections. A completed Reduce needs no further cloud call.
+2. Run the offline [Gateway tests](../tests/integration/test_gateway_summary.py). Check English Direct with and without translation. Split English and Simplified Chinese across two maps, reverse the selection order in Reduce, and verify exact source text, IDs and separate zh-TW translations in stored results. Check the exported quote section independently of the transcript appendix.
+3. For approved real English and Simplified Chinese episodes targeting zh-TW, follow the [per-request controls](AI_GATEWAY.md#授權用量與復原). Record only aggregate evidence. Check the actual language, terminology, meaning, attribution and source jumps against the [sign-off criteria](#evidence-for-milestone-sign-off). Inspect a nonempty selection and its translation for each language pair. An empty optional list is valid and leaves that check open. Never resend just to obtain a quote.
+4. Report token counts separately from operator-confirmed billing. Preserve unknown costs. A synthetic pass or recovered legacy excerpt cannot establish live translation quality.
 
 ## Regression cases to implement
 

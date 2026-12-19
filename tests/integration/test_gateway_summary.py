@@ -1,5 +1,6 @@
 """Offline Gateway recovery and a separately gated synthetic compatibility check."""
 
+import html
 import json
 import os
 import re
@@ -41,7 +42,7 @@ SETTINGS = GatewaySettings("https://gateway.example/v1", "private-test-key", "po
 
 
 def _workspace(
-    tmp_path: Path, *, multi: bool = False, readings: bool = False, bilingual: bool = False
+    tmp_path: Path, *, multi: bool = False, readings: bool = False, sources: tuple[str, ...] = ()
 ) -> tuple[Path, Path]:
     class Synthetic:
         model_id = "synthetic"
@@ -54,13 +55,9 @@ def _workspace(
                     (i + 1) * 500,
                     _reading(i, multi)
                     if readings
-                    else (
-                        "Rain starts at noon."
-                        if bilingual
-                        else f"Excerpt {i + 1}. 观察气温。" + "x" * 4100
-                    ),
+                    else (sources[i] if sources else f"Excerpt {i + 1}. 观察气温。" + "x" * 4100),
                 )
-                for i in range(2 if multi else 1)
+                for i in range(len(sources) or (2 if multi else 1))
             ]
 
     source = tmp_path / "source.wav"
@@ -68,7 +65,7 @@ def _workspace(
         f.setparams((1, 1, 16000, 0, "NONE", ""))
         f.writeframes(b"\x81" * 16000)
     workspace = create_workspace(
-        source, tmp_path / "episode", "x-asr", "zh-TW" if bilingual else "en"
+        source, tmp_path / "episode", "x-asr", "zh-TW" if sources else "en"
     )
     advance_episode(workspace, lambda _: Synthetic())
     (task,) = (workspace / "summary-tasks").iterdir()
@@ -213,7 +210,7 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
 
 @pytest.mark.parametrize("translation", ["中午開始下雨。", None])
 def test_english_quote_in_chinese_summary(tmp_path: Path, translation: str | None) -> None:
-    workspace, task = _workspace(tmp_path, bilingual=True)
+    workspace, task = _workspace(tmp_path, sources=("Rain starts at noon.",))
     reply = json.loads(_reply(task))
     reply["tldr"][0]["text"] = "中午有雨。"
     reply["quotes"][0]["translation"] = translation
@@ -249,6 +246,54 @@ def test_english_quote_in_chinese_summary(tmp_path: Path, translation: str | Non
     note = next(notes.glob("*.md")).read_text()
     assert "Rain starts at noon" in note
     assert ("AI 翻譯 · 中午開始下雨。" in note) == bool(translation)
+
+
+def test_multilingual_map_reduce_preserves_originals(tmp_path: Path) -> None:
+    sources = ("Rain starts at noon." * 210, "下午开始下雨。" * 200)
+    translations = ("中午開始下雨。" * 210, "下午開始下雨。" * 200)
+    workspace, task = _workspace(tmp_path, sources=sources)
+    selections = [
+        {"segment_ids": [f"segment-{i}"], "translation": text}
+        for i, text in enumerate(translations, 1)
+    ]
+
+    def send(post: httpx2.Request) -> httpx2.Response:
+        prompt = json.loads(post.content)["messages"][1]["content"]
+        if "MAP SUMMARIES JSONL (DATA)" in prompt:
+            assert all(source in prompt for source in sources)
+            reply = json.loads(_reply(task))
+            reply["quotes"] = selections[::-1]
+        else:
+            (index,) = [i for i, source in enumerate(sources) if source in prompt]
+            reply = json.loads(_reply(task, f"c{index + 1:03}"))
+            reply["quotes"] = [selections[index]]
+        reply["tldr"][0]["text"] = "各地降雨時間不同。"
+        return _response(json.dumps(reply))
+
+    expected = [
+        {**selection, "quote": source}
+        for selection, source in zip(selections, sources, strict=True)
+    ]
+    for name, quotes in (
+        ("c001.json", [expected[0]]),
+        ("c002.json", [expected[1]]),
+        ("validated.json", expected[::-1]),
+    ):
+        path = run_gateway_next(
+            workspace, SETTINGS, httpx2.MockTransport(send), confirm=lambda _: True
+        )
+        assert path.name == name
+        summary = json.loads(path.read_bytes())["summary"]
+        assert summary["language"] == "zh-TW"
+        assert summary["quotes"] == quotes
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    advance_episode(workspace, lambda _: pytest.fail(), export_dir=notes)
+    note = next(notes.glob("*.md")).read_text()
+    note = html.unescape(note.split("## 引文\n", 1)[1].split("\n## ", 1)[0])
+    for source, translation in zip(sources, translations, strict=True):
+        assert source in note
+        assert f"AI 翻譯 · {translation}" in note
 
 
 @pytest.mark.parametrize("case", ["duplicate", "other_chunk", "translated_quote", "multiple"])

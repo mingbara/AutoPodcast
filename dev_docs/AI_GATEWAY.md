@@ -141,6 +141,7 @@ Direct、Map、Reduce 共用 Gateway 專屬回覆格式。每筆引文只含 `se
 | G5 | 本機 React 預覽支援模型選擇、授權、進度、用量及復原 | 前端及瀏覽器測試通過，密鑰不出現在瀏覽器，私人閱讀端維持唯讀 |
 | G6 | 驗證 CLIProxyAPI | 經授權的合成資料實測，逐組記錄版本、模型、輸出能力及限制 |
 | G7 | 新安裝推薦與升級指引 | 僅推薦通過驗證的組合，舊工作區、收據與設定回歸通過 |
+| G8 | [跨語言單集品質驗收](VERIFICATION.md#g8-multilingual-episode-quality) | 分別檢查英文與簡體中文原文、繁中摘要、引文定位及翻譯。沒有引文時保留待驗狀態 |
 
 G4 已新增 `podcast-ai summary run-direct`、`run-map`、`run-reduce` 及 `podcast-ai gateway status`、`test`、`models`。`status` 只讀本機設定。G1–G5 使用離線替身，真實傳送須通過[獨立驗收](VERIFICATION.md#gateway-acceptance)。
 
