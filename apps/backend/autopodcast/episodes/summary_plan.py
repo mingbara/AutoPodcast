@@ -45,3 +45,30 @@ def supervised_plan(
         plan["next"] = "direct"
         plan.pop("chunk", None)
     return plan
+
+
+def gateway_progress(workspace: Path) -> dict[str, object]:
+    """Read the current task under its lock without preparing a request."""
+    from autopodcast.episodes.episode import episode_summary_target
+    from autopodcast.providers.gateway_usage import episode_usage
+    from autopodcast.summaries.map_reduce import map_status
+
+    with episode_summary_target(workspace) as target:
+        plan = supervised_plan(*target, allow_direct=True)
+        maps = map_status(*target)
+        task = target[2] / "summary-tasks" / target[0]
+        pending = [row["chunk_id"] for row in maps if row["state"] == "pending"]
+        action = plan["next"]
+        remaining = {"direct": 1, "map": len(pending) + 1, "reduce": 1, "export": 0}
+        try:
+            usage = episode_usage(task, {row["chunk_id"] for row in maps})
+        except (OSError, JSONInputError):
+            usage = None
+        return {
+            "next": action,
+            "chunk": plan.get("chunk"),
+            "validated_maps": sum(row["state"] == "validated" for row in maps),
+            "total_chunks": len(maps),
+            "remaining_requests": remaining.get(action),
+            "gateway_usage": usage,
+        }

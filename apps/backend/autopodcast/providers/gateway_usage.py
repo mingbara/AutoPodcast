@@ -89,3 +89,31 @@ def latest_gateway_usage(task: Path) -> dict[str, object] | None:
         }
     except (OSError, JSONInputError):
         return {"state": "unavailable"}
+
+
+def episode_usage(task: Path, chunks: set[str]) -> dict[str, int | None]:
+    """Sum reported fields independently. Never turn an unknown charge into zero."""
+    directory = task / "gateway-usage"
+    totals: dict[str, int | None] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    count = 0
+    if os.path.lexists(directory):
+        if directory.is_symlink() or not directory.is_dir():
+            raise JSONInputError("Invalid usage directory")
+        for entry in directory.iterdir():
+            receipt = parse_json(GatewayReceipt, read_bounded(entry, 8192))
+            if (
+                receipt.task_id != task.name
+                or receipt.filename != entry.name
+                or (
+                    receipt.chunk not in chunks
+                    if receipt.stage == "map"
+                    else receipt.chunk is not None
+                )
+            ):
+                raise JSONInputError("Invalid episode receipt")
+            count += 1
+            usage = receipt.tokens if receipt.state == "response_received" else None
+            for key, previous in totals.items():
+                value = getattr(usage, key, None)
+                totals[key] = None if previous is None or value is None else previous + value
+    return {"receipts": count, **totals, "cost": None}

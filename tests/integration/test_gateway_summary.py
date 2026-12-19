@@ -899,3 +899,39 @@ def test_compatibility_stops_before_next_map(tmp_path: Path, reported: str | Non
             upstream="approved",
         )
     assert calls == 1
+
+
+def test_gateway_progress_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, task = _workspace(tmp_path, multi=True)
+    monkeypatch.setenv("AI_CLIPROXY_DIR", "invalid")
+
+    def progress() -> dict[str, object]:
+        result = CliRunner().invoke(app, ["gateway", "progress", "--workspace", str(workspace)])
+        assert result.exit_code == 0
+        assert "Excerpt" not in result.stdout and str(workspace) not in result.stdout
+        return dict(json.loads(result.stdout))
+
+    before = set(task.rglob("*"))
+    assert progress()["remaining_requests"] == 3
+    assert set(task.rglob("*")) == before
+    for index, chunk in enumerate(("c001", "c002", None), 1):
+        run_gateway_next(
+            workspace,
+            SETTINGS,
+            httpx2.MockTransport(lambda _, chunk=chunk: _response(_reply(task, chunk))),
+            confirm=lambda _: True,
+        )
+        status = progress()
+        assert status["remaining_requests"] == 3 - index
+        assert status["validated_maps"] == min(index, 2)
+        assert status["gateway_usage"] == {
+            "receipts": index,
+            "prompt_tokens": 12 * index,
+            "completion_tokens": 5 * index,
+            "total_tokens": None,
+            "cost": None,
+        }
+    assert progress()["next"] == "export"
+    receipt = task / "gateway-usage" / "reduce.json"
+    receipt.write_bytes(b"{}")
+    assert progress()["gateway_usage"] is None

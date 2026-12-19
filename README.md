@@ -69,6 +69,8 @@ export AI_CLIPROXY_DIR="$PWD/.cliproxyapi"
 
 `status` only reads local configuration. `models` and `test` each make one authenticated model-list GET. These checks cannot verify the running image, actual upstream identity, retention or billing. Only proceed if those are known and the operator has rights to share the material.
 
+For a prepared episode, run `.venv/bin/podcast-ai gateway progress --workspace "$WORKSPACE"` with `WORKSPACE` set to its directory. This offline JSON report needs no Gateway settings. It revalidates maps, shows the next step and estimates remaining requests including Reduce. A review step has no estimate. Token sums cover recorded Gateway receipts only. Missing counts and cost stay `null`, and unreadable history makes `gateway_usage` null.
+
 For React, use Node 24.20.0 and npm 11.19.0 to build the current bundle and open the printed private URL. Use an existing private imports directory or create one for new imports. Add `--model-dir` with a provisioned X-ASR directory and the `sherpa` extra to transcribe new imports.
 
 ```sh

@@ -1,5 +1,6 @@
 """Explicit provider selection for one supervised workspace step."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -201,3 +202,15 @@ def _stage_command(app: typer.Typer, stage: Stage) -> None:
 def register_stages(app: typer.Typer) -> None:
     for stage in ("direct", "map", "reduce"):
         _stage_command(app, stage)
+
+
+@gateway_app.command("progress")
+def progress(workspace: Annotated[Path, typer.Option()]) -> None:
+    """Inspect the local episode plan and recorded Gateway tokens without connecting."""
+    from autopodcast.episodes.summary_plan import gateway_progress
+
+    try:
+        typer.echo(json.dumps(gateway_progress(workspace)))
+    except (OSError, SummaryError, EpisodeError, JSONInputError):
+        typer.echo("Unable to verify the local episode.", err=True)
+        raise typer.Exit(1) from None
