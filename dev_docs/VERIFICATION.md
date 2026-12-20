@@ -101,6 +101,17 @@ Each command selects a single [live test case](../tests/integration/test_gateway
 3. For approved real English and Simplified Chinese episodes targeting zh-TW, follow the [per-request controls](AI_GATEWAY.md#授權用量與復原). Record only aggregate evidence. Check the actual language, terminology, meaning, attribution and source jumps against the [sign-off criteria](#evidence-for-milestone-sign-off). Inspect a nonempty selection and its translation for each language pair. An empty optional list is valid and leaves that check open. Never resend just to obtain a quote.
 4. Report token counts separately from operator-confirmed billing. Preserve unknown costs. A synthetic pass or recovered legacy excerpt cannot establish live translation quality.
 
+#### G8 real excerpt results
+
+On 2026-12-21 around 00:11–00:14 in Brisbane, two independently authorized Direct calls used the pinned local CLIProxyAPI v8.1.31 route, OpenAI Codex gpt-6-luna and JSON Schema. Each private test task contained the opening three 20-second segments of one real transcript, with test identifiers, no speaker labels and no audio. Both targeted zh-TW. A test-only prompt explicitly requested one selection and complete translation per segment. The product prompt still allows no selections.
+
+| Source | Tokens | Elapsed | Exact original segments | Nonempty translations | Resolved Markdown links |
+|---|---:|---:|---:|---:|---:|
+| English | 2,983 | 27.45 s | 3/3 | 3/3 | 26/26 |
+| Simplified Chinese | 3,990 | 43.19 s | 3/3 | 3/3 | 29/29 |
+
+Both receipts matched their approved request digests and model. All six segment IDs and time ranges matched the local source. Each quote was checked inside the Markdown quote section alongside its separate AI translation. Both summaries declared zh-TW and used Traditional Chinese characters. These checks cover the two excerpts only. They do not measure default quote frequency, translation accuracy, English terminology accuracy or playback alignment. Do not resend these samples without fresh permission. Keep the transcripts, results and notes private.
+
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
