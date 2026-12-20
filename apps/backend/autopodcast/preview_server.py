@@ -35,6 +35,7 @@ from autopodcast.preview_summary import (
     GatewayConsent,
     GatewayOptions,
     PreviewSummaries,
+    StopEpisode,
     SummaryConsent,
     SummaryOptions,
 )
@@ -219,7 +220,14 @@ class PreviewServer(ThreadingHTTPServer):
                 self._active_import = None
                 self._uploads.notify_all()
 
+    def shutdown(self) -> None:
+        if self.summaries is not None:
+            self.summaries.request_close()
+        super().shutdown()
+
     def server_close(self) -> None:
+        if self.summaries is not None:
+            self.summaries.request_close()
         # Read-only handlers remain daemon threads. Stop accepting imports, interrupt
         # a blocked upload read, and wait for upload cleanup or atomic publication.
         super().server_close()
@@ -390,7 +398,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._restore_reply(recovery[1], recovery[2])
                 return
             summary = re.fullmatch(
-                rf"imports/({IMPORT_NAME})/(prepare-summary|send-summary)", route
+                rf"imports/({IMPORT_NAME})/(prepare-summary|send-summary|stop-summary)", route
             )
             if summary is not None:
                 self._summary_action(summary[1], summary[2])
@@ -492,11 +500,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self._read_action(int(lengths[0]))
-            if action == "prepare-summary":
+            if action == "stop-summary":
+                service.stop_episode(name, parse_json(StopEpisode, body).run_id)
+                receipt, code = {}, HTTPStatus.ACCEPTED
+            elif action == "prepare-summary":
                 options = parse_json(RootModel[SummaryOptions | GatewayOptions], body).root
                 if isinstance(options, GatewayOptions):
                     receipt = service.prepare_gateway(
-                        name, options.model, live=options.gateway_live
+                        name,
+                        options.model,
+                        live=options.gateway_live,
+                        whole_episode=options.whole_episode,
                     )
                 else:
                     receipt = service.prepare(name, options.model, options.effort)
@@ -509,6 +523,7 @@ class _Handler(BaseHTTPRequestHandler):
                         consent.approval,
                         included_only=consent.gateway_no_paid,
                         gateway_live=consent.gateway_live,
+                        whole_episode=consent.whole_episode,
                     )
                 else:
                     service.send(name, consent.approval, included_only=consent.included_only)

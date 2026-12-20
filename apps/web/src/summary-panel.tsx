@@ -151,6 +151,13 @@ export function SummaryPanel({
         <p className="hint" role="status">
           {info}
         </p>
+        {status?.episode_run && (
+          <EpisodeRun
+            key={status.episode_run.run_id}
+            run={status.episode_run}
+            endpoint={endpoint}
+          />
+        )}
         {status?.gateway_model &&
           stage === "map" &&
           status.total_chunks &&
@@ -233,6 +240,55 @@ export function SummaryPanel({
   );
 }
 
+function EpisodeRun({
+  run,
+  endpoint,
+}: {
+  run: NonNullable<SummaryStatus["episode_run"]>;
+  endpoint: string;
+}) {
+  const [state, setState] = useState<
+    "ready" | "pending" | "stopped" | "unknown"
+  >("ready");
+  const stopping = run.stopping || state === "stopped";
+  async function stop() {
+    setState("pending");
+    try {
+      const response = await summaryPost(endpoint, "stop-summary", {
+        run_id: run.run_id,
+      });
+      setState(response.status === 202 ? "stopped" : "unknown");
+    } catch {
+      setState("unknown");
+    }
+  }
+  return (
+    <div className="grid gap-2 py-2">
+      <p role="status">
+        {stopping ? "正在停止，會先保存目前的結果。" : "整集摘要執行中。"}已驗證{" "}
+        {run.completed} / {run.total} 筆請求。
+      </p>
+      <progress
+        className="w-full accent-primary"
+        aria-label="整集請求進度"
+        max={run.total}
+        value={run.completed}
+      />
+      <button
+        type="button"
+        className={button + " justify-self-start"}
+        disabled={stopping || state === "pending"}
+        onClick={() => void stop()}
+      >
+        停止後續請求
+      </button>
+      {state === "unknown" && !stopping && (
+        <p role="alert">未能確認停止，請更新摘要狀態。</p>
+      )}
+    </div>
+  );
+}
+
 function GatewayReceipt({
   receipt,
 }: {
@@ -311,12 +367,14 @@ function SummaryRequest({
     status.enabled ? "codex" : "gateway",
   );
   const gateway = provider === "gateway";
+  const [whole, setWhole] = useState(false);
   const gatewayLabel = status.gateway_live
     ? "CLIProxyAPI 雲端傳送"
     : "離線模擬";
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [scope, setScope] = useState<Approval>();
+  const batch = scope?.provider === "gateway" ? scope.episode : undefined;
   const [included, setIncluded] = useState(false);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
@@ -342,7 +400,12 @@ function SummaryRequest({
         endpoint,
         "prepare-summary",
         gateway
-          ? { provider, model, gateway_live: status.gateway_live }
+          ? {
+              provider,
+              model,
+              gateway_live: status.gateway_live,
+              ...(whole ? { whole_episode: true } : {}),
+            }
           : {
               model: model.trim(),
               effort,
@@ -354,7 +417,11 @@ function SummaryRequest({
         model.trim(),
         gateway ? null : effort,
       );
-      if (!scopeMatches(status, value))
+      if (
+        !scopeMatches(status, value) ||
+        (gateway &&
+          (value.provider !== "gateway" || Boolean(value.episode) !== whole))
+      )
         throw new Error("The current scope changed");
       setScope(value);
     } catch {
@@ -392,6 +459,7 @@ function SummaryRequest({
                 value={provider}
                 onChange={(e) => {
                   setProvider(e.currentTarget.value);
+                  setWhole(false);
                   setModel("");
                   setEffort("");
                   clear();
@@ -457,6 +525,21 @@ function SummaryRequest({
               </label>
             </>
           )}
+          {gateway && status.next === "map" && (
+            <label className="flex min-h-11 items-center gap-2 md:col-span-full">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-primary shrink-0"
+                checked={whole}
+                onChange={(e) => {
+                  setWhole(e.currentTarget.checked);
+                  clear();
+                  setMessage("");
+                }}
+              />
+              一次授權本集剩餘分段與最後合併
+            </label>
+          )}
           <button ref={previewButton} className={button} type="submit">
             預覽要送出的內容
           </button>
@@ -474,15 +557,18 @@ function SummaryRequest({
       )}
       {scope && scopeMatches(status, scope) && (
         <div className="summary-consent wrap-anywhere">
-          <h3>確認本次資料範圍</h3>
+          <h3>{batch ? "確認整集授權範圍" : "確認本次資料範圍"}</h3>
           <p>
             {scope.provider === "gateway"
               ? scope.gateway_live
                 ? "透過 CLIProxyAPI 送給 OpenAI Codex"
                 : "Gateway 模擬傳輸範圍"
               : "送給 OpenAI Codex"}
-            ：{scopeText[scope.stage]}
-            {scope.chunk && `（${scope.chunk}）`}
+            ：
+            {batch
+              ? "剩餘分段的原始逐字稿、任務資料、提示與 schema，最後合併時包含全部已驗證的分段摘要與引用原文"
+              : scopeText[scope.stage]}
+            {!batch && scope.chunk && `（${scope.chunk}）`}
             {scope.raw_segments !== undefined &&
               `，原始段落 ${scope.raw_segments} 個`}
             {scope.maps !== undefined && `，分段摘要 ${scope.maps} 份`}
@@ -491,8 +577,8 @@ function SummaryRequest({
           {scope.provider === "gateway" ? (
             <>
               <p>
-                模型 {scope.model} ／ {scope.response_format}，共 {scope.bytes}{" "}
-                bytes。
+                模型 {scope.model} ／ {scope.response_format}，
+                {batch ? "第一筆" : "共"} {scope.bytes} bytes。
               </p>
               <p>
                 {scope.gateway_live ? "本機代理" : "模擬目的地"}{" "}
@@ -502,14 +588,31 @@ function SummaryRequest({
                 {scope.gateway_live
                   ? "上述資料會傳至雲端。請確認代理版本為 v8.1.31，且不會重試或切換帳號與模型。"
                   : "本次不會連線。"}
-                每次只授權一筆請求，五分鐘後失效。
+                {batch
+                  ? "請在五分鐘內確認。離開頁面仍會繼續，停止後會先完成已送出的請求。"
+                  : "每次只授權一筆請求，五分鐘後失效。"}
               </p>
+              {batch && (
+                <p>
+                  本次最多 {batch.chunks.length + 1} 筆請求，含{" "}
+                  {batch.chunks.length} 個分段及一次合併。摘要語言{" "}
+                  {batch.language}。續跑須重新授權。
+                </p>
+              )}
               <details>
                 <summary className="cursor-pointer min-h-11 py-2">
                   檢查任務與請求雜湊
                 </summary>
                 <p>任務 {scope.task_id}</p>
-                <p>SHA-256 {scope.body_sha256}</p>
+                {batch && (
+                  <>
+                    <p>分段 {batch.chunks.join("、")}</p>
+                    <p>逐字稿 SHA-256 {batch.transcript_hash}</p>
+                  </>
+                )}
+                <p>
+                  {batch ? "第一筆請求 " : ""}SHA-256 {scope.body_sha256}
+                </p>
               </details>
             </>
           ) : (
@@ -545,9 +648,13 @@ function SummaryRequest({
             disabled={!included}
             onClick={() => void confirm()}
           >
-            {scope.provider === "gateway" && !scope.gateway_live
-              ? "確認並模擬這一次"
-              : "確認並送出這一次"}
+            {batch && scope.provider === "gateway"
+              ? scope.gateway_live
+                ? "確認並執行整集"
+                : "確認並模擬整集"
+              : scope.provider === "gateway" && !scope.gateway_live
+                ? "確認並模擬這一次"
+                : "確認並送出這一次"}
           </button>
           <button
             className="btn btn-ghost min-h-11"

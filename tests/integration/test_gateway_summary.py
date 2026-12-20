@@ -1242,3 +1242,77 @@ def test_episode_run_fixture_changed_before_consent(tmp_path: Path, local_cli: C
             httpx2.MockTransport(lambda _: pytest.fail()),
             change,
         )
+
+
+def test_episode_run_cli_single_consent(
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal
+
+    workspace, task = _workspace(tmp_path, multi=True)
+    args = ["gateway", "run-episode", "--workspace", str(workspace), "--approve-episode"]
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+    calls: list[str | None] = []
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        chunk = ("c001", "c002", None)[len(calls)]
+        calls.append(chunk)
+        if len(calls) == 1:
+            signal.raise_signal(signal.SIGINT)
+        return _response(_reply(task, chunk), MODEL)
+
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
+    before = signal.getsignal(signal.SIGINT)
+    assert local_cli.invoke(app, args, input="n\n").exit_code == 1 and not calls
+    paused = local_cli.invoke(app, args, input="y\n")
+    assert paused.exit_code == 0 and calls == ["c001"]
+    assert "c001, c002, reduce" in paused.output and "Stop requested" in paused.output
+    assert signal.getsignal(signal.SIGINT) == before
+    resumed = local_cli.invoke(app, args, input="y\n")
+    assert resumed.exit_code == 0 and "Remaining requests (2): c002, reduce" in resumed.output
+    assert calls == ["c001", "c002", None]
+    assert (task / "validated.json").exists()
+
+
+@pytest.mark.live
+def test_d5_rainfall_live(tmp_path: Path, pytestconfig: pytest.Config) -> None:
+    """Verify the production episode grant on a new synthetic workspace only."""
+    if not all(
+        pytestconfig.getoption(flag)
+        for flag in ("--run-live", "--cloud-consent", "--force-enable-socket")
+    ) or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        pytest.fail("Require live flags and a private terminal")
+    settings = provider_cli._summary_settings()
+    workspace, task = _workspace(tmp_path, multi=True, readings=True)
+
+    def approve(scope: EpisodeScope) -> bool:
+        if (
+            scope.task_id != task.name
+            or scope.steps != (("map", "c001"), ("map", "c002"), ("reduce", None))
+            or scope.completed
+        ):
+            return False
+        print(
+            f"D5 rainfall v1 | CLIProxyAPI v8.1.31 | {scope.endpoint} | "
+            f"OpenAI Codex {scope.model} json_schema"
+        )
+        print(
+            "Two synthetic 90-day maps and Reduce once each. "
+            "Metadata, prompts, schemas, summaries and evidence."
+        )
+        print("Verify account, rights and privacy. No paid use, retries, rotation or fallback.")
+        challenge = f"approve three {task.name[-12:]}"
+        return input(f"Type '{challenge}' or Enter to stop: ") == challenge
+
+    def check(stage: Stage, chunk: str | None) -> None:
+        receipt = GatewayReceipt.model_validate_json(
+            (task / "gateway-usage" / f"{chunk or stage}.json").read_bytes()
+        )
+        assert receipt.state == "response_received" and receipt.reported_model == MODEL
+        saved = task / "map-results" / f"{chunk}.json" if chunk else task / "validated.json"
+        assert json.loads(saved.read_bytes())["locations"]
+        print(f"Validated {chunk or stage}. Tokens {receipt.tokens}", flush=True)
+
+    with settings.live_transport() as transport:
+        run_episode(workspace, settings, transport, confirm_episode=approve, on_validated=check)
+    assert (task / "validated.json").is_file()

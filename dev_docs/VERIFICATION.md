@@ -108,6 +108,9 @@ Each command selects a single [live test case](../tests/integration/test_gateway
 - D3. Exercise `gateway run-episode` with an injected transport and the verified local settings fixture. Check terminal and cloud opt-in, one approval per POST, cancellation and resume, account changes, invalid responses, timeouts, redacted output, final usage and no dispatch for a completed task.
 - D4. In the installed React wheel, test exact decimal episode totals, unknown counts, narrow reflow, cancellation with focus restoration, retained checkpoints and one confirmation per simulated send. The combined live check below applies only to the synthetic fixture.
 
+- D5. Test explicit CLI episode consent, Ctrl+C after dispatch, the original per-step mode, approval mismatch, stale stop IDs, cancellation and fresh approval after a saved map. Run the G5 browser fixture with `--episode` in a fresh directory. Pass `--episode` and that directory to the browser driver after the URL. Repeat in a new directory with `--cloud-labels` on both commands. Both runs use fake transport. Check narrow reflow, keyboard confirmation, stop, resume and exactly three receipts.
+- For D5 live acceptance, use the D4 procedure below with `test_d5_rainfall_live` in place of `test_d4_rainfall_live`. Run only the explicitly approved case, with separate fresh authorization for all three requests under the new grant. No D4 approval carries over. No private episode is used.
+
 #### D4 synthetic episode acceptance
 
 Obtain new permission for exactly Map c001, Map c002 and Reduce, once each under one confirmation. Review the [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway), pinned container and active account. Check retention, rights, logging, no paid use, no retries, no rotation and no fallback. The fixture generates two 90-day rainfall series and sends task metadata, prompt and schema. Reduce includes validated maps and their evidence. No external input is accepted. Use the locked development environment and a private terminal.
@@ -121,7 +124,11 @@ AI_CLIPROXY_DIR="$PWD/.cliproxyapi" ALLOW_CLOUD_EXPORT=true \
 
 Leave `AI_API_KEY` unset. Verify CLIProxyAPI v8.1.31, Codex gpt-6-luna and JSON Schema. Press Enter to stop or type the displayed task-specific challenge after verifying all three scopes. The runner stops at the first failure. Reconcile receipts before considering any fresh authorization. Never rerun automatically. Check account billing independently.
 
-On 2026-12-20 around 00:43–00:45 in Brisbane, a single authorized run passed. The maps used 3,343 and 3,103 tokens and Reduce used 5,706. All three receipts matched their request hashes and model. Citations, coverage and local Markdown export passed. No monetary amount was reported.
+On 2026-12-20 around 00:43–00:45 in Brisbane, a single authorized run passed. The maps used 3,343 and 3,103 tokens and Reduce used 5,706. All three receipts matched their request hashes and model. Citations, coverage and local Markdown export passed. No monetary amount was reported. The operator subsequently confirmed no paid usage for this D4 window.
+
+#### D5 live result
+
+On 2026-12-20 around 16:29–16:31 in Brisbane, the independently authorized synthetic run used the D5 episode callback on the verified local CLIProxyAPI v8.1.31 route with Codex gpt-6-luna and JSON Schema. Both maps (3,412 and 3,215 tokens) and Reduce (6,185 tokens) passed with citations, matching reported models and a validated final summary. Total usage was 12,812 tokens. No monetary amount was returned. The operator checked the same account for this window and confirmed no paid credit usage or new charges. This does not predict future charges. Browser interaction and stopping were verified separately with injected transports.
 
 ## Regression cases to implement
 

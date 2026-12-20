@@ -80,9 +80,9 @@ mkdir -p -m 700 ./data/imports
 ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai episode preview --gateway --import-dir ./data/imports --port 0
 ```
 
-Open a transcribed import and select the model under **摘要與筆記**. Preview the request, check the destination and scope, then confirm once. Each map and the final reduce require separate approvals. Add `--codex` only to offer the existing Codex CLI alongside Gateway. The native preview cannot enable Gateway. Opening the page never sends a transcript.
+Open a transcribed import and select the model under **摘要與筆記**. Preview the request, check the destination and scope, then confirm once. By default each map and the final reduce require separate approvals. Add `--codex` only to offer the existing Codex CLI alongside Gateway. The native preview cannot enable Gateway. Opening the page never sends a transcript.
 
-To finish a prepared episode in one foreground session, set `WORKSPACE` to its directory and keep the terminal open. The command shows progress, picks Direct or the remaining Maps and Reduce, and asks before **each** cloud transfer.
+To finish a prepared episode in one foreground session, set `WORKSPACE` to its directory and keep the terminal open. The command shows progress, picks Direct or the remaining Maps and Reduce, and asks before **each** cloud transfer by default.
 
 ```sh
 export WORKSPACE="$PWD/data/imports/your-workspace"
@@ -92,7 +92,17 @@ ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai gateway run-episode --workspace "$W
 
 Press Enter at any confirmation to stop before sending. Run the same command again to continue from validated work. A timeout, interrupted dispatch or invalid reply can require local review. Check `gateway progress` and resolve the pending attempt before continuing. An `export` result means the summary is ready for local export. The command never publishes or exports notes automatically.
 
-In **摘要與筆記**, the bar counts validated Maps. The remaining estimate includes the final Reduce. Choose **先不送出** to dismiss a preview before dispatch. Reopen the episode to continue from validated results. **本集 Gateway 累計用量** sums each field across available receipts. Missing counts stay unknown. The most recent receipt is shown separately. Each real episode request still requires its own confirmation.
+In **摘要與筆記**, the bar counts validated Maps. The remaining estimate includes the final Reduce. Choose **先不送出** to dismiss a preview before dispatch. Reopen the episode to continue from validated results. **本集 Gateway 累計用量** sums each field across available receipts. Missing counts stay unknown. The most recent receipt is shown separately.
+
+**One confirmation for the remaining episode.** In React, when the next step is a Map, select Gateway and check **一次授權本集剩餘分段與最後合併** before previewing. Review the remaining chunk list, request limit and destination. Only the first request has a known byte count and digest. Later requests include all validated summaries and the raw evidence they cite. The UI requires a fresh confirmation after five minutes if the run has not started. Single-step confirmation remains available.
+
+For the same option in a terminal, use the verified local settings above and run
+
+```sh
+ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai gateway run-episode --workspace "$WORKSPACE" --approve-episode
+```
+
+The flag still prompts. Confirm only if the account, upstream policies, sharing rights and absence of extra charges, retries and fallback are verified. During a run, press Ctrl+C in the CLI or **停止後續請求** in React. The current request may finish and be saved. Leaving the browser page alone does not stop the run. Reopen the same workspace and approve the remaining steps to resume. No grant survives a stop, failure or restart.
 
 For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` with `run-map` or `run-reduce` as needed. Review each prompt in a terminal. Press Enter to cancel.
 

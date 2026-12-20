@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import signal
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Annotated, cast
 
 import typer
@@ -17,6 +19,7 @@ from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.summary import SummaryError
 
 if TYPE_CHECKING:
+    from autopodcast.episodes.gateway_episode import EpisodeScope
     from autopodcast.episodes.gateway_summary import GatewayApproval, PreviewGateway
     from autopodcast.providers.gateway import GatewaySettings
 
@@ -217,12 +220,42 @@ def progress(workspace: Annotated[Path, typer.Option()]) -> None:
 
 
 @gateway_app.command("run-episode")
-def run_gateway_episode(workspace: Annotated[Path, typer.Option()]) -> None:
-    """Continue one prepared episode in the foreground, confirming every transfer."""
+def run_gateway_episode(
+    workspace: Annotated[Path, typer.Option()],
+    approve_episode: Annotated[
+        bool,
+        typer.Option(
+            "--approve-episode", help="Prompt once for all remaining steps of this episode."
+        ),
+    ] = False,
+) -> None:
+    """Continue one prepared episode in the foreground, confirming each transfer by default."""
     from autopodcast.episodes.summary_plan import gateway_progress
 
     def validated(stage: Stage, chunk: str | None) -> None:
         typer.echo(f"Validated {stage} {chunk or ''}".rstrip())
+
+    stop = Event()
+
+    def confirm_episode(scope: "EpisodeScope") -> bool:
+        typer.echo(
+            f"Task {scope.task_id} language={scope.language} transcript={scope.transcript_hash}"
+        )
+        typer.echo(f"{scope.endpoint} model={scope.model} format={scope.response_format}")
+        typer.echo(
+            f"Remaining requests ({len(scope.steps)}): "
+            + ", ".join(chunk or stage for stage, chunk in scope.steps)
+        )
+        typer.echo(
+            "Cloud transfer via CLIProxyAPI v8.1.31 to OpenAI Codex. "
+            "Includes remaining raw transcript segments, task metadata, prompts and schemas. "
+            "Reduce includes all validated maps and their raw evidence. No audio."
+        )
+        typer.echo("Ctrl+C stops after the current request. Resuming requires fresh consent.")
+        return typer.confirm(
+            "Verified account, privacy, no paid use, retries or fallback. "
+            "Approve ALL listed requests for this run?"
+        )
 
     try:
         current = gateway_progress(workspace)
@@ -238,9 +271,32 @@ def run_gateway_episode(workspace: Annotated[Path, typer.Option()]) -> None:
         from autopodcast.episodes.gateway_episode import run_episode
 
         with settings.live_transport() as transport:
-            run_episode(
-                workspace, settings, transport, confirm_step=_confirm, on_validated=validated
-            )
+            if approve_episode:
+                previous = signal.getsignal(signal.SIGINT)
+
+                def start(scope: "EpisodeScope") -> bool:
+                    if not confirm_episode(scope):
+                        return False
+                    signal.signal(signal.SIGINT, lambda *_: stop.set())
+                    return True
+
+                try:
+                    run_episode(
+                        workspace,
+                        settings,
+                        transport,
+                        confirm_episode=start,
+                        on_validated=validated,
+                        stop=stop,
+                    )
+                finally:
+                    signal.signal(signal.SIGINT, previous)
+                if stop.is_set():
+                    typer.echo("Stop requested. Check progress before resuming.")
+            else:
+                run_episode(
+                    workspace, settings, transport, confirm_step=_confirm, on_validated=validated
+                )
         progress(workspace)
     except ProviderError as exc:
         _error(exc)

@@ -2,7 +2,9 @@ const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
-  const live = process.argv[3] === "--cloud-labels";
+  const live = process.argv.includes("--cloud-labels");
+  const episode = process.argv.includes("--episode");
+  const directory = process.argv.at(-1);
   const alias = live ? "fixture-cloud-only" : "podcast-summary";
   const url = new URL(process.argv[2]);
   assert.equal(url.hostname, "127.0.0.1");
@@ -24,9 +26,9 @@ async function main() {
         const action=req.url().split("/").at(-1);
         writes.push(action);
         if(action==="prepare-summary")
-          assert.deepEqual(req.postDataJSON(),{provider:"gateway",gateway_live:live,model:alias});
+          assert.deepEqual(req.postDataJSON(),{provider:"gateway",gateway_live:live,model:alias,...(episode?{whole_episode:true}:{})});
         if(action==="send-summary")
-          assert.deepEqual(Object.keys(req.postDataJSON()).sort(),["approval","gateway_live","gateway_no_paid"]);
+          assert.deepEqual(Object.keys(req.postDataJSON()).sort(),["approval","gateway_live","gateway_no_paid",...(episode?["whole_episode"]:[])]);
       }
       if(/\/(summary|prepare-summary)$/.test(req.url())) {
         const response=await route.fetch();
@@ -40,13 +42,18 @@ async function main() {
     const provider=panel.getByLabel("摘要服務");
     const model=panel.getByLabel(/Gateway 模型/);
     const consent=panel.getByRole("checkbox",{name:live ? /我已核對傳送範圍/ : /我確認本次模擬/});
-    const send=panel.getByRole("button",{name:live ? "確認並送出這一次" : "確認並模擬這一次"});
+    const send=panel.getByRole("button",{name:episode ? (live?"確認並執行整集":"確認並模擬整集") : live ? "確認並送出這一次" : "確認並模擬這一次"});
     const note=panel.getByRole("link",{name:"下載 Obsidian 筆記"});
     async function preview(expected) {
       await provider.selectOption("gateway");
       assert.equal(await panel.getByLabel("推理強度").count(),0);
       assert.equal(await model.locator("option").last().getAttribute("value"),alias);
       await model.selectOption(alias);
+      if(episode) {
+        const all=panel.getByRole("checkbox",{name:/一次授權本集/});
+        assert.equal(await all.isChecked(),false);
+        await all.press("Space");
+      }
       await panel.getByRole("button",{name:"預覽要送出的內容"}).press("Enter");
       await consent.waitFor();
       assert.equal(await consent.evaluate(el=>document.activeElement===el),true);
@@ -60,6 +67,34 @@ async function main() {
       } else assert.match(text,/gateway.example\/v1\/chat\/completions/);
       assert.match(text,/json_schema/);
       await consent.press("Space");
+    }
+    if (episode) {
+      const fs=require("node:fs");
+      await page.getByRole("link",{name:/分段測試/}).click();
+      await preview(/最多 3 筆請求/);
+      for (const width of [320,360,768,1280,1440]) {
+        await page.setViewportSize({width,height:820});
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        if (process.env.GATEWAY_SHOTS && (width===360 || width===1280))
+          await panel.screenshot({path:process.env.GATEWAY_SHOTS+"/batch-"+width+".png"});
+      }
+      await send.press("Enter");
+      const stop=panel.getByRole("button",{name:"停止後續請求"});
+      await stop.waitFor();
+      for(let i=0;i<100&&!fs.existsSync(directory+"/started");i++) await page.waitForTimeout(30);
+      assert.ok(fs.existsSync(directory+"/started"));
+      await stop.press("Enter");
+      await panel.getByText(/正在停止/).waitFor();
+      fs.writeFileSync(directory+"/release","");
+      await panel.getByText(/預計還需 2 次請求/).waitFor();
+      await preview(/最多 2 筆請求/);
+      await send.press("Enter");
+      await note.waitFor();
+      assert.deepEqual(writes,["prepare-summary","send-summary","stop-summary","prepare-summary","send-summary"]);
+      await panel.getByText(/3 筆收據/).waitFor();
+      assert.deepEqual(errors,[]);
+      console.log("Episode consent, stop, fresh approval and resume passed.");
+      return;
     }
     await page.getByRole("link",{name:/單集修正/}).click();
     await provider.waitFor();

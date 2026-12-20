@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 from time import monotonic_ns
 
 import httpx2
@@ -126,6 +127,7 @@ def run_locked(
     *,
     confirm: Callable[[GatewayApproval], bool],
     expected_stage: Stage | None = None,
+    stop: Event | None = None,
 ) -> Path:
     """Execute while the caller holds the exclusive episode lock."""
     plan = supervised_plan(*target, allow_direct=expected_stage != "map")
@@ -151,6 +153,8 @@ def run_locked(
             raise SummaryError("Summary inputs changed during Gateway confirmation")
         if settings.local:
             settings.verify_local()
+        if stop is not None and stop.is_set():
+            return False
         record = GatewayReceipt(
             task_id=target[0],
             stage=stage,

@@ -111,6 +111,49 @@ test("Gateway scope requires the configured model, endpoint and request digest",
     response_format: "json_object",
     task_id: "task",
   };
+  const batch = {
+    ...data,
+    stage: "map",
+    chunk: "c001",
+    episode: {
+      language: "zh-TW",
+      chunks: ["c001", "c002"],
+      transcript_hash: "a".repeat(64),
+    },
+  };
+  const full = readApproval(batch, "approved", null);
+  const current = {
+    next: "map",
+    chunk: "c001",
+    enabled: false,
+    gateway_live: true,
+    gateway_model: "approved",
+    total_chunks: 2,
+    validated_maps: 0,
+  };
+  assert.ok(scopeMatches(current, full));
+  assert.equal(scopeMatches({ ...current, validated_maps: 1 }, full), false);
+  for (const chunks of [[], ["c002"], ["c001", "c001"]]) {
+    assert.throws(() =>
+      readApproval(
+        { ...batch, episode: { ...batch.episode, chunks } },
+        "approved",
+        null,
+      ),
+    );
+  }
+  assert.throws(() =>
+    readSummaryStatus({
+      next: "running",
+      enabled: false,
+      episode_run: {
+        run_id: "a".repeat(32),
+        completed: 4,
+        total: 3,
+        stopping: false,
+      },
+    }),
+  );
   const approved = readApproval(data, "approved", null);
   const status = readSummaryStatus({
     enabled: false,

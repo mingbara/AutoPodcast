@@ -1,12 +1,13 @@
-"""Operator-confirmed, single-request summary work in the localhost inbox."""
+"""Operator-confirmed, scoped summary work in the localhost inbox."""
 
 import hashlib
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -40,6 +41,7 @@ from autopodcast.summaries.summary import Contract, SummaryError
 from autopodcast.summaries.summary_tasks import _load_task, load_export_source
 
 if TYPE_CHECKING:
+    from autopodcast.episodes.gateway_episode import EpisodeScope
     from autopodcast.episodes.gateway_summary import GatewayApproval, PreviewGateway
 
 _CONSENT_SECONDS = 300
@@ -53,6 +55,7 @@ class SummaryOptions(Contract):
 class GatewayOptions(Contract):
     provider: Literal["gateway"]
     gateway_live: bool = False
+    whole_episode: bool = False
     model: ModelName
 
 
@@ -65,6 +68,19 @@ class GatewayConsent(Contract):
     approval: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
     gateway_no_paid: bool
     gateway_live: bool = False
+    whole_episode: bool = False
+
+
+class StopEpisode(Contract):
+    run_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
+
+
+@dataclass
+class _Run:
+    total: int
+    run_id: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    stop: Event = field(default_factory=Event)
+    completed: int = 0
 
 
 @dataclass(frozen=True)
@@ -73,6 +89,7 @@ class _GatewayPermit:
     workspace: str
     directory: tuple[int, int]
     request: "GatewayApproval"
+    episode: "EpisodeScope | None"
     expires: float
 
 
@@ -174,6 +191,7 @@ class PreviewSummaries:
         self._lock = Lock()
         self._approval: _Approval | _GatewayPermit | None = None
         self._active: str | None = None
+        self._run: _Run | None = None
         self._worker: Thread | None = None
         self._last: tuple[str, str] | None = None
         self._closed = False
@@ -181,6 +199,18 @@ class PreviewSummaries:
     def status(self, name: str) -> dict[str, object]:
         with self._lock:
             active = self._active
+            if active == name and self._run is not None:
+                run = self._run
+                return {
+                    "next": "running",
+                    "enabled": self.runner is not None,
+                    "episode_run": {
+                        "run_id": run.run_id,
+                        "total": run.total,
+                        "completed": run.completed,
+                        "stopping": run.stop.is_set(),
+                    },
+                }
             last = self._last
         if active == name:
             return {"next": "running", "enabled": self.runner is not None}
@@ -282,7 +312,9 @@ class PreviewSummaries:
             **scope,
         }
 
-    def prepare_gateway(self, name: str, model: str, *, live: bool) -> dict[str, object]:
+    def prepare_gateway(
+        self, name: str, model: str, *, live: bool, whole_episode: bool = False
+    ) -> dict[str, object]:
         with self._lock:
             gateway = self._gateway
             if gateway is None or self._closed:
@@ -298,14 +330,33 @@ class PreviewSummaries:
                 request = gateway.preview(
                     (identity.task_id, source, path), stage, plan.get("chunk")
                 )
+                episode = None
+                if whole_episode:
+                    from autopodcast.episodes.gateway_episode import episode_scope
+
+                    if stage != "map":
+                        raise ImportFailure(HTTPStatus.CONFLICT)
+                    episode = episode_scope((identity.task_id, source, path), gateway.settings)
                 self._approval = permit = _GatewayPermit(
                     secrets.token_urlsafe(24),
                     name,
                     _directory(path),
                     request,
+                    episode,
                     monotonic() + _CONSENT_SECONDS,
                 )
         return {
+            **(
+                {
+                    "episode": {
+                        "chunks": [chunk for _, chunk in episode.steps if chunk],
+                        "language": episode.language,
+                        "transcript_hash": episode.transcript_hash,
+                    }
+                }
+                if episode
+                else {}
+            ),
             "provider": "gateway",
             "gateway_live": gateway.live,
             "approval": permit.token,
@@ -319,8 +370,20 @@ class PreviewSummaries:
             "body_sha256": request.scope.body_sha256,
         }
 
+    def stop_episode(self, name: str, run_id: str) -> None:
+        with self._lock:
+            if self._active != name or self._run is None or self._run.run_id != run_id:
+                raise ImportFailure(HTTPStatus.CONFLICT)
+            self._run.stop.set()
+
     def send(
-        self, name: str, token: str, *, included_only: bool, gateway_live: bool | None = None
+        self,
+        name: str,
+        token: str,
+        *,
+        included_only: bool,
+        gateway_live: bool | None = None,
+        whole_episode: bool = False,
     ) -> None:
         with self._lock:
             gateway = gateway_live is not None
@@ -333,6 +396,8 @@ class PreviewSummaries:
                 or approval is None
                 or (gateway and self._gateway is not None and self._gateway.live != gateway_live)
                 or gateway != isinstance(approval, _GatewayPermit)
+                or whole_episode
+                != (isinstance(approval, _GatewayPermit) and approval.episode is not None)
                 or name != approval.workspace
                 or not secrets.compare_digest(token, approval.token)
                 or monotonic() >= approval.expires
@@ -340,15 +405,21 @@ class PreviewSummaries:
                 raise ImportFailure(HTTPStatus.CONFLICT)
             self._approval = None
             self._active = name
-            worker = Thread(target=self._send, args=(approval,), name="preview-summary")
+            run = (
+                _Run(len(approval.episode.steps))
+                if isinstance(approval, _GatewayPermit) and approval.episode
+                else None
+            )
+            self._run = run
+            worker = Thread(target=self._send, args=(approval, run), name="preview-summary")
             self._worker = worker
             try:
                 worker.start()
             except RuntimeError:
-                self._active, self._worker = None, None
+                self._active, self._worker, self._run = None, None, None
                 raise ImportFailure(HTTPStatus.SERVICE_UNAVAILABLE) from None
 
-    def _send(self, approval: _Approval | _GatewayPermit) -> None:
+    def _send(self, approval: _Approval | _GatewayPermit, run: _Run | None) -> None:
         def inspect(request: bytes, schema: bytes) -> None:
             if (
                 not isinstance(approval, _Approval)
@@ -366,6 +437,42 @@ class PreviewSummaries:
                     if self._gateway is None:
                         raise ImportFailure(HTTPStatus.CONFLICT)
                     source, _ = _plan(path, identity)
+                    if run is not None:
+                        from autopodcast.episodes.gateway_episode import run_episode_locked
+
+                        gateway = self._gateway
+                        target = (identity.task_id, source, path)
+
+                        def validated(stage: str, chunk: str | None) -> None:
+                            with self._lock:
+                                run.completed += 1
+
+                        def accept(scope: "EpisodeScope") -> bool:
+                            return (
+                                scope == approval.episode
+                                and gateway.preview(
+                                    target, approval.request.stage, approval.request.chunk
+                                )
+                                == approval.request
+                                and monotonic() < approval.expires
+                            )
+
+                        with (
+                            gateway.settings.live_transport()
+                            if gateway.transport is None
+                            else nullcontext(gateway.transport)
+                        ) as transport:
+                            run_episode_locked(
+                                target,
+                                gateway.settings,
+                                transport,
+                                confirm_episode=accept,
+                                stop=run.stop,
+                                on_validated=validated,
+                            )
+                        if run.completed == run.total:
+                            state = "validated"
+                        return
                     self._gateway.send(
                         (identity.task_id, source, path),
                         lambda actual: (
@@ -397,6 +504,7 @@ class PreviewSummaries:
             with self._lock:
                 self._last = approval.workspace, state
                 self._active = None
+                self._run = None
 
     def note(self, name: str) -> bytes:
         with self.inbox.open_episode(name, shared=True) as (path, identity):
@@ -406,10 +514,16 @@ class PreviewSummaries:
             labels = load_episode_labels(path, identity.task_id, transcript.episode_id)
             return _render(transcript, validated, labels) + b"\n\n"
 
-    def close(self) -> None:
+    def request_close(self) -> None:
         with self._lock:
             self._closed = True
             self._approval = None
+            if self._run is not None:
+                self._run.stop.set()
+
+    def close(self) -> None:
+        self.request_close()
+        with self._lock:
             worker = self._worker
         if worker is not None:
             worker.join()

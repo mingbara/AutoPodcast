@@ -16,7 +16,7 @@ MVP 聚焦本地音訊匯入、逐字稿、可追溯摘要、JSON 驗證、Markd
 
 | Provider | 執行方式 | 狀態與限制 |
 |---|---|---|
-| gateway | CLIProxyAPI | G6 已通過本機 CLIProxyAPI 登入、模型清單、合成 Direct、Map、Reduce 及離線復原測試。G7 僅開放 v8.1.31、Codex gpt-6-luna、json_schema，逐筆確認 |
+| gateway | CLIProxyAPI | G6 已通過本機 CLIProxyAPI 登入、模型清單、合成 Direct、Map、Reduce 及離線復原測試。G7 僅開放 v8.1.31、Codex gpt-6-luna、json_schema，預設逐筆確認，D5 可明確選用單集授權 |
 | codex | ChatGPT 登入及 `codex exec` | 現有逐次確認流程，保留 ADR-001 的訂閱、登入及隔離限制 |
 | manual | 人工交換任務包與回覆 | 現有離線流程，使用者自行決定是否向外部服務提交 |
 
@@ -386,7 +386,7 @@ podcast-ai jobs retry job_001
 
 Dashboard：待處理、失敗、等待授權／登入／額度、完成集數；不以虛構百分比呈現無法測量的進度。Library：訂閱、集數、語言、日期、搜尋。Episode detail：音訊播放器、逐字稿、章節、摘要、版本及引用跳轉。Summary inbox：所選摘要服務的處理狀態、重新登入提示、額度等待、手動備援下載 package、複製 prompt、上傳 JSON、查看驗證錯誤、重新提交。Settings：模型、語言、匯出路徑、資源限制、雲端授權。Logs：stage、最近錯誤及 retry；不得顯示 secret。
 
-React 的摘要面板依已驗證的分段顯示進度，預估剩餘請求包含最後的合併。可在送出前取消預覽，再從已驗證的結果繼續。Gateway 分別顯示本集已記錄用量與最近一筆收據，缺少欄位時顯示未知。實際節目仍逐筆確認。
+React 的摘要面板依已驗證的分段顯示進度，預估剩餘請求包含最後的合併。可在送出前取消預覽，再從已驗證的結果繼續。Gateway 分別顯示本集已記錄用量與最近一筆收據，缺少欄位時顯示未知。實際節目預設逐筆確認。使用者可在分段階段選擇[單集授權](AI_GATEWAY.md#d5-單集授權)，一次確認剩餘分段與合併。停止後保留已驗證進度，續跑須重新確認。
 
 React 使用原生音訊元素搭配自訂播放器：播放／暫停、時間軸、倍速、靜音和適用時的音量控制；引用跳轉不會自動播放。原生預覽的播放器不變。
 

@@ -2,7 +2,10 @@
 
 import sys
 from pathlib import Path
+from time import monotonic, sleep
 
+from autopodcast.codex.codex_provider import Settings
+from autopodcast.codex.codex_usage import Execution
 from autopodcast.episodes.episode import rename_episode
 from autopodcast.preview_server import serve_preview
 
@@ -18,6 +21,18 @@ def main(root: Path) -> None:
     multi = synthetic(inbox, multi=True)
     rename_episode(direct, title="單集修正")
     rename_episode(multi, title="分段測試")
+
+    class Pausable(Fake):
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes | Execution:
+            if "--episode" in sys.argv[2:] and not self.calls:
+                (root / "started").touch()
+                deadline = monotonic() + 40
+                while not (root / "release").exists():
+                    if monotonic() >= deadline:
+                        raise TimeoutError
+                    sleep(0.03)
+            return super().execute(request, schema, settings)
+
     serve_preview(
         [],
         0,
@@ -27,7 +42,7 @@ def main(root: Path) -> None:
         summary_runner=Fake(direct),
         gateway=simulated_gateway(
             Fake(direct),
-            Fake(multi),
+            Pausable(multi),
             reject_direct=True,
             cloud_labels="--cloud-labels" in sys.argv[2:],
         ),

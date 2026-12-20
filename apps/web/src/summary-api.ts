@@ -30,6 +30,12 @@ export type SummaryStatus = {
   gateway_live?: boolean;
   gateway_model?: string | null;
   gateway_usage?: GatewayUsage | null;
+  episode_run?: {
+    run_id: string;
+    completed: number;
+    total: number;
+    stopping: boolean;
+  };
   gateway_totals?: GatewayTotals | null;
   chunk?: string | null;
   total_chunks?: number;
@@ -59,6 +65,11 @@ export type Approval = Scope &
         endpoint: string;
         task_id: string;
         body_sha256: string;
+        episode?: {
+          chunks: string[];
+          language: string;
+          transcript_hash: string;
+        };
         response_format: string;
       }
   );
@@ -151,6 +162,20 @@ export function readSummaryStatus(value: unknown): SummaryStatus {
   if (typeof value !== "object" || value === null)
     throw new Error("Invalid status");
   const row = value as Partial<SummaryStatus>;
+  const run = row.episode_run;
+  if (
+    run !== undefined &&
+    (!run ||
+      row.next !== "running" ||
+      typeof run.run_id !== "string" ||
+      !/^[\w-]{32}$/.test(run.run_id) ||
+      !count(run.total) ||
+      !Number.isSafeInteger(run.completed) ||
+      run.completed < 0 ||
+      run.completed > run.total ||
+      typeof run.stopping !== "boolean")
+  )
+    throw new Error("Invalid episode run");
   if (
     typeof row.next !== "string" ||
     typeof row.enabled !== "boolean" ||
@@ -200,6 +225,23 @@ export function readApproval(
   )
     throw new Error("Invalid scope");
   if (scope.provider === "gateway") {
+    const batch = scope.episode;
+    if (
+      batch !== undefined &&
+      (!batch ||
+        scope.stage !== "map" ||
+        !Array.isArray(batch.chunks) ||
+        batch.chunks[0] !== scope.chunk ||
+        batch.chunks.some(
+          (id) => typeof id !== "string" || !/^c[0-9]{3,}$/.test(id),
+        ) ||
+        new Set(batch.chunks).size !== batch.chunks.length ||
+        typeof batch.language !== "string" ||
+        !/^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8}){0,3}$/.test(batch.language) ||
+        typeof batch.transcript_hash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(batch.transcript_hash))
+    )
+      throw new Error("Invalid episode scope");
     if (
       typeof scope.gateway_live !== "boolean" ||
       effort !== null ||
@@ -234,7 +276,12 @@ export function scopeMatches(status: SummaryStatus, scope: Approval) {
   return (
     (scope.provider === "gateway"
       ? status.gateway_model === scope.model &&
-        status.gateway_live === scope.gateway_live
+        status.gateway_live === scope.gateway_live &&
+        (!scope.episode ||
+          (status.total_chunks !== undefined &&
+            status.validated_maps !== undefined &&
+            scope.episode.chunks.length ===
+              status.total_chunks - status.validated_maps))
       : status.enabled === true) &&
     status.next === scope.stage &&
     status.chunk === scope.chunk
@@ -259,7 +306,7 @@ export function usageCounts(value: Usage["tokens"]): string | null {
 
 export function summaryPost(
   endpoint: string,
-  action: "prepare-summary" | "send-summary",
+  action: "prepare-summary" | "send-summary" | "stop-summary",
   body: object,
 ) {
   return fetch(`../${endpoint}/${action}`, {

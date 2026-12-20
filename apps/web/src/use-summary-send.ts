@@ -42,6 +42,7 @@ export function useSummarySend() {
               approval: scope.approval,
               gateway_no_paid: true,
               gateway_live: scope.gateway_live,
+              ...(scope.episode ? { whole_episode: true } : {}),
             }
           : { approval: scope.approval, included_only: true },
       );

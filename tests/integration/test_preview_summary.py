@@ -595,3 +595,113 @@ def test_gateway_credential_echo_never_reaches_recovery(tmp_path: Path, content:
         assert _request(server, route + "recovery")[0] == 409
         assert _request(server, route + "prepare-summary", options)[0] == 409
         assert not list(workspace.rglob("gateway-direct-response.json"))
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.parametrize("pause", [False, True])
+def test_episode_run_preview(tmp_path: Path, pause: bool) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=True)
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Delayed(Fake):
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes | Execution:
+            if not self.calls:
+                entered.set()
+                assert release.wait(8)
+            return super().execute(request, schema, settings)
+
+    fake = Delayed(workspace)
+    gateway = simulated_gateway(fake, fake)
+    route = f"imports/{workspace.name}/"
+    options: dict[str, object] = {
+        "provider": "gateway",
+        "model": gateway.settings.model,
+        "whole_episode": True,
+    }
+    with _server(root, None, gateway=gateway) as server:
+
+        def prepare() -> dict[str, object]:
+            response = _request(server, route + "prepare-summary", options)
+            assert response[0] == 200
+            scope = json.loads(response[2])
+            assert scope["episode"]["chunks"] == (["c002"] if fake.calls else ["c001", "c002"])
+            return {"approval": scope["approval"], "gateway_no_paid": True, "whole_episode": True}
+
+        consent = prepare()
+        send, stop = route + "send-summary", route + "stop-summary"
+        assert _request(server, send, consent | {"whole_episode": False})[0] == 409
+        assert _request(server, send, consent | {"gateway_live": True})[0] == 409
+        assert _request(server, send, consent)[0] == 202
+        try:
+            assert entered.wait(5)
+            running = _wait(server, route, "running")["episode_run"]
+            assert running["total"] == 3 and running["completed"] == 0
+            body = {"run_id": running["run_id"]}
+            assert _request(server, stop, body, origin="https://example.org")[0] == 403
+            assert _request(server, stop, {"run_id": "x" * 32})[0] == 409
+            if pause:
+                assert _request(server, stop, body)[0] == 202
+                assert _wait(server, route, "running")["episode_run"]["stopping"]
+        finally:
+            release.set()
+        if pause:
+            assert _wait(server, route, "map")["chunk"] == "c002"
+            assert fake.calls == ["map:c001"]
+            assert _request(server, send, consent)[0] == 409
+            assert _request(server, send, prepare())[0] == 202
+        assert _wait(server, route, "export")["gateway_totals"]["receipts"] == "3"
+        assert _request(server, stop, body)[0] == 409
+        assert fake.calls == ["map:c001", "map:c002", "reduce"]
+
+
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_episode_run_close_stops_before_job_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "imports"
+    root.mkdir(mode=0o700)
+    workspace = synthetic(root, multi=True)
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Held(Fake):
+        def execute(self, request: bytes, schema: bytes, settings: Settings) -> bytes | Execution:
+            entered.set()
+            assert release.wait(5)
+            return super().execute(request, schema, settings)
+
+    fake = Held(workspace)
+    gateway = simulated_gateway(fake, fake)
+    with PreviewServer([], 0, import_dir=root, gateway=gateway) as server:
+        service = server.summaries
+        assert service is not None and server.jobs is not None
+        cleanup = server.jobs.close
+
+        def delayed_cleanup() -> None:
+            try:
+                assert service is not None
+                assert service.status(workspace.name)["episode_run"] == expected
+            finally:
+                release.set()
+                cleanup()
+
+        scope = service.prepare_gateway(
+            workspace.name, gateway.settings.model, live=False, whole_episode=True
+        )
+        service.send(
+            workspace.name,
+            str(scope["approval"]),
+            included_only=True,
+            gateway_live=False,
+            whole_episode=True,
+        )
+        assert entered.wait(4)
+        run = service.status(workspace.name)["episode_run"]
+        assert isinstance(run, dict)
+        expected = run | {"stopping": True}
+        monkeypatch.setattr(server.jobs, "close", delayed_cleanup)
+    assert fake.calls == ["map:c001"]
+    assert (fake.task / "map-results/c001.json").is_file()
