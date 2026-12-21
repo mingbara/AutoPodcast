@@ -264,3 +264,21 @@ def test_estimate_uses_full_span_of_overlapping_segments() -> None:
     assert (
         estimate_plan({"task_id": "t", "next": "review_map", "total_chunks": 1}, transcript) is None
     )
+
+
+def test_direct_openai_is_pinned_and_requires_reported_model() -> None:
+    from autopodcast.providers.gateway import OPENAI_URL
+
+    config = GatewaySettings(OPENAI_URL, "sk-" + "z" * 32, "gpt-6-luna", openai=True)
+    for invalid in (
+        replace(config, base_url="https://other.invalid/v1"),
+        replace(config, model="other"),
+        replace(config, response_format="text"),
+    ):
+        with pytest.raises(GatewayError):
+            invalid.endpoint()
+    with pytest.raises(GatewayError):
+        config.live_transport()
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json={"choices": [CHOICE]}))
+    with pytest.raises(GatewayError, match="OpenAI model"):
+        execute_once(GatewayProvider(transport, confirm=lambda _: True), REQUEST, config)

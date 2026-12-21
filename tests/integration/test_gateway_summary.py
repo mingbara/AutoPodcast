@@ -159,6 +159,7 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
 
     def send(post: httpx2.Request) -> httpx2.Response:
         assert json.loads(usage.read_bytes())["state"] == "started"
+        assert "openai_reserved_tokens" not in json.loads(usage.read_bytes())
         assert "Excerpt 1." in json.loads(post.content)["messages"][1]["content"]
         return _response(content)
 
@@ -187,6 +188,7 @@ def test_direct_validation_and_local_recovery(tmp_path: Path, mode: Format, inva
     assert approval.stage == "direct" and approval.task_id == task.name
     assert usage.stat().st_mode & 0o777 == 0o600
     receipt = json.loads(usage.read_bytes())
+    assert "openai_reserved_tokens" not in receipt
     assert receipt["body_sha256"] == approval.scope.body_sha256
     assert receipt["state"] == "response_received" and receipt["duration_ms"] >= 0
     assert (
@@ -1325,3 +1327,124 @@ def test_d5_rainfall_live(tmp_path: Path, pytestconfig: pytest.Config) -> None:
     with settings.live_transport() as transport:
         run_episode(workspace, settings, transport, confirm_episode=approve, on_validated=check)
     assert (task / "validated.json").is_file()
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_paid_openai_steps(
+    tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, multi: bool
+) -> None:
+    workspace, task = _workspace(tmp_path, multi=multi)
+    key = "sk-" + "x" * 32
+    for var in ("AI_BASE_URL", "AI_MODEL", "AI_API_KEY", "AI_RESPONSE_FORMAT", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    monkeypatch.setenv("ALLOW_PAID_API", "true")
+    calls: list[int] = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "POST"
+        assert str(request.url) == "https://api.openai.com/v1/chat/completions"
+        assert request.headers["Authorization"] == f"Bearer {key}"
+        payload = json.loads(request.content)
+        assert payload["store"] is False and payload["max_completion_tokens"] == 16384
+        assert payload["model"] == MODEL and payload["response_format"]["type"] == "json_schema"
+        calls.append(len(request.content))
+        chunk = f"c{len(calls):03}" if multi and len(calls) <= 2 else None
+        return _response(_reply(task, chunk), MODEL)
+
+    def transport(**kwargs: object) -> httpx2.MockTransport:
+        assert kwargs == {"verify": True, "trust_env": False, "retries": 0}
+        return httpx2.MockTransport(send)
+
+    args = ["gateway", "run-openai", "--workspace", str(workspace), "--task-token-budget"]
+    command = [*args, "500000"]
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: False)
+    assert gateway_cli.invoke(app, command, input="PAY\n").exit_code == 1
+    monkeypatch.setattr(summary_cli, "_interactive_terminal", lambda: True)
+
+    class BlockedTransport(httpx2.BaseTransport):
+        def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+            pytest.fail("Unqualified workspace reached the network")
+
+    monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: BlockedTransport())
+    preview = gateway_cli.invoke(app, command, input="PAY\n")
+    assert preview.exit_code == 1 and "awaits qualification" in preview.output
+    monkeypatch.setattr(httpx2, "HTTPTransport", transport)
+    for var, value in [
+        ("ALLOW_PAID_API", "false"),
+        ("ALLOW_CLOUD_EXPORT", "false"),
+        ("AI_MAX_RETRIES", "1"),
+        ("OPENAI_API_KEY", ""),
+        ("AI_BASE_URL", "https://wrong.invalid/v1"),
+        ("AI_CLIPROXY_DIR", "x"),
+        ("OPENAI_BASE_URL", "https://wrong.invalid/v1"),
+    ]:
+        result = gateway_cli.invoke(app, command, env={var: value}, input="PAY\n")
+        assert result.exit_code == 1 and key not in result.output
+    for answer in ("y", "cancel", ""):
+        assert gateway_cli.invoke(app, command, input=answer + "\n").exit_code == 1
+    assert gateway_cli.invoke(app, [*args, "1"], input="PAY\n").exit_code == 1
+    assert calls == [] and not (task / "gateway-usage").exists()
+    for index, step in enumerate(["c001", "c002", "reduce"] if multi else ["direct"], 1):
+        result = gateway_cli.invoke(app, command, input="PAY\n")
+        assert result.exit_code == 0, result.output
+        assert (
+            len(calls) == index and "PAID OpenAI API" in result.output and key not in result.output
+        )
+        raw = (task / "gateway-usage" / f"{step}.json").read_text()
+        assert key not in raw
+        reserved = json.loads(raw)["openai_reserved_tokens"]
+        assert reserved == calls[-1] + 4096 + 16384
+        if step == "c001":
+            blocked = gateway_cli.invoke(app, [*args, str(reserved + 1)], input="PAY\n")
+            assert (
+                blocked.exit_code == 1 and "budget exceeded" in blocked.output and len(calls) == 1
+            )
+    assert (task / "validated.json").is_file()
+    assert gateway_cli.invoke(app, command, input="PAY\n").exit_code == 1
+    assert len(calls) == (3 if multi else 1)
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("multi", [False, True], ids=["direct", "map-reduce"])
+def test_openai_synthetic_live(tmp_path: Path, pytestconfig: pytest.Config, multi: bool) -> None:
+    if (
+        not all(
+            pytestconfig.getoption(flag)
+            for flag in ("--run-live", "--cloud-consent", "--force-enable-socket")
+        )
+        or not summary_cli._interactive_terminal()
+    ):
+        pytest.fail("Require all live flags and an interactive terminal")
+    if os.getenv("AUTOPODCAST_PAID_FIXTURE") != "rainfall-v1":
+        pytest.fail("Require separate authorization of the paid synthetic rainfall fixture")
+    workspace, task = _workspace(tmp_path, multi=multi, readings=True)
+    for step in ["c001", "c002", "reduce"] if multi else ["direct"]:
+        print("Synthetic rainfall v1. Verify separate paid approval for", step)
+        provider_cli._run_openai(workspace, 500000, synthetic=True)
+        receipt = GatewayReceipt.model_validate_json(
+            (task / "gateway-usage" / f"{step}.json").read_bytes()
+        )
+        assert receipt.reported_model == MODEL and receipt.state == "response_received"
+        assert receipt.openai_reserved_tokens and receipt.tokens
+    assert json.loads((task / "validated.json").read_bytes())["locations"]
+
+
+@pytest.mark.parametrize("total", [1, None, 60])
+def test_openai_reservations_include_partial_usage(tmp_path: Path, total: int | None) -> None:
+    from autopodcast.providers.gateway_usage import GatewayUsage, openai_reserved
+
+    directory = tmp_path / "gateway-usage"
+    directory.mkdir()
+    receipt = GatewayReceipt(
+        task_id=tmp_path.name,
+        stage="map",
+        chunk="c001",
+        requested_model=MODEL,
+        response_format="json_schema",
+        body_sha256="0" * 64,
+        openai_reserved_tokens=10,
+        tokens=GatewayUsage(prompt_tokens=17, completion_tokens=8, total_tokens=total),
+    )
+    (directory / receipt.filename).write_bytes(receipt.encoded())
+    assert openai_reserved(tmp_path) == max(25, total or 0)

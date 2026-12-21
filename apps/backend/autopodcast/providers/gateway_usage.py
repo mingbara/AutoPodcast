@@ -34,6 +34,12 @@ class GatewayReceipt(BaseModel, frozen=True, extra="forbid"):
     tokens: GatewayUsage | None = None
     duration_ms: Count | None = None
     cost: None = None
+    openai_reserved_tokens: Count | None = None
+
+    def encoded(self) -> bytes:
+        # Older releases forbid unknown receipt fields, including null fields.
+        omit = {"openai_reserved_tokens"} if self.openai_reserved_tokens is None else set()
+        return self.model_dump_json(exclude=omit).encode()
 
     @property
     def filename(self) -> str:
@@ -89,6 +95,28 @@ def latest_gateway_usage(task: Path) -> dict[str, object] | None:
         }
     except (OSError, JSONInputError):
         return {"state": "unavailable"}
+
+
+def openai_reserved(task: Path) -> int:
+    """Charge previous paid attempts against the task budget even without usage."""
+    directory = task / "gateway-usage"
+    if not os.path.lexists(directory):
+        return 0
+    if directory.is_symlink() or not directory.is_dir():
+        raise JSONInputError("Invalid usage directory")
+    total = 0
+    for entry in directory.iterdir():
+        receipt = parse_json(GatewayReceipt, read_bounded(entry, 8192))
+        if receipt.task_id != task.name or receipt.filename != entry.name:
+            raise JSONInputError("Invalid Gateway receipt")
+        if receipt.openai_reserved_tokens is not None:
+            usage = receipt.tokens or GatewayUsage()
+            total += max(
+                receipt.openai_reserved_tokens,
+                usage.total_tokens or 0,
+                (usage.prompt_tokens or 0) + (usage.completion_tokens or 0),
+            )
+    return total
 
 
 def episode_usage(task: Path, chunks: set[str]) -> dict[str, int | None]:

@@ -114,6 +114,21 @@ ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai summary run-direct --provider gatew
 
 **Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. If the OAuth file changes, including a token refresh, check the account and restart the preview before approving again. To disable, stop the preview, unset `AI_CLIPROXY_DIR` and `ALLOW_CLOUD_EXPORT`, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
 
+### Direct OpenAI API (experimental, paid CLI)
+
+**Workspace sending is locked pending qualification.** The command below previews one request locally and exits with a refusal before transmission. CLIProxyAPI remains the recommended route. Only the separately authorized [synthetic G11 checks](dev_docs/VERIFICATION.md#g11-paid-api-boundary) can contact OpenAI directly. These can incur API charges even with a ChatGPT subscription. There is no automatic fallback.
+
+Use a clean development shell. Use a dedicated API project and verify a [server-enforced spending limit](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform), data handling and account ownership before proceeding. For local preview, use a dummy `OPENAI_API_KEY` beginning with `sk-` followed by at least 16 ASCII letters. Provide real credentials only through a private environment for the authorized synthetic test. Keep the key out of arguments, shell history, files tracked by Git and browsers. Leave Gateway and base URL overrides unset. Set `WORKSPACE` to the prepared episode.
+
+```sh
+uv sync --locked --inexact --extra gateway
+.venv/bin/podcast-ai gateway progress --workspace "$WORKSPACE"
+OPENAI_API_KEY=sk-previewplaceholder ALLOW_CLOUD_EXPORT=true ALLOW_PAID_API=true AI_MAX_RETRIES=0 \
+  .venv/bin/podcast-ai gateway run-openai --workspace "$WORKSPACE" --task-token-budget 100000
+```
+
+The example budget is in local reservation units. Each attempt reserves the JSON body byte count plus 4,096 for overhead and 16,384 for output. The command counts prior direct API reservations for the same task. See [G11](dev_docs/AI_GATEWAY.md#g11-openai-api) for limitations. Verify the endpoint, model, content scope and budget. Only in the synthetic live test, enter `PAY` to send **one** Direct, Map or Reduce request. Enter alone cancels. Inspect progress and billing after each attempt. Never retry uncertain delivery. Unset the key or close the shell to return to the default workflow.
+
 ## Repository layout
 
 Run `uv`, `make` and the documented npm commands from the repository root. After updating an existing checkout, run `nix develop` and `uv sync --locked --inexact` once to refresh the editable Python install while keeping optional packages. If you previously built the React preview, run `npm --prefix apps/web run build` once to place its assets in the new package directory.

@@ -134,6 +134,12 @@ Exercise reordered selections with a rewritten translation and a null translatio
 
 Check a three-hour span against 346,404 tokens and USD 0.0870708. Include overlapping segments, blocked and completed plans, and malformed receipt duration. Exercise the panel on the injected Gateway browser fixture. Keep totals distinct from predicted usage and account charges.
 
+#### G11 paid API boundary
+
+This experimental CLI has a separate paid gate. Offline tests must inject the HTTP transport for Direct, two Maps and Reduce. Cover explicit PAY, denied or missing controls, fixed URL, model mismatch, output limit, per-task reservations, credential isolation and refusal after completion. Never use a paid key for G6, D5, ordinary CI or the browser.
+
+Live qualification is blocked until a maintainer separately approves a synthetic fixture and the charge for each exact request, verifies the account, server hard limit, retention and model, and provisions a private key. Use a clean private shell with the Gateway extra, OPENAI_API_KEY, ALLOW_CLOUD_EXPORT=true, ALLOW_PAID_API=true, AI_MAX_RETRIES=0 and AUTOPODCAST_PAID_FIXTURE=rainfall-v1. Clear proxy and endpoint overrides. Select only one authorized case with `pytest -s --run-live --cloud-consent --force-enable-socket 'tests/integration/test_gateway_summary.py::test_openai_synthetic_live[direct]'`. The Direct case uses two days of synthetic rainfall. The separate `[map-reduce]` case uses two 90-day stations and requires three individual approvals. Each fixture has a 500,000-unit task budget and uses test IDs, metadata, text, instructions and schema. Reduce adds validated summaries and evidence. Enter PAY only for the approved step. Check receipts, the actual API billing record and output before expanding access. An unrecognized model version or uncertain delivery stops the run. Do not resend.
+
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.

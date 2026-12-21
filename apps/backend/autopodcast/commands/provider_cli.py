@@ -115,7 +115,7 @@ def test_connection() -> None:
     _probe(False)
 
 
-def _confirm(approval: "GatewayApproval") -> bool:
+def _describe(approval: "GatewayApproval") -> None:
     scope = approval.scope
     typer.echo(f"Task {approval.task_id} {approval.stage} {approval.chunk or ''}")
     typer.echo(f"{scope.endpoint} model={scope.model} format={scope.response_format}")
@@ -126,6 +126,10 @@ def _confirm(approval: "GatewayApproval") -> bool:
         "reduce": "map summaries and raw transcript evidence",
     }[approval.stage]
     typer.echo(f"Includes {contents}, task metadata, prompt and schema. No audio.")
+
+
+def _confirm(approval: "GatewayApproval") -> bool:
+    _describe(approval)
     typer.echo(
         "Cloud transfer via CLIProxyAPI v8.1.31 to OpenAI Codex. "
         "Verify one account and no retries or fallback."
@@ -302,4 +306,85 @@ def run_gateway_episode(
         _error(exc)
     except (OSError, SummaryError, EpisodeError, JSONInputError):
         typer.echo("Episode stopped. Check gateway progress before continuing.", err=True)
+        raise typer.Exit(1) from None
+
+
+@gateway_app.command("run-openai")
+def run_openai(
+    workspace: Annotated[Path, typer.Option()],
+    task_token_budget: Annotated[int, typer.Option(min=1, max=2000000)],
+) -> None:
+    """Paid OpenAI preview. Live workspace dispatch awaits synthetic qualification."""
+    _run_openai(workspace, task_token_budget)
+
+
+def _run_openai(workspace: Path, task_token_budget: int, *, synthetic: bool = False) -> None:
+    try:
+        import httpx2
+
+        from autopodcast.episodes.episode import episode_summary_target
+        from autopodcast.episodes.gateway_summary import run_locked
+        from autopodcast.providers.gateway import OPENAI_OUTPUT_LIMIT, OPENAI_URL, GatewaySettings
+    except ModuleNotFoundError:
+        _error(ProviderError("Install the gateway extra to use OpenAI"))
+        return
+
+    def settings() -> GatewaySettings:
+        env = os.environ
+        if env.get("ALLOW_CLOUD_EXPORT") != "true" or env.get("ALLOW_PAID_API") != "true":
+            raise ProviderError("OpenAI requires ALLOW_CLOUD_EXPORT=true and ALLOW_PAID_API=true")
+        if (
+            any(
+                env.get(name)
+                for name in (
+                    "AI_BASE_URL",
+                    "AI_CLIPROXY_DIR",
+                    "AI_API_KEY",
+                    "AI_MODEL",
+                    "AI_RESPONSE_FORMAT",
+                    "OPENAI_BASE_URL",
+                )
+            )
+            or env.get("AI_MAX_RETRIES", "0") != "0"
+        ):
+            raise ProviderError("Clear Gateway overrides and disable retries for direct OpenAI")
+        return GatewaySettings(OPENAI_URL, env.get("OPENAI_API_KEY", ""), MODEL, openai=True)
+
+    def allowed(channel: httpx2.BaseTransport) -> bool:
+        return synthetic or type(channel) is httpx2.MockTransport
+
+    def approve(approval: "GatewayApproval") -> bool:
+        _describe(approval)
+        typer.echo(
+            f"PAID OpenAI API (separate from Codex). Output limit {OPENAI_OUTPUT_LIMIT}. "
+            f"Task token reservations: {approval.previous} + {approval.reserved} "
+            f"of {task_token_budget}. Local estimate only, not a dollar cap."
+        )
+        if not allowed(transport):
+            raise ProviderError("Preview only. OpenAI workspace dispatch awaits qualification.")
+        answer = typer.prompt(
+            "Verify account, server hard limit and data policy. Type PAY for one request",
+            default="cancel",
+        )
+        return bool(answer == "PAY" and settings() == config)
+
+    try:
+        config = settings()
+        config.endpoint()
+        if not summary._interactive_terminal():
+            raise ProviderError("Run in a terminal for one-time paid confirmation")
+        with (
+            episode_summary_target(workspace) as target,
+            httpx2.HTTPTransport(verify=True, trust_env=False, retries=0) as transport,
+        ):
+            saved = run_locked(
+                target, config, transport, confirm=approve, openai_budget=task_token_budget
+            )
+        typer.echo(f"Validated result saved at {str(saved)!a}")
+    except ProviderError as exc:
+        _error(exc)
+    except (OSError, SummaryError, EpisodeError, JSONInputError):
+        typer.echo(
+            "OpenAI stopped. Check workspace progress and billing before continuing.", err=True
+        )
         raise typer.Exit(1) from None

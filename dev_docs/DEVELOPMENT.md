@@ -53,6 +53,8 @@ C3 adds [publication receipts](../apps/backend/migrations/versions/0002_publicat
 
 Use the Node runtime bundled by Nix for Pyright. Do not require a separate Node installation, frontend dependencies, Redis, Postgres, containers, GPU drivers, model weights, or Codex credentials to lint or run the default Python suite. The experimental local-file CLI uses the locked `sherpa` extra on x86_64 Linux and an explicitly provisioned model: X-ASR by default, or an opt-in pinned Whisper small export. The locked `asr` extra supplies faster-whisper for the separate optional Whisper benchmark. Production runtime selection remains open. [ASR evaluation plan](ASR_INTERFACE.md#proposed-evaluation-and-decision-gates)
 
+G11 keeps paid access in a separate [experimental CLI](../README.md#direct-openai-api-experimental-paid-cli). No new SDK is required. Standard Gateway commands still require paid use disabled. The optional HTTP dependency stays lazy. Use synthetic injected transports for development and keep API credentials out of test environments.
+
 ## UI/UX development
 
 Before UI design, implementation, refactoring, or review, read all three skills listed in the project-wide [UI/UX development rules](../AGENTS.md#uiux-development-rules). Keep a local copy of each skill under `.agents/skills/` in each checkout where you work on the UI. Git ignores `.agents/`.

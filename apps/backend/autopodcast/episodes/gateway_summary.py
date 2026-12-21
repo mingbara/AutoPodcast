@@ -13,6 +13,7 @@ from autopodcast.episodes.episode import episode_summary_target
 from autopodcast.episodes.summary_plan import supervised_plan
 from autopodcast.providers.base import SummaryRequest
 from autopodcast.providers.gateway import (
+    OPENAI_OUTPUT_LIMIT,
     GatewayError,
     GatewayProvider,
     GatewayResponse,
@@ -20,7 +21,12 @@ from autopodcast.providers.gateway import (
     GatewaySettings,
     prepare_gateway_request,
 )
-from autopodcast.providers.gateway_usage import MODEL_PATTERN, GatewayReceipt, Stage
+from autopodcast.providers.gateway_usage import (
+    MODEL_PATTERN,
+    GatewayReceipt,
+    Stage,
+    openai_reserved,
+)
 from autopodcast.providers.requests import direct_request, map_request, reduce_request
 from autopodcast.storage.artifacts import publish_new_file, replace_local_file
 from autopodcast.summaries.direct import PROMPT_SELECTION, direct_import, prepare_direct_snapshot
@@ -44,6 +50,8 @@ class GatewayApproval:
     stage: Stage
     chunk: str | None
     scope: GatewayScope
+    reserved: int | None = None
+    previous: int = 0
 
 
 def _snapshot(
@@ -102,7 +110,7 @@ def _finish(
     )
     directory = task / "gateway-usage"
     _safe_dir(directory)
-    replace_local_file(directory / receipt.filename, finished.model_dump_json().encode())
+    replace_local_file(directory / receipt.filename, finished.encoded())
 
 
 def run_gateway_next(
@@ -128,6 +136,7 @@ def run_locked(
     confirm: Callable[[GatewayApproval], bool],
     expected_stage: Stage | None = None,
     stop: Event | None = None,
+    openai_budget: int | None = None,
 ) -> Path:
     """Execute while the caller holds the exclusive episode lock."""
     plan = supervised_plan(*target, allow_direct=expected_stage != "map")
@@ -138,19 +147,31 @@ def run_locked(
         raise SummaryError(f"Expected {expected_stage}, next stage is {stage}")
     chunk = plan.get("chunk")
     task = target[2] / "summary-tasks" / target[0]
+    if settings.openai != (openai_budget is not None):
+        raise GatewayError("OpenAI requires a separate task budget and individual approval")
     request, files = _snapshot(target, stage, chunk)
     receipt: GatewayReceipt | None = None
     started = 0
 
     def approve(scope: GatewayScope) -> bool:
         nonlocal receipt, started
-        if confirm(GatewayApproval(target[0], stage, chunk, scope)) is not True:
+        previous = 0
+        reserved = None
+        if openai_budget is not None:
+            previous = openai_reserved(task)
+            # Conservative local reservation, not a provider-side billing guarantee.
+            reserved = scope.size_bytes + 4096 + OPENAI_OUTPUT_LIMIT
+            if previous + reserved > openai_budget:
+                raise GatewayError("OpenAI task token budget exceeded")
+        if confirm(GatewayApproval(target[0], stage, chunk, scope, reserved, previous)) is not True:
             return False
         if (
             supervised_plan(*target, allow_direct=expected_stage != "map") != plan
             or _snapshot(target, stage, chunk)[1] != files
         ):
             raise SummaryError("Summary inputs changed during Gateway confirmation")
+        if settings.openai and previous != openai_reserved(task):
+            raise GatewayError("OpenAI task budget changed during confirmation")
         if settings.local:
             settings.verify_local()
         if stop is not None and stop.is_set():
@@ -162,11 +183,12 @@ def run_locked(
             requested_model=scope.model,
             response_format=scope.response_format,
             body_sha256=scope.body_sha256,
+            openai_reserved_tokens=reserved,
         )
         directory = task / "gateway-usage"
         directory.mkdir(mode=0o700, exist_ok=True)
         _safe_dir(directory)
-        publish_new_file(directory / record.filename, record.model_dump_json().encode())
+        publish_new_file(directory / record.filename, record.encoded())
         receipt = record
         started = monotonic_ns()
         return True

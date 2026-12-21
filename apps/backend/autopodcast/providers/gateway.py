@@ -19,6 +19,8 @@ from autopodcast.providers.gateway_usage import Format as Format
 from autopodcast.providers.gateway_usage import GatewayUsage as GatewayUsage
 from autopodcast.storage.json_input import JSONInputError, parse_json
 
+OPENAI_URL = "https://api.openai.com/v1"
+OPENAI_OUTPUT_LIMIT = 16384
 _REQUEST_LIMIT = 20 * 1024 * 1024
 _ENVELOPE_LIMIT = 4 * 1024 * 1024
 _CONTENT_LIMIT = 512 * 1024
@@ -38,9 +40,12 @@ class GatewaySettings:
 
     local: LocalRoute | None = field(default=None, repr=False)
 
+    openai: bool = False
+
     def verify_local(self) -> None:
         if (
-            self.local is None
+            self.openai
+            or self.local is None
             or self.base_url != URL
             or self.model != MODEL
             or self.response_format != "json_schema"
@@ -56,6 +61,14 @@ class GatewaySettings:
         return httpx2.HTTPTransport(verify=True, trust_env=False, retries=0)
 
     def endpoint(self) -> httpx2.URL:
+        if self.openai and (
+            self.local is not None
+            or self.base_url != OPENAI_URL
+            or self.model != MODEL
+            or self.response_format != "json_schema"
+            or not re.fullmatch(r"sk-[A-Za-z0-9_-]{16,512}", self.api_key)
+        ):
+            raise GatewayError("Invalid direct OpenAI configuration")
         if (
             not re.fullmatch(r"[!-~]{1,4096}", self.api_key)
             or not re.fullmatch(MODEL_PATTERN, self.model)
@@ -143,6 +156,8 @@ def _body(prompt: bytes, schema: bytes, settings: GatewaySettings) -> bytes:
             "Use each selection once. Return an empty quotes array if none are needed."
         )
         payload: dict[str, object] = {"model": settings.model, "stream": False}
+        if settings.openai:
+            payload.update(max_completion_tokens=OPENAI_OUTPUT_LIMIT, store=False)
         if settings.response_format == "json_schema":
             payload["response_format"] = {
                 "type": "json_schema",
@@ -257,6 +272,10 @@ class GatewayProvider:
                 result = _decode(response)
                 if _echoes_key(result.response, settings.api_key):
                     raise GatewayError("Unsafe Gateway reply discarded")
+                if settings.openai and result.reported_model != settings.model:
+                    raise GatewayError(
+                        "OpenAI model missing or changed. Check delivery and billing."
+                    )
                 if settings.local and result.reported_model != settings.model:
                     raise GatewayError(
                         "CLIProxyAPI model missing or changed. Check delivery before continuing."
