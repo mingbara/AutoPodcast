@@ -85,7 +85,7 @@ def run_episode(
     if confirm_simulation is not None:
         if (
             type(transport) is not httpx2.MockTransport
-            or settings.local is not None
+            or settings.supervised
             or confirm_episode is not None
         ):
             raise GatewayError("Episode approval requires offline simulation")
@@ -116,7 +116,7 @@ def run_episode_locked(
     if (confirm_step is None) == (confirm_episode is None):
         raise GatewayError("Select exactly one confirmation mode")
     if confirm_episode is not None and type(transport) is not httpx2.MockTransport:
-        settings.verify_local()
+        settings.verify_route(transfer=True)
     scope = episode_scope(target, settings)
     if confirm_episode is not None and confirm_episode(scope) is not True:
         raise GatewayError("Episode cancelled before sending")

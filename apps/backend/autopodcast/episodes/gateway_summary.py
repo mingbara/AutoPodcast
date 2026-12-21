@@ -172,8 +172,8 @@ def run_locked(
             raise SummaryError("Summary inputs changed during Gateway confirmation")
         if settings.openai and previous != openai_reserved(task):
             raise GatewayError("OpenAI task budget changed during confirmation")
-        if settings.local:
-            settings.verify_local()
+        if settings.supervised:
+            settings.verify_route(transfer=True)
         if stop is not None and stop.is_set():
             return False
         record = GatewayReceipt(
@@ -229,7 +229,7 @@ class PreviewGateway:
     def __post_init__(self) -> None:
         endpoint = self.settings.endpoint()
         if self.transport is None:
-            self.settings.verify_local()
+            self.settings.verify_route(transfer=True)
         elif not isinstance(self.transport, httpx2.MockTransport) or self.settings.api_key in str(
             endpoint
         ):

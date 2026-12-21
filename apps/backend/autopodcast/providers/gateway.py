@@ -1,6 +1,7 @@
 """Single supervised Chat Completions request through an injected transport."""
 
 import json
+import os
 import re
 from collections.abc import Callable
 from contextlib import closing
@@ -13,12 +14,13 @@ import httpx2
 from pydantic import BaseModel, Field, RootModel
 
 from autopodcast.providers.base import ProviderError, SummaryResponse
-from autopodcast.providers.cliproxy import MODEL, URL, LocalRoute
 from autopodcast.providers.gateway_usage import MODEL_PATTERN
 from autopodcast.providers.gateway_usage import Format as Format
 from autopodcast.providers.gateway_usage import GatewayUsage as GatewayUsage
 from autopodcast.storage.json_input import JSONInputError, parse_json
 
+URL = "http://127.0.0.1:8317/v1"
+MODEL = "gpt-6-luna"
 OPENAI_URL = "https://api.openai.com/v1"
 OPENAI_OUTPUT_LIMIT = 16384
 _REQUEST_LIMIT = 20 * 1024 * 1024
@@ -38,31 +40,37 @@ class GatewaySettings:
     response_format: Format = "json_schema"
     timeout_seconds: int = 300
 
-    local: LocalRoute | None = field(default=None, repr=False)
-
+    supervised: bool = False
     openai: bool = False
 
-    def verify_local(self) -> None:
+    def verify_route(self, *, transfer: bool = False) -> None:
+        """Recheck client settings. The external operator controls upstream identity."""
+        env = os.environ
         if (
             self.openai
-            or self.local is None
+            or not self.supervised
             or self.base_url != URL
             or self.model != MODEL
             or self.response_format != "json_schema"
-            or self.api_key != self.local.key
-            or LocalRoute.load(self.local.directory) != self.local
+            or not re.fullmatch("[a-f0-9]{64}", self.api_key)
+            or env.get("AI_API_KEY") != self.api_key
+            or env.get("AI_BASE_URL") != self.base_url
+            or env.get("AI_MODEL") != self.model
+            or env.get("AI_RESPONSE_FORMAT", "json_schema") != self.response_format
+            or env.get("ALLOW_PAID_API", "false") != "false"
+            or env.get("AI_MAX_RETRIES", "0") != "0"
+            or env.get("AI_CLIPROXY_DIR")
+            or (transfer and env.get("ALLOW_CLOUD_EXPORT") != "true")
         ):
-            raise GatewayError(
-                "Live requests require the verified CLIProxyAPI route and AI_CLIPROXY_DIR"
-            )
+            raise GatewayError("Live requests require the verified Gateway route and AI_API_KEY")
 
     def live_transport(self) -> httpx2.BaseTransport:
-        self.verify_local()
+        self.verify_route()
         return httpx2.HTTPTransport(verify=True, trust_env=False, retries=0)
 
     def endpoint(self) -> httpx2.URL:
         if self.openai and (
-            self.local is not None
+            self.supervised
             or self.base_url != OPENAI_URL
             or self.model != MODEL
             or self.response_format != "json_schema"
@@ -276,7 +284,7 @@ class GatewayProvider:
                     raise GatewayError(
                         "OpenAI model missing or changed. Check delivery and billing."
                     )
-                if settings.local and result.reported_model != settings.model:
+                if settings.supervised and result.reported_model != settings.model:
                     raise GatewayError(
                         "CLIProxyAPI model missing or changed. Check delivery before continuing."
                     )

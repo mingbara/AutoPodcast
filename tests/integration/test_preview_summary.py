@@ -24,8 +24,7 @@ from autopodcast.codex.codex_usage import Execution, TokenCounts
 from autopodcast.episodes.episode import _workspace_lock, advance_episode, create_workspace
 from autopodcast.episodes.gateway_summary import PreviewGateway
 from autopodcast.preview_server import PreviewServer
-from autopodcast.providers.cliproxy import URL
-from autopodcast.providers.gateway import GatewaySettings
+from autopodcast.providers.gateway import URL, GatewaySettings
 from autopodcast.speech.asr import ASRSegment
 
 

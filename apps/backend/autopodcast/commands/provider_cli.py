@@ -13,7 +13,6 @@ import typer
 from autopodcast.commands import summary_cli as summary
 from autopodcast.episodes.episode import EpisodeError
 from autopodcast.providers.base import ProviderError
-from autopodcast.providers.cliproxy import MODEL, URL, LocalRoute
 from autopodcast.providers.gateway_usage import Format, Stage
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.summary import SummaryError
@@ -28,20 +27,17 @@ gateway_app = typer.Typer(no_args_is_help=True, help="Inspect the external Gatew
 
 def _settings(model: str | None = None) -> "GatewaySettings":
     try:
-        from autopodcast.providers.gateway import GatewaySettings
+        from autopodcast.providers.gateway import URL, GatewaySettings
     except ModuleNotFoundError:
         raise ProviderError("Install the gateway extra to validate settings") from None
     env = os.environ
-    local = None
-    if directory := env.get("AI_CLIPROXY_DIR"):
-        if env.get("AI_API_KEY"):
-            raise ProviderError("Unset AI_API_KEY when using AI_CLIPROXY_DIR")
-        local = LocalRoute.load(Path(directory))
-    url = env.get("AI_BASE_URL", URL if local else "")
-    alias = env.get("AI_MODEL", MODEL if local else "")
-    key = local.key if local else env.get("AI_API_KEY", "")
+    if env.get("AI_CLIPROXY_DIR"):
+        raise ProviderError("Unset obsolete AI_CLIPROXY_DIR and configure the external Gateway")
+    url = env.get("AI_BASE_URL", "")
+    alias = env.get("AI_MODEL", "")
+    key = env.get("AI_API_KEY", "")
     if not (url and alias and key):
-        raise ProviderError("Set AI_CLIPROXY_DIR or supply AI_BASE_URL, AI_MODEL and AI_API_KEY")
+        raise ProviderError("Supply AI_BASE_URL, AI_MODEL and AI_API_KEY")
     if model is not None and model != alias:
         raise ProviderError("Only the configured AI_MODEL is allowed")
     timeout = env.get("AI_TIMEOUT_SECONDS", "300")
@@ -56,12 +52,14 @@ def _settings(model: str | None = None) -> "GatewaySettings":
         raise ProviderError("Require AI_MAX_RETRIES=0 and ALLOW_PAID_API=false")
     if env.get("ALLOW_CLOUD_EXPORT", "false") not in ("true", "false"):
         raise ProviderError("Invalid ALLOW_CLOUD_EXPORT")
-    settings = GatewaySettings(url, key, alias, cast(Format, mode), int(timeout), local)
+    settings = GatewaySettings(
+        url, key, alias, cast(Format, mode), int(timeout), supervised=url == URL
+    )
     endpoint = settings.endpoint()
     if settings.api_key in settings.base_url or settings.api_key in str(endpoint):
         raise ProviderError("Invalid Gateway destination")
-    if local:
-        settings.verify_local()
+    if settings.supervised:
+        settings.verify_route()
     return settings
 
 
@@ -79,9 +77,9 @@ def status() -> None:
         _error(exc)
         return
     typer.echo(
-        "Local CLIProxyAPI settings verified"
-        if settings.local
-        else "Settings only. Live dispatch disabled without AI_CLIPROXY_DIR"
+        "Gateway client configuration verified locally"
+        if settings.supervised
+        else "Settings only. Live dispatch disabled for this endpoint"
     )
     typer.echo(
         f"Configured {settings.endpoint()} model={settings.model} format={settings.response_format}"
@@ -143,7 +141,7 @@ def _summary_settings(model: str | None = None) -> "GatewaySettings":
     settings = _settings(model)
     if os.getenv("ALLOW_CLOUD_EXPORT") != "true":
         raise ProviderError("Gateway summary requires ALLOW_CLOUD_EXPORT=true")
-    settings.verify_local()
+    settings.verify_route(transfer=True)
     return settings
 
 
@@ -324,7 +322,12 @@ def _run_openai(workspace: Path, task_token_budget: int, *, synthetic: bool = Fa
 
         from autopodcast.episodes.episode import episode_summary_target
         from autopodcast.episodes.gateway_summary import run_locked
-        from autopodcast.providers.gateway import OPENAI_OUTPUT_LIMIT, OPENAI_URL, GatewaySettings
+        from autopodcast.providers.gateway import (
+            MODEL,
+            OPENAI_OUTPUT_LIMIT,
+            OPENAI_URL,
+            GatewaySettings,
+        )
     except ModuleNotFoundError:
         _error(ProviderError("Install the gateway extra to use OpenAI"))
         return

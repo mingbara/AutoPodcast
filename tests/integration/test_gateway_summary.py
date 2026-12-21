@@ -30,8 +30,7 @@ from autopodcast.episodes.episode_preview import open_episode_preview
 from autopodcast.episodes.gateway_episode import EpisodeScope, run_episode
 from autopodcast.episodes.gateway_summary import GatewayApproval, run_gateway_next
 from autopodcast.episodes.summary_plan import supervised_plan
-from autopodcast.providers.cliproxy import MODEL, URL, policy
-from autopodcast.providers.gateway import Format, GatewayError, GatewaySettings
+from autopodcast.providers.gateway import MODEL, URL, Format, GatewayError, GatewaySettings
 from autopodcast.providers.gateway_usage import GatewayReceipt, Stage
 from autopodcast.speech.asr import ASRSegment
 from autopodcast.storage.artifacts import publish_new_file
@@ -503,7 +502,7 @@ def test_cli_local_status_and_live_gate(gateway_cli: CliRunner) -> None:
     assert SETTINGS.api_key not in status.output
     for command in ("test", "models"):
         result = gateway_cli.invoke(app, ["gateway", command])
-        assert result.exit_code == 1 and "AI_CLIPROXY_DIR" in result.output
+        assert result.exit_code == 1 and "verified Gateway" in result.output
 
 
 @pytest.mark.parametrize(
@@ -529,19 +528,10 @@ LOCAL_KEY = "a" * 64
 
 
 @pytest.fixture
-def local_cli(tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
-    directory = tmp_path / "local"
-    directory.mkdir(mode=0o700)
-    config = directory / "config.yaml"
-    config.write_text(json.dumps(policy(LOCAL_KEY), indent=2))
-    config.chmod(0o600)
-    (directory / "auth").mkdir(mode=0o700)
-    account = directory / "auth/codex-local.json"
-    account.write_text('{"type":"codex"}')
-    account.chmod(0o600)
-    for name in ["AI_BASE_URL", "AI_MODEL", "AI_API_KEY"]:
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("AI_CLIPROXY_DIR", str(directory))
+def local_cli(gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    monkeypatch.setenv("AI_MODEL", MODEL)
+    monkeypatch.setenv("AI_BASE_URL", URL)
+    monkeypatch.setenv("AI_API_KEY", LOCAL_KEY)
     return gateway_cli
 
 
@@ -550,7 +540,7 @@ def test_local_route_restrictions(local_cli: CliRunner, tmp_path: Path) -> None:
     for name, value in [
         ("AI_MODEL", "other"),
         ("AI_API_KEY", "second"),
-        ("AI_BASE_URL", "https://example.org/v1"),
+        ("AI_CLIPROXY_DIR", str(tmp_path)),
         ("AI_RESPONSE_FORMAT", "text"),
     ]:
         result = local_cli.invoke(app, ["gateway", "status"], env={name: value})
@@ -562,20 +552,26 @@ def test_local_route_restrictions(local_cli: CliRunner, tmp_path: Path) -> None:
     assert local_cli.invoke(app, args, env={"ALLOW_CLOUD_EXPORT": "false"}).exit_code == 1
 
 
-@pytest.mark.parametrize("rename", [True, False])
-def test_local_account_change_blocks_dispatch(
-    tmp_path: Path, local_cli: CliRunner, rename: bool
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("AI_API_KEY", "b" * 64),
+        ("AI_BASE_URL", "https://other.invalid/v1"),
+        ("AI_MODEL", "different"),
+        ("ALLOW_CLOUD_EXPORT", "false"),
+        ("ALLOW_PAID_API", "true"),
+        ("AI_MAX_RETRIES", "1"),
+        ("AI_RESPONSE_FORMAT", "text"),
+    ],
+)
+def test_external_config_change_blocks_dispatch(
+    tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
     workspace, task = _workspace(tmp_path)
     settings = provider_cli.preview_gateway().settings
 
-    def replace_account(_: GatewayApproval) -> bool:
-        root = tmp_path / "local/auth"
-        account = root / "codex-local.json"
-        if rename:
-            account.rename(root / "codex-other.json")
-        else:
-            account.write_text('{"type":"codex","account_id":"other"}')
+    def change_config(_: GatewayApproval) -> bool:
+        monkeypatch.setenv(name, value)
         return True
 
     with pytest.raises(GatewayError, match="verified"):
@@ -583,7 +579,7 @@ def test_local_account_change_blocks_dispatch(
             workspace,
             settings,
             httpx2.MockTransport(lambda _: pytest.fail()),
-            confirm=replace_account,
+            confirm=change_config,
         )
     assert not (task / "gateway-usage").exists()
 
@@ -812,6 +808,9 @@ def test_gateway_compatibility_live(
     ) or not (sys.stdin.isatty() and sys.stdout.isatty()):
         pytest.fail("Require all live flags and a private interactive terminal with pytest -s")
     service, version, upstream, settings = _live_route()
+    settings.verify_route(transfer=True)
+    if version != "v8.1.31" or upstream != MODEL:
+        pytest.fail("Unverified route")
     with httpx2.HTTPTransport(verify=True, trust_env=False, retries=0) as transport:
         _compatibility(
             tmp_path,
@@ -1112,7 +1111,7 @@ def test_episode_run_cli(
     assert calls == chunks
 
 
-@pytest.mark.parametrize("failure", ["timeout", "invalid", "account"])
+@pytest.mark.parametrize("failure", ["timeout", "invalid", "key"])
 def test_episode_run_stops(
     tmp_path: Path, local_cli: CliRunner, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -1124,10 +1123,8 @@ def test_episode_run_stops(
         calls.append(request.method)
         if failure == "timeout":
             raise httpx2.ReadTimeout("synthetic")
-        if failure == "account":
-            (tmp_path / "local/auth/codex-local.json").write_text(
-                '{"type":"codex","account_id":"other"}'
-            )
+        if failure == "key":
+            monkeypatch.setenv("AI_API_KEY", "b" * 64)
         return _response(_reply(task, "c001", invalid=failure == "invalid"), MODEL)
 
     monkeypatch.setattr(httpx2, "HTTPTransport", lambda **_: httpx2.MockTransport(send))
@@ -1135,7 +1132,7 @@ def test_episode_run_stops(
     result = local_cli.invoke(app, args, input="y\ny\ny\n")
     assert result.exit_code == 1 and calls == ["POST"]
     assert not (task / "validated.json").exists()
-    if failure != "account":
+    if failure != "key":
         blocked = local_cli.invoke(app, args, input="y\n")
         assert blocked.exit_code == 1 and "review_" in blocked.output
         assert calls == ["POST"]

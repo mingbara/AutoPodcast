@@ -40,22 +40,16 @@ Open the printed private URL. Choose **分段測試** and select **Gateway（離
 
 ### Local CLIProxyAPI
 
-This optional Linux development service uses its own [Compose project](infrastructure/cliproxy.compose.yml) and the [upstream CLIProxyAPI image](https://github.com/router-for-me/CLIProxyAPI/blob/main/docker-compose.yml) pinned by digest. It publishes only `127.0.0.1:8317`. After the normal Python development setup, run the following from the checkout with access to the default Docker daemon.
+CLIProxyAPI runs in a separate project. AutoPodcast never starts Docker, manages an account or reads OAuth files. For the local setup, check out the standalone `ai_gateway` project beside this repository. The following commands assume its launcher is available at `../ai_gateway/gateway`. An operator can also provide the client key privately without installing the launcher here.
 
 ```sh
-.venv/bin/python infrastructure/cliproxy.py up
-.venv/bin/python infrastructure/cliproxy.py check
+../ai_gateway/gateway up
+# First login only, skip if the account is already set up
+../ai_gateway/gateway login
+../ai_gateway/gateway check
 ```
 
-To authorize this container to access your Codex account, start a device login in your own private terminal. Skip this step if already signed in.
-
-```sh
-.venv/bin/python infrastructure/cliproxy.py login
-```
-
-Keep that command running while you open the displayed OpenAI URL and enter its fresh code. Wait for completion, then repeat `check`. Never send the code or credentials to anyone. The check expects 401 for missing and invalid client keys and 200 for the generated key. A nonempty model list confirms discovery only. No inference occurs during the check.
-
-The [wrapper](infrastructure/cliproxy.py) stores the random client key and dedicated OAuth state under the ignored `.cliproxyapi/` directory. Keep these files private and unchanged. Use `.venv/bin/python infrastructure/cliproxy.py down` to stop the service. This retains the account files. Revoke account authorization separately to withdraw access. See [G6 acceptance](dev_docs/VERIFICATION.md#gateway-acceptance) before testing inference.
+Use your own browser for device login. Check for 401/401/200 and a nonempty model list. Use `../ai_gateway/gateway down` to stop the service for **all** clients. Keep configuration and account state in the service project. For a legacy installation, stop clients and the old Compose project first. Move the complete private `.cliproxyapi` directory to the new project before initialization, never over existing state. Validate it with `../ai_gateway/gateway validate`. Do not copy it into client repositories.
 
 ### Use CLIProxyAPI for summaries
 
@@ -65,11 +59,15 @@ For an English source saying `Rain starts at noon.`, a Gateway reply can include
 
 From the project root in the development shell, complete [local setup](#local-cliproxyapi) and confirm the pinned v8.1.31 service is running. Use a trusted machine. Verify the [upstream controls](dev_docs/PRIVATE_DEPLOYMENT.md#external-ai-gateway), account, data policy and included usage before sending. The [synthetic results](dev_docs/VERIFICATION.md#cliproxyapi-synthetic-results) apply only to the tested account and time windows.
 
-Run these commands in a fresh shell without other AI settings. The backend reads the generated client key from the private directory. Leave `AI_API_KEY` unset. The local defaults are `http://127.0.0.1:8317/v1`, `gpt-6-luna` and `json_schema`. Conflicting overrides stop the command.
+Use a private shell with tracing disabled. Capture only the Gateway client key. Do not print it, put it in frontend settings or commit it. Stop on any error. If the operator already provided AI_API_KEY, skip the key capture line. The supervised route still requires the pinned endpoint, model and JSON Schema.
 
 ```sh
 uv sync --locked --inexact --extra gateway
-export AI_CLIPROXY_DIR="$PWD/.cliproxyapi"
+unset AI_CLIPROXY_DIR
+export AI_BASE_URL=http://127.0.0.1:8317/v1
+export AI_MODEL=gpt-6-luna AI_RESPONSE_FORMAT=json_schema
+export ALLOW_PAID_API=false AI_MAX_RETRIES=0
+AI_API_KEY="$(../ai_gateway/gateway client-key)" && export AI_API_KEY
 .venv/bin/podcast-ai gateway status
 .venv/bin/podcast-ai gateway models
 ```
@@ -119,7 +117,7 @@ For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` wi
 ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai summary run-direct --provider gateway --workspace ./data/example
 ```
 
-**Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. If the OAuth file changes, including a token refresh, check the account and restart the preview before approving again. To disable, stop the preview, unset `AI_CLIPROXY_DIR` and `ALLOW_CLOUD_EXPORT`, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
+**Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. Before a key, account or deployment change, stop all clients and verify the new route with the operator. Restart the preview with fresh settings. AutoPodcast cannot observe upstream OAuth changes. To disable, stop the preview, unset `AI_API_KEY` and `ALLOW_CLOUD_EXPORT`, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
 
 ### Direct OpenAI API (experimental, paid CLI)
 

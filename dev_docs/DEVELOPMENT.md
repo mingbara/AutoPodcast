@@ -25,17 +25,17 @@ G4 reads the process environment only for the new commands. Keep optional HTTP i
 
 G5 injects a `PreviewGateway` backed by an HTTPX2 MockTransport into the [synthetic preview](../tests/e2e/react-gateway-fixture.py). The existing `enabled` field continues to describe Codex. A separate `gateway_model` advertises the allowed alias to React. Keep secrets, transport selection and URL configuration in Python. Preserve the separate billing assertions, shared one-use permit and exclusive worker, including when two providers are available. Gateway receipt display and recovery work without importing HTTPX2. Removing the injected route leaves offline reads intact.
 
-G6 uses an optional [isolated Compose project](../infrastructure/cliproxy.compose.yml) for CLIProxyAPI. Keep the PostgreSQL project unchanged. The wrapper runs with the host UID and GID, keeps the config read-only in the container and mounts a dedicated OAuth directory. Run `uv run --locked --offline mypy infrastructure/cliproxy.py` and `uv run --locked --offline pyright infrastructure/cliproxy.py` in addition to the default checks for wrapper changes. [Offline wrapper tests](../tests/integration/test_cliproxy.py) substitute a Docker executable. The two live pytest cases require an interactive terminal and the [G6 controls](VERIFICATION.md#gateway-acceptance).
+G6 targets the [external CLIProxyAPI service](../README.md#local-cliproxyapi). The standalone ai_gateway project owns Docker, configuration, OAuth and service tests. Keep AutoPodcast responsible for the HTTP client and separately authorized synthetic compatibility tests.
 
 Gateway prompts and the selection schema are derived in memory for each approved request. Keep issued manual and Codex package bytes stable. Expand the selected IDs against the verified local transcript before publication. Retain verbatim legacy validation during recovery. The v1 preview adds a nullable `translation` field to entries. Keep the source and AI translation separate in all readers and the note exporter.
 
-[Plan D](AI_GATEWAY.md#方案-d-整集流程) reuses the workspace lock, one-request runner and receipts. Keep `gateway progress` independent of HTTP settings. Use injected transports for episode tests. The simulation callback requires a mock transport without local account configuration. The foreground CLI defaults to the existing per-transfer prompt and verified route. Changes to cloud approval scope need a separate decision and live acceptance.
+[Plan D](AI_GATEWAY.md#方案-d-整集流程) reuses the workspace lock, one-request runner and receipts. Keep `gateway progress` independent of HTTP settings. Use injected transports for episode tests. The simulation callback requires a mock transport without a supervised route. The foreground CLI defaults to the existing per-transfer prompt and verified route. Changes to cloud approval scope need a separate decision and live acceptance.
 
 [D5](AI_GATEWAY.md#d5-單集授權) uses the same locked runner for explicit CLI and React episode grants. The optional `whole_episode` flag must match on both prepare and send. The server owns the scope. Browser status projects a fresh run ID and counts while active. A same-origin `stop-summary` POST with that ID signals only that run. Browser navigation never grants or revokes authorization. Keep the single-step defaults and ensure the optional HTTP dependency remains lazily imported.
 
 D4 adds a test-only combined confirmation for three specific requests on a generated rainfall task. It exercises the foreground runner under the workspace lock. The [acceptance procedure](VERIFICATION.md#plan-d-episode-workflow) requires explicit operator approval. The application exposes no reusable episode grant. The local summary status can include `gateway_totals` with decimal strings for available counts, `null` without receipts or an unavailable state for damaged history.
 
-G7 enables [supervised CLIProxyAPI](../README.md#use-cliproxyapi-for-summaries) for new installations. Use the shared read-only policy and account checks in the Docker wrapper and backend. Recheck the private configuration and credential fingerprint after confirmation. Require explicit cloud mode on both preview and send. A stale simulation client cannot authorize cloud traffic. Keep synthetic browser runs on injected transports even when exercising cloud labels. A missing or changed reported model stops automatic import and leaves an unresolved attempt.
+G7 enables [supervised CLIProxyAPI](../README.md#use-cliproxyapi-for-summaries). Recheck the client key, route, model, format, cloud, payment and retry settings after approval. Account checks belong to the operator. Test both cloud and simulation labels with injected transports. Stop on reported model mismatch.
 
 ### Hybrid storage sequence
 
@@ -106,7 +106,7 @@ Use typed settings validated once at startup. Precedence: CLI overrides environm
 
 | Setting | Development baseline |
 |---|---|
-| `AI_CLIPROXY_DIR` | Unset by default. Absolute private directory generated by the CLIProxyAPI wrapper. Supplying a separate key or changing the approved URL, model or format blocks dispatch. |
+| `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` | Private backend settings for the pinned external service. Never read its OAuth state. Reject legacy directory settings. |
 | `SUMMARY_PROVIDER` | The three `summary run-*` commands require `gateway`, `codex` or `manual` via the environment or `--provider`. No process or network request on selection. |
 | `ALLOW_CLOUD_EXPORT`, `ALLOW_PAID_API` | Both `false`. Require explicit scoped consent for an episode or feed before any transcript transfer. Paid API is independently gated and never an automatic fallback. |
 | `ASR_DEVICE`, `ASR_COMPUTE_TYPE`, `ASR_MODEL` | Start `cpu`, `int8`; record the selected model from Phase 0 (`large-v3` is a spec example, not a speed guarantee). |

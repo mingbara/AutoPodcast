@@ -362,7 +362,7 @@ C2 已提供 [`episode publication-preview`](../README.md#offline-publication-pr
 
 非同步建立任務回 202 + job_id，驗證錯誤 422，重複工作 409 或回既有 ID。所有路由需認證及所有權檢查（即使個人部署）。
 
-G4 已提供 [CLI 指令與設定](AI_GATEWAY.md)。以下指令可檢查本機設定及指定摘要階段。使用前依[操作指南](../README.md#use-cliproxyapi-for-summaries)設定 AI_CLIPROXY_DIR，摘要另需 ALLOW_CLOUD_EXPORT=true。
+G4 已提供 [CLI 指令與設定](AI_GATEWAY.md)。以下指令可檢查本機設定及指定摘要階段。使用前依[操作指南](../README.md#use-cliproxyapi-for-summaries)設定 AI_BASE_URL、AI_MODEL 及 AI_API_KEY。獨立的 ai_gateway 專案負責部署與登入，摘要另需 ALLOW_CLOUD_EXPORT=true。
 
 ```bash
 podcast-ai gateway status

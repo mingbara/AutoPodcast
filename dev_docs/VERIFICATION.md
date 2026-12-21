@@ -77,7 +77,7 @@ All live `quotes` arrays were empty. A separate offline replay injected five sel
 
 Use [setup and rollback](../README.md#use-cliproxyapi-for-summaries) in clean non-editable installs with and without the Gateway extra. Open a synthetic inbox created by the previous release. Check that the current React bundle works with explicit Gateway opt-in, then restart without Gateway and reopen using the prior build. Compare workspace file contents. The offline suite must still reject pending attempts across providers, preserve old receipts and support manual repair.
 
-Inject a mock at the HTTP transport for the operational CLI and preview. Reject alternate paths, credentials, models and formats, stale simulation approvals, changed account files and mismatched reported models. Run the G5 browser check again with `--cloud-labels` appended to both the fixture and driver commands using a fresh directory. The fixture-only alias `fixture-cloud-only` exercises real consent wording with in-memory responses. Never point a browser driver at an operator session. Check the shared Docker wrapper and the base install without HTTP dependencies. A model-list GET is a separate diagnostic and grants no inference permission.
+Inject a mock at the HTTP transport for the operational CLI and preview. Reject alternate paths, credentials, models and formats, stale simulation approvals, changed client settings and mismatched reported models. Run the G5 browser check again with `--cloud-labels` appended to both the fixture and driver commands using a fresh directory. The fixture-only alias `fixture-cloud-only` exercises real consent wording with in-memory responses. Never point a browser driver at an operator session. Check the independent Gateway service and the base install without HTTP dependencies. A model-list GET is a separate diagnostic and grants no inference permission.
 
 ### Checking G6 charges
 
@@ -89,11 +89,13 @@ Keep token counts, purchased credits consumed and new charges separate. A zero c
 
 Use a private development shell with FFmpeg and the locked test dependencies. Complete [local setup](../README.md#local-cliproxyapi) first. Check the account and deployment controls privately. The local wrapper expects the original generated policy, a single active Codex credential, optionally its empty lock file, and a listed alias. Credentials persist across restarts. If any precondition is unclear, stop. The checks cannot establish the actual upstream account or pricing.
 
-Only after the operator approves the route and intended transfers, set `AI_MODEL` to the approved listed alias, `G6_UPSTREAM` to the verified upstream model ID, `AI_RESPONSE_FORMAT` to the approved format, `ALLOW_CLOUD_EXPORT=true`, `ALLOW_PAID_API=false` and `AI_MAX_RETRIES=0` in that shell. Run one of the following commands. The wrapper supplies the local URL, client credential, service and version privately to pytest.
+Use the [client environment](../README.md#use-cliproxyapi-for-summaries) in a private shell. Only after operator approval set the following values and run the single authorized case.
 
 ```sh
-.venv/bin/python infrastructure/cliproxy.py verify-direct
-.venv/bin/python infrastructure/cliproxy.py verify-map-reduce
+export G6_SERVICE=CLIProxyAPI G6_VERSION=v8.1.31 G6_UPSTREAM=gpt-6-luna
+export ALLOW_CLOUD_EXPORT=true
+.venv/bin/python -m pytest -qs --tb=short --run-live --cloud-consent --force-enable-socket 'tests/integration/test_gateway_summary.py::test_gateway_compatibility_live[direct]'
+.venv/bin/python -m pytest -qs --tb=short --run-live --cloud-consent --force-enable-socket 'tests/integration/test_gateway_summary.py::test_gateway_compatibility_live[map-reduce]'
 ```
 
 Each command selects a single [live test case](../tests/integration/test_gateway_summary.py). Direct uses two synthetic rainfall observations. Map/reduce uses 90 daily readings each for two invented stations. Review the destination, stage, model, format, size and request digest before typing each displayed confirmation. Press Enter to stop. No approval is reused. Verify actual upstream behavior privately even if the response reports the requested alias. A rejected reply, timeout, unexpected or missing model stops the run. Inspect private pytest temporary artifacts before authorizing any fresh run. Starting over creates a new synthetic workspace and could repeat an earlier transfer.
@@ -148,7 +150,7 @@ Live qualification is blocked until a maintainer separately approves a synthetic
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
 - D2. Exercise one simulated approval for Direct or ordered Map and Reduce. Reject live transports and local credentials for this mode. Verify cancellation, changed map bytes, interruption after a checkpoint, fresh consent on resume, unknown delivery and no replay after completion.
-- D3. Exercise `gateway run-episode` with an injected transport and the verified local settings fixture. Check terminal and cloud opt-in, one approval per POST, cancellation and resume, account changes, invalid responses, timeouts, redacted output, final usage and no dispatch for a completed task.
+- D3. Exercise `gateway run-episode` with an injected transport and the verified local settings fixture. Check terminal and cloud opt-in, one approval per POST, cancellation and resume, client key changes, invalid responses, timeouts, redacted output, final usage and no dispatch for a completed task.
 - D4. In the installed React wheel, test exact decimal episode totals, unknown counts, narrow reflow, cancellation with focus restoration, retained checkpoints and one confirmation per simulated send. The combined live check below applies only to the synthetic fixture.
 
 - D5. Test explicit CLI episode consent, Ctrl+C after dispatch, the original per-step mode, approval mismatch, stale stop IDs, cancellation and fresh approval after a saved map. Run the G5 browser fixture with `--episode` in a fresh directory. Pass `--episode` and that directory to the browser driver after the URL. Repeat in a new directory with `--cloud-labels` on both commands. Both runs use fake transport. Check narrow reflow, keyboard confirmation, stop, resume and exactly three receipts.
@@ -159,13 +161,13 @@ Live qualification is blocked until a maintainer separately approves a synthetic
 Obtain new permission for exactly Map c001, Map c002 and Reduce, once each under one confirmation. Review the [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway), pinned container and active account. Check retention, rights, logging, no paid use, no retries, no rotation and no fallback. The fixture generates two 90-day rainfall series and sends task metadata, prompt and schema. Reduce includes validated maps and their evidence. No external input is accepted. Use the locked development environment and a private terminal.
 
 ```sh
-.venv/bin/python infrastructure/cliproxy.py check
-AI_CLIPROXY_DIR="$PWD/.cliproxyapi" ALLOW_CLOUD_EXPORT=true \
+../ai_gateway/gateway check
+ALLOW_CLOUD_EXPORT=true \
   .venv/bin/python -m pytest -qs --tb=short --run-live --cloud-consent \
   --force-enable-socket tests/integration/test_gateway_summary.py::test_d4_rainfall_live
 ```
 
-Leave `AI_API_KEY` unset. Verify CLIProxyAPI v8.1.31, Codex gpt-6-luna and JSON Schema. Press Enter to stop or type the displayed task-specific challenge after verifying all three scopes. The runner stops at the first failure. Reconcile receipts before considering any fresh authorization. Never rerun automatically. Check account billing independently.
+Load the [client environment](../README.md#use-cliproxyapi-for-summaries) before running the commands. Verify CLIProxyAPI v8.1.31, Codex gpt-6-luna and JSON Schema. Press Enter to stop or type the displayed task-specific challenge after verifying all three scopes. The runner stops at the first failure. Reconcile receipts before considering any fresh authorization. Never rerun automatically. Check account billing independently.
 
 On 2026-12-20 around 00:43–00:45 in Brisbane, a single authorized run passed. The maps used 3,343 and 3,103 tokens and Reduce used 5,706. All three receipts matched their request hashes and model. Citations, coverage and local Markdown export passed. No monetary amount was reported. The operator subsequently confirmed no paid usage for this D4 window.
 

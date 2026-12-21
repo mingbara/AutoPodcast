@@ -8,7 +8,7 @@
 
 Before a G6 test or [supervised workspace request](../README.md#use-cliproxyapi-for-summaries), record the approved endpoint, version, model alias, actual upstream, account permissions, retention, logging, cost policy and allowed egress privately. Verify TLS for remote access. Check the route for automatic retries, credential rotation and fallback to other models or paid services. A single client request can cause several upstream calls. Stop if routing or billing is uncertain. Recheck after any route change.
 
-For the local route, keep port 8317 on trusted loopback and use only the pinned Compose service. The client checks private files and the reported model. It cannot attest the process listening on the port or its actual upstream. Recheck the container and account after changes. An OAuth file refresh invalidates an open preview session for Gateway sends. Stop and restart the preview before authorizing another request.
+For the local route, keep port 8317 on trusted loopback. The separate ai_gateway project checks its own policy and single account. The client verifies its settings and the reported model. It cannot attest the listening process, changes to the account or upstream billing. Stop all clients before changing deployments, accounts or keys. Rotate the client key on account replacement and restart clients after verification. Protect inherited environment variables and never expose credentials to a browser.
 
 A successful storage drill grants no inference permission. To withdraw Gateway access, disable the route, revoke its credential and reconcile unresolved requests before any further send.
 
