@@ -21,11 +21,11 @@ G2 exposes httpx2 through the optional `gateway` extra independently of the data
 
 G3 runs one selected stage through `run_gateway_next` under the episode lock. Keep Gateway HTTP imports out of offline planning and manual recovery. A private start receipt precedes dispatch. Retain bounded candidate replies before importing through the existing validators. Use the existing offline export path after completion. G4 exposes the planner through explicit CLI stage selection. G5 reuses the locked execution path in the local preview.
 
-G4 reads the process environment only for the new commands. Keep optional HTTP imports lazy. Inject mock transports in tests and leave real requests disabled through G5. The optional model-list GET shares bounded response handling with summaries. Never require a model-list probe before summarizing. For non-editable install checks add `--reinstall-package autopodcast` to rebuild the local project when uv has cached an older wheel.
+Gateway commands read an allowlist from the current directory’s private .env via python-dotenv. Process values take precedence. Keep SUMMARY_PROVIDER and the paid API configuration process-only. Keep optional HTTP imports lazy. Inject mock transports in tests and leave real requests disabled through G5. The optional model-list GET shares bounded response handling with summaries. Never require a model-list probe before summarizing. For non-editable install checks add `--reinstall-package autopodcast` to rebuild the local project when uv has cached an older wheel.
 
 G5 injects a `PreviewGateway` backed by an HTTPX2 MockTransport into the [synthetic preview](../tests/e2e/react-gateway-fixture.py). The existing `enabled` field continues to describe Codex. A separate `gateway_model` advertises the allowed alias to React. Keep secrets, transport selection and URL configuration in Python. Preserve the separate billing assertions, shared one-use permit and exclusive worker, including when two providers are available. Gateway receipt display and recovery work without importing HTTPX2. Removing the injected route leaves offline reads intact.
 
-G6 targets the [external CLIProxyAPI service](../README.md#local-cliproxyapi). The standalone ai_gateway project owns Docker, configuration, OAuth and service tests. Keep AutoPodcast responsible for the HTTP client and separately authorized synthetic compatibility tests.
+G6 targets the [external CLIProxyAPI service](../README.md#local-cliproxyapi). The independent ai_gateway project runs plain Docker Compose and owns configuration and OAuth. Keep AutoPodcast responsible for the HTTP client and separately authorized synthetic compatibility tests.
 
 Gateway prompts and the selection schema are derived in memory for each approved request. Keep issued manual and Codex package bytes stable. Expand the selected IDs against the verified local transcript before publication. Retain verbatim legacy validation during recovery. The v1 preview adds a nullable `translation` field to entries. Keep the source and AI translation separate in all readers and the note exporter.
 
@@ -102,7 +102,7 @@ Initial dependency provisioning may require the network. The shared `make check`
 
 ## Configuration boundaries
 
-Use typed settings validated once at startup. Precedence: CLI overrides environment, which overrides documented non-secret defaults. Reject invalid limits or unsupported provider/device combinations before starting work. Selecting a provider or passing a CLI override is **not** proof of cloud consent. Provide disposable local paths in `.env.example`; production mounts are not workstation prerequisites.
+Use typed settings validated once at startup. CLI options override process values, which override Gateway .env values and then defaults. Reject invalid limits or unsupported provider/device combinations before starting work. Selecting a provider or passing a CLI override is **not** proof of cloud consent. Provide disposable local paths in `.env.example`; production mounts are not workstation prerequisites.
 
 | Setting | Development baseline |
 |---|---|

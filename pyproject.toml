@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gateway = ["httpx2>=2.0.0,<3"]
+gateway = ["httpx2>=2.0.0,<3", "python-dotenv>=1.1,<2"]
 asr = ["faster-whisper>=1.1,<2"]
 sherpa = [
     "numpy>=2,<3",
@@ -37,6 +37,7 @@ services = [
     "psycopg[binary]>=3.2,<4",
 ]
 dev = [
+    "python-dotenv>=1.1,<2",
     {include-group = "database"},
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",

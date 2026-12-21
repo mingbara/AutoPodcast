@@ -62,6 +62,7 @@ asr = [
 ]
 gateway = [
     { name = "httpx2" },
+    { name = "python-dotenv" },
 ]
 sherpa = [
     { name = "numpy" },
@@ -86,6 +87,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-socket" },
+    { name = "python-dotenv" },
     { name = "ruff" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
@@ -106,6 +108,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'sherpa'", specifier = ">=2,<3" },
     { name = "pyarrow", marker = "extra == 'test-data'", specifier = ">=19,<27" },
     { name = "pydantic", specifier = ">=2.10,<3" },
+    { name = "python-dotenv", marker = "extra == 'gateway'", specifier = ">=1.1,<2" },
     { name = "sherpa-onnx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'sherpa'", specifier = "==1.13.8" },
     { name = "typer", specifier = ">=0.15,<1" },
 ]
@@ -126,6 +129,7 @@ dev = [
     { name = "mypy", specifier = ">=1.15,<2" },
     { name = "pytest", specifier = ">=8.3,<10" },
     { name = "pytest-socket", specifier = ">=0.7,<1" },
+    { name = "python-dotenv", specifier = ">=1.1,<2" },
     { name = "ruff", specifier = ">=0.11,<1" },
     { name = "sqlalchemy", specifier = ">=2.0,<2.1" },
     { name = "uvicorn", specifier = ">=0.56.0" },
@@ -703,6 +707,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ba/ce/4ef7b049852c95a8727b4a7e6496f762df1ac0b47bc0320d10293f5e95ec/pytest_socket-0.8.1.tar.gz", hash = "sha256:2f57787914ad2e1308d09ce141b95c3e55741fbb4fb7b7556593a6b063e0c9c7", size = 17313, upload-time = "2026-08-19T15:16:25.653Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/87/ef/ab507f117b3d19b54e3c9c632a99c28c3b284562ec6e02e274581d530d92/pytest_socket-0.8.1-py3-none-any.whl", hash = "sha256:f9846bed1dcd96eed459e5e14795bbaf96715cf4e827891fe70773817ecb8ed4", size = 8751, upload-time = "2026-08-19T15:16:24.426Z" },
+]
+
+[[package]]
+name = "python-dotenv"
+version = "1.2.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824, upload-time = "2026-10-01T05:36:10Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266, upload-time = "2026-10-01T05:36:08.633Z" },
 ]
 
 [[package]]

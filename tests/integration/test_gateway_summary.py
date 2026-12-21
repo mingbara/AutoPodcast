@@ -479,7 +479,8 @@ def test_model_names_cannot_copy_gateway_key_into_receipts(tmp_path: Path) -> No
 
 
 @pytest.fixture
-def gateway_cli(monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+def gateway_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CliRunner:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("AI_CLIPROXY_DIR", raising=False)
     for key, value in {
         "SUMMARY_PROVIDER": "gateway",
@@ -535,11 +536,46 @@ def local_cli(gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> CliRun
     return gateway_cli
 
 
+def test_dotenv_gateway(
+    tmp_path: Path, gateway_cli: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("AI_BASE_URL", "AI_MODEL", "AI_API_KEY", "ALLOW_CLOUD_EXPORT"):
+        monkeypatch.delenv(key)
+    path = tmp_path / ".env"
+    key = "local-demo_key.${fixture}"
+    values = f'AI_BASE_URL={URL}\nAI_MODEL={MODEL}\nAI_API_KEY="{key}"\n'
+    path.write_text(values)
+    report = gateway_cli.invoke(app, ["gateway", "status"])
+    assert report.exit_code == 0 and key not in report.output
+    with pytest.raises(GatewayError):
+        provider_cli.preview_gateway()
+    path.write_text(values + "ALLOW_CLOUD_EXPORT=true\nOPENAI_API_KEY=ignored\n")
+    original = os.getenv("OPENAI_API_KEY")
+    settings = provider_cli.preview_gateway().settings
+    assert settings.api_key == key and "AI_API_KEY" not in os.environ
+    assert os.getenv("OPENAI_API_KEY") == original
+    monkeypatch.setenv("AI_API_KEY", "shell-precedence")
+    assert provider_cli._settings().api_key == "shell-precedence"
+    monkeypatch.delenv("AI_API_KEY")
+    path.write_text(values.replace(key, "changed") + "ALLOW_CLOUD_EXPORT=true\n")
+    with pytest.raises(GatewayError):
+        settings.verify_route(transfer=True)
+    path.write_text(values + "ALLOW_PAID_API=true\n")
+    monkeypatch.delenv("ALLOW_PAID_API")
+    assert gateway_cli.invoke(app, ["gateway", "status"]).exit_code == 1
+
+
+def test_dotenv_refuses_symlink(tmp_path: Path, gateway_cli: CliRunner) -> None:
+    (tmp_path / ".env").symlink_to(tmp_path / "secret")
+    result = gateway_cli.invoke(app, ["gateway", "status"])
+    assert result.exit_code == 1 and "Cannot read Gateway .env" in result.output
+
+
 def test_local_route_restrictions(local_cli: CliRunner, tmp_path: Path) -> None:
     assert local_cli.invoke(app, ["gateway", "status"]).exit_code == 0
     for name, value in [
         ("AI_MODEL", "other"),
-        ("AI_API_KEY", "second"),
+        ("AI_API_KEY", "illegal key"),
         ("AI_CLIPROXY_DIR", str(tmp_path)),
         ("AI_RESPONSE_FORMAT", "text"),
     ]:

@@ -87,21 +87,21 @@ CLIProxyAPI v8.1.31 搭配 gpt-6-luna 與 json_schema 的四次合成測試共�
 
 ## 設定契約
 
-[設定範本](../.env.example) 需由後端透過程序環境變數提供，CLI 不會自動載入 dotenv。以下為已驗證組合。範本的 AI_API_KEY 留空，啟動時由私有環境提供用戶端金鑰。
+[設定範本](../.env.example) 的 Gateway 設定可放在目前工作目錄的私有 .env。程序環境變數優先，不展開變數或修改程序環境。SUMMARY_PROVIDER 與直連 OPENAI_API_KEY 仍只讀程序環境。服務端直接使用 Docker Compose 管理。
 
 ```dotenv
-SUMMARY_PROVIDER=gateway
 AI_BASE_URL=http://127.0.0.1:8317/v1
 AI_API_KEY=
 AI_MODEL=gpt-6-luna
 AI_TIMEOUT_SECONDS=300
 AI_MAX_RETRIES=0
 AI_RESPONSE_FORMAT=json_schema
+# Set true to allow the supervised preview. Each transfer still requires approval.
 ALLOW_CLOUD_EXPORT=false
 ALLOW_PAID_API=false
 ```
 
-- 日常連線限已驗證的本機 CLIProxyAPI。URL、64 位小寫十六進位用戶端金鑰及模型由後端環境提供。舊版 AI_CLIPROXY_DIR 必須移除。其他格式與 HTTPS 保留通用介面測試。
+- 日常連線限已驗證的本機 CLIProxyAPI。URL、用戶端金鑰及模型由後端設定提供。金鑰遵循 HTTP 用戶端的可列印 ASCII 規則，無固定長度或十六進位要求。舊版 AI_CLIPROXY_DIR 必須移除。其他格式與 HTTPS 保留通用介面測試。
 - 只允許後端配置的目的地與模型。遠端要求 HTTPS 並驗證憑證，HTTP 限 loopback。拒絕 URL 內嵌憑證、查詢參數、片段及重新導向。瀏覽器不能指定任意 URL 或取得金鑰。
 - 由後端私密設定提供 Gateway 金鑰。範本留空。缺少必要設定或指定不支援的格式時，在發送前停止。第一版重試次數固定為零。
 - 雲端傳輸、付費及[私人儲存發布](PUBLICATION.md)各自授權。設定值、登入成功或選擇模型均不能取代單次確認。即使使用 loopback，上游仍可能在雲端。無法確認上游、計費或資料政策時停止。

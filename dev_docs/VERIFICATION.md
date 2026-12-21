@@ -87,7 +87,7 @@ Keep token counts, purchased credits consumed and new charges separate. A zero c
 
 ### Running a G6 case
 
-Use a private development shell with FFmpeg and the locked test dependencies. Complete [local setup](../README.md#local-cliproxyapi) first. Check the account and deployment controls privately. The local wrapper expects the original generated policy, a single active Codex credential, optionally its empty lock file, and a listed alias. Credentials persist across restarts. If any precondition is unclear, stop. The checks cannot establish the actual upstream account or pricing.
+Use a private development shell with FFmpeg and the locked test dependencies. Complete [local setup](../README.md#local-cliproxyapi) first. Check the account and deployment controls privately. Verify the native Compose configuration, a single active Codex account and a listed alias manually. Check private .env loading, literal values, shell precedence, key changes and refusal without cloud opt-in offline. Credentials persist across restarts. If any precondition is unclear, stop. The checks cannot establish the actual upstream account or pricing.
 
 Use the [client environment](../README.md#use-cliproxyapi-for-summaries) in a private shell. Only after operator approval set the following values and run the single authorized case.
 
@@ -161,7 +161,7 @@ Live qualification is blocked until a maintainer separately approves a synthetic
 Obtain new permission for exactly Map c001, Map c002 and Reduce, once each under one confirmation. Review the [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway), pinned container and active account. Check retention, rights, logging, no paid use, no retries, no rotation and no fallback. The fixture generates two 90-day rainfall series and sends task metadata, prompt and schema. Reduce includes validated maps and their evidence. No external input is accepted. Use the locked development environment and a private terminal.
 
 ```sh
-../ai_gateway/gateway check
+.venv/bin/podcast-ai gateway models
 ALLOW_CLOUD_EXPORT=true \
   .venv/bin/python -m pytest -qs --tb=short --run-live --cloud-consent \
   --force-enable-socket tests/integration/test_gateway_summary.py::test_d4_rainfall_live

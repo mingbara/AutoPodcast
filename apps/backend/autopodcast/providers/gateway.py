@@ -7,17 +7,20 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from hashlib import sha256
+from io import StringIO
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Literal
 
 import httpx2
+from dotenv import dotenv_values
 from pydantic import BaseModel, Field, RootModel
 
 from autopodcast.providers.base import ProviderError, SummaryResponse
 from autopodcast.providers.gateway_usage import MODEL_PATTERN
 from autopodcast.providers.gateway_usage import Format as Format
 from autopodcast.providers.gateway_usage import GatewayUsage as GatewayUsage
-from autopodcast.storage.json_input import JSONInputError, parse_json
+from autopodcast.storage.json_input import JSONInputError, parse_json, read_bounded
 
 URL = "http://127.0.0.1:8317/v1"
 MODEL = "gpt-6-luna"
@@ -30,6 +33,33 @@ _CONTENT_LIMIT = 512 * 1024
 
 class GatewayError(ProviderError):
     """Safe for display. Never include HTTP bodies or exception text."""
+
+
+def gateway_environment() -> dict[str, str]:
+    """Read only the current directory. Never export secrets into the process."""
+    names = (
+        "AI_BASE_URL",
+        "AI_MODEL",
+        "AI_API_KEY",
+        "AI_RESPONSE_FORMAT",
+        "AI_TIMEOUT_SECONDS",
+        "AI_MAX_RETRIES",
+        "ALLOW_CLOUD_EXPORT",
+        "ALLOW_PAID_API",
+        "AI_CLIPROXY_DIR",
+    )
+    try:
+        raw = read_bounded(Path(".env"), 64 * 1024)
+        values = dotenv_values(stream=StringIO(raw.decode("utf-8-sig")), interpolate=False)
+    except FileNotFoundError:
+        values = {}
+    except (OSError, UnicodeError, JSONInputError):
+        raise GatewayError("Cannot read Gateway .env") from None
+    return {
+        name: os.environ.get(name, values.get(name) or "")
+        for name in names
+        if name in os.environ or name in values
+    }
 
 
 @dataclass(frozen=True)
@@ -45,14 +75,13 @@ class GatewaySettings:
 
     def verify_route(self, *, transfer: bool = False) -> None:
         """Recheck client settings. The external operator controls upstream identity."""
-        env = os.environ
+        env = gateway_environment()
         if (
             self.openai
             or not self.supervised
             or self.base_url != URL
             or self.model != MODEL
             or self.response_format != "json_schema"
-            or not re.fullmatch("[a-f0-9]{64}", self.api_key)
             or env.get("AI_API_KEY") != self.api_key
             or env.get("AI_BASE_URL") != self.base_url
             or env.get("AI_MODEL") != self.model

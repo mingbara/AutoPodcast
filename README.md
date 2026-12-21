@@ -25,7 +25,7 @@ podcast-ai summary run-reduce --help
 
 Pass `--provider` or export `SUMMARY_PROVIDER` for these three commands. Codex requires explicit `--model`, `--effort`, `--included-only` and interactive approval. Codex reduce also requires `--export-dir`. Existing commands keep their behavior.
 
-See [CLIProxyAPI setup](#local-cliproxyapi) for device login and [Gateway settings](.env.example) for backend environment variables. The CLI never loads a local dotenv file.
+See [CLIProxyAPI setup](#local-cliproxyapi) for device login and [Gateway settings](.env.example) for backend environment variables. Gateway commands can also read a private `.env` in the working directory.
 
 ### Try the offline Gateway preview
 
@@ -40,16 +40,13 @@ Open the printed private URL. Choose **分段測試** and select **Gateway（離
 
 ### Local CLIProxyAPI
 
-CLIProxyAPI runs in a separate project. AutoPodcast never starts Docker, manages an account or reads OAuth files. For the local setup, check out the standalone `ai_gateway` project beside this repository. The following commands assume its launcher is available at `../ai_gateway/gateway`. An operator can also provide the client key privately without installing the launcher here.
+Start the independent CLIProxyAPI service from its own repository. With the existing private config.yaml and auth directory, only this command is needed from the AutoPodcast checkout:
 
 ```sh
-../ai_gateway/gateway up
-# First login only, skip if the account is already set up
-../ai_gateway/gateway login
-../ai_gateway/gateway check
+(cd ../ai_gateway && docker compose up -d)
 ```
 
-Use your own browser for device login. Check for 401/401/200 and a nonempty model list. Use `../ai_gateway/gateway down` to stop the service for **all** clients. Keep configuration and account state in the service project. For a legacy installation, stop clients and the old Compose project first. Move the complete private `.cliproxyapi` directory to the new project before initialization, never over existing state. Validate it with `../ai_gateway/gateway validate`. Do not copy it into client repositories.
+For a new account follow that project’s first setup and device login instructions once. Use `docker compose ps` or `docker compose down` from that directory to inspect or stop the shared service. AutoPodcast uses HTTP only and needs no access to the service checkout or OAuth files.
 
 ### Use CLIProxyAPI for summaries
 
@@ -59,15 +56,18 @@ For an English source saying `Rain starts at noon.`, a Gateway reply can include
 
 From the project root in the development shell, complete [local setup](#local-cliproxyapi) and confirm the pinned v8.1.31 service is running. Use a trusted machine. Verify the [upstream controls](dev_docs/PRIVATE_DEPLOYMENT.md#external-ai-gateway), account, data policy and included usage before sending. The [synthetic results](dev_docs/VERIFICATION.md#cliproxyapi-synthetic-results) apply only to the tested account and time windows.
 
-Use a private shell with tracing disabled. Capture only the Gateway client key. Do not print it, put it in frontend settings or commit it. Stop on any error. If the operator already provided AI_API_KEY, skip the key capture line. The supervised route still requires the pinned endpoint, model and JSON Schema.
+For first setup run `uv sync --locked --inexact --extra gateway`. Create a private `.env` in the AutoPodcast root with permissions 0600. Keep any existing file. Set the same client key as the service's `access.api-keys` entry.
+
+```dotenv
+AI_BASE_URL=http://127.0.0.1:8317/v1
+AI_API_KEY=
+AI_MODEL=gpt-6-luna
+ALLOW_CLOUD_EXPORT=true
+```
+
+The blank key is a placeholder. Normal printable bearer keys work without a fixed length or hex format. Cloud export defaults to false. Set it to true only for supervised operation. Approval is still required before a transfer. Leave paid access and retries disabled. Only Gateway client settings are read from the current directory, without expansion. Process variables take precedence, including empty values. Unset stale exports such as `AI_CLIPROXY_DIR`. Provider selection and the direct OpenAI credential stay process-only. Never put OAuth state in this file.
 
 ```sh
-uv sync --locked --inexact --extra gateway
-unset AI_CLIPROXY_DIR
-export AI_BASE_URL=http://127.0.0.1:8317/v1
-export AI_MODEL=gpt-6-luna AI_RESPONSE_FORMAT=json_schema
-export ALLOW_PAID_API=false AI_MAX_RETRIES=0
-AI_API_KEY="$(../ai_gateway/gateway client-key)" && export AI_API_KEY
 .venv/bin/podcast-ai gateway status
 .venv/bin/podcast-ai gateway models
 ```
@@ -84,7 +84,7 @@ For React, use Node 24.20.0 and npm 11.19.0 to build the current bundle and open
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix apps/web run build
 mkdir -p -m 700 ./data/imports
-ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai episode preview --gateway --import-dir ./data/imports --port 0
+.venv/bin/podcast-ai episode preview --gateway --import-dir ./data/imports --port 0
 ```
 
 Open a transcribed import and select the model under **摘要與筆記**. Preview the request, check the destination and scope, then confirm once. By default each map and the final reduce require separate approvals. Add `--codex` only to offer the existing Codex CLI alongside Gateway. The native preview cannot enable Gateway. Opening the page never sends a transcript.
@@ -117,7 +117,7 @@ For a prepared CLI workspace, choose the eligible stage. Replace `run-direct` wi
 ALLOW_CLOUD_EXPORT=true .venv/bin/podcast-ai summary run-direct --provider gateway --workspace ./data/example
 ```
 
-**Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. Before a key, account or deployment change, stop all clients and verify the new route with the operator. Restart the preview with fresh settings. AutoPodcast cannot observe upstream OAuth changes. To disable, stop the preview, unset `AI_API_KEY` and `ALLOW_CLOUD_EXPORT`, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
+**Upgrade and rollback.** Rebuild React before packaging or restarting. Old settings alone cannot enable a live route. No workspace or receipt conversion is required. Before a key, account or deployment change, stop all clients and verify the new route with the operator. Restart the preview with fresh settings. AutoPodcast cannot observe upstream OAuth changes. To disable, stop the preview, disable `ALLOW_CLOUD_EXPORT` in the file and process, omit `--gateway` and explicitly select `manual` or the existing supervised `codex` path. Preserve all receipts and retained replies. Check `episode status` and resolve unknown delivery before another request. Never delete a pending attempt to retry.
 
 ### Direct OpenAI API (experimental, paid CLI)
 
@@ -619,7 +619,7 @@ The transcript is not modified. Use a trusted, private existing output directory
 
 ## Configuration and safety
 
-`.env.example` documents proposed settings only; the application does not load them or implement authorization. Do not treat it as an operational security control. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
+Only the Gateway settings in `.env.example` can be loaded from a local file. Configuration never grants transfer consent. Keep real data, secrets, model weights and exports out of Git. No Codex login, API key, PostgreSQL, Redis, frontend, Docker or GPU is required for the default checks. Codex automation must remain disabled until the spec's consent, billing and account eligibility checks are implemented and verified.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
 

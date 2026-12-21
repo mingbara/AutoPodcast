@@ -27,10 +27,10 @@ gateway_app = typer.Typer(no_args_is_help=True, help="Inspect the external Gatew
 
 def _settings(model: str | None = None) -> "GatewaySettings":
     try:
-        from autopodcast.providers.gateway import URL, GatewaySettings
+        from autopodcast.providers.gateway import URL, GatewaySettings, gateway_environment
     except ModuleNotFoundError:
         raise ProviderError("Install the gateway extra to validate settings") from None
-    env = os.environ
+    env = gateway_environment()
     if env.get("AI_CLIPROXY_DIR"):
         raise ProviderError("Unset obsolete AI_CLIPROXY_DIR and configure the external Gateway")
     url = env.get("AI_BASE_URL", "")
@@ -139,8 +139,6 @@ def _confirm(approval: "GatewayApproval") -> bool:
 
 def _summary_settings(model: str | None = None) -> "GatewaySettings":
     settings = _settings(model)
-    if os.getenv("ALLOW_CLOUD_EXPORT") != "true":
-        raise ProviderError("Gateway summary requires ALLOW_CLOUD_EXPORT=true")
     settings.verify_route(transfer=True)
     return settings
 
