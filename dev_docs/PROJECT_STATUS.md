@@ -36,6 +36,7 @@ This is the current handoff snapshot, not a substitute for the [specification](P
 
 ## Verification snapshot
 
+- **G8 English 15-minute rehearsal.** The offline two-Map simulation and Reduce passed on the private excerpt with both boundary citations and 10/10 Markdown links verified. After the sandbox rejected temporary workspace ancestry in 61 tests, the Nix environment passed all 121 selected offline Gateway tests (601 deselected). Live summary and translation quality for this excerpt await authorization. No runtime changes.
 - **G8 [real excerpts](VERIFICATION.md#g8-real-excerpt-results).** Two individually approved 60-second samples passed the Direct evidence checks on 2026-12-21. The test prompt required all three segments per sample. All six originals, translations and timestamp references were present, and all 55 Markdown links resolved. The two receipts reported 6,973 tokens and no monetary amounts. Account billing remains unverified for this window.
 - Offline revalidation located a historical English task outside the import inbox. One of 25 maps was validated, with 28 correct citation ranges and one matching untranslated excerpt. A separate 12-map Chinese task had 34 matching map excerpts and nine matching final quotes. Neither historical task was changed. The Gateway suite passed 73 offline tests with four live cases deselected. The Nix shell restored Python 3.12.13 and loaded sherpa-onnx 1.13.8. No application or UI changes. Full code and browser gates were not repeated for this evidence-only update.
 

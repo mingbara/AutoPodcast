@@ -112,6 +112,10 @@ On 2026-12-21 around 00:11–00:14 in Brisbane, two independently authorized Dir
 
 Both receipts matched their approved request digests and model. All six segment IDs and time ranges matched the local source. Each quote was checked inside the Markdown quote section alongside its separate AI translation. Both summaries declared zh-TW and used Traditional Chinese characters. These checks cover the two excerpts only. They do not measure default quote frequency, translation accuracy, English terminology accuracy or playback alignment. Do not resend these samples without fresh permission. Keep the transcripts, results and notes private.
 
+#### G8 English 15-minute excerpt
+
+On 2026-12-21 a private offline rehearsal used 45 contiguous 20-second English segments with the original time offsets, test IDs and no speaker metadata or audio. The standard task preparation split them into 23 and 22 segments. A mock transport selected the last segment of the first chunk and the first of the second. Both Maps and Reduce validated. The two original texts and time ranges matched the source, and all ten Markdown links resolved to the two anchors. Summary and translation strings were placeholders. This checks citation handling across the boundary only. Live quality requires separate consent for both Maps and Reduce.
+
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
