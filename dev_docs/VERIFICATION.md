@@ -30,6 +30,10 @@ Keep Python test modules in `tests/unit/` and `tests/integration/`. Share genera
 | G6 | Record CLIProxyAPI using the matrix below. Missing authorization or infrastructure blocks that live case. |
 | G7 | Rehearse clean install, upgrade and rollback. Check old settings, artifacts and pending attempts. Recommend only verified combinations. |
 | G8 | Check [multilingual episode quality](#g8-multilingual-episode-quality) separately for stored evidence, offline regressions and authorized real episodes. |
+| G9 | [Reuse translations](#g9-translation-reuse) for matching verified selections in Reduce. |
+| G10 | [Separate estimates from receipts](#g10-reference-estimate) and verify the browser and CLI. |
+| G11 | [Paid API boundary](#g11-paid-api-boundary) with independent synthetic qualification before workspace activation. |
+| G12 | Check packaged installs, rollback, browser flows, offline tests, private data exclusions and the intended merge base. Keep blocked live gates explicit. |
 
 For G6, obtain explicit permission for the synthetic fixture, destination, upstream model and each request. Check [deployment controls](PRIVATE_DEPLOYMENT.md#external-ai-gateway) first. Use the live flags and socket opt-in above. Never run against a private installation in routine CI. Do not trigger quota or billing failures on a real account.
 

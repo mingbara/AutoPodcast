@@ -8,6 +8,13 @@ A local-first podcast intelligence system. An experimental Linux CLI can ingest 
 
 ## Select a summary provider
 
+| Workflow | Entry point | Consent and billing |
+|---|---|---|
+| [CLIProxyAPI](#use-cliproxyapi-for-summaries) | React Gateway or `gateway run-episode` | Verify included usage. Approve each step or opt into one episode run. |
+| [Codex CLI](#run-the-next-supervised-summary-step) | Supervised CLI or React Codex | Confirm each step and included usage. |
+| [Manual exchange](#local-manual-summaries) | `summary run-*` with `--provider manual` | Creates files locally. You control any subsequent transfer. |
+| [Direct OpenAI](#direct-openai-api-experimental-paid-cli) | `gateway run-openai` | Preview only. Paid qualification is separate. |
+
 For a prepared single-chunk workspace, create a private package locally with the first command. For longer episodes use `run-map` once per pending chunk, import each reply, then use `run-reduce`. The planner refuses a mismatched stage.
 
 ```sh
@@ -52,7 +59,7 @@ The [wrapper](infrastructure/cliproxy.py) stores the random client key and dedic
 
 ### Use CLIProxyAPI for summaries
 
-**Multilingual quotes.** The browser requests Traditional Chinese summaries even when the recording is in English. Gateway Direct, Map and Reduce select whole segments. AutoPodcast copies each selected segment from the verified local transcript and displays any translation separately under **AI 翻譯** in the previews, reader and Markdown note. Translation accuracy and relevance still need human judgment. Publishing a summary alone can now disclose the full text of selected segments. Check it before sharing.
+**Multilingual quotes.** The browser requests Traditional Chinese summaries even when the recording is in English. Gateway Direct, Map and Reduce select whole segments. AutoPodcast copies each selected segment from the verified local transcript and displays any translation separately under **AI 翻譯** in the previews, reader and Markdown note. When Reduce selects the same complete segment, a unique validated Map translation is reused. Translation accuracy and relevance still need human judgment. Publishing a summary alone can now disclose the full text of selected segments. Check it before sharing.
 
 For an English source saying `Rain starts at noon.`, a Gateway reply can include `"quotes": [{"segment_ids":["segment-1"],"translation":"中午開始下雨。"}]`. Use `null` for no translation. The local result adds `"quote":"Rain starts at noon."`. No extra translation request is sent. Restart an existing preview server to pick up the new request format. Existing validated results are reused.
 

@@ -24,7 +24,7 @@ Codex CLI 在本機執行仍使用雲端推理。ChatGPT 訂閱與 API 分開計
 
 本節的雲端授權只涵蓋指定摘要請求。§3 的私人儲存發布必須另行授權。
 
-禁止逆向 API、提取 session token、繞過額度、自動購買 credits 或自動切換付費 API。預設 `ALLOW_PAID_API=false`、`ALLOW_CLOUD_EXPORT=false`；方案 G 每次請求均需獨立確認，整集與 RSS 持久授權延後。未授權則等待，不傳送資料。額度不足保留 checkpoint，等待恢復。服務不可用時提供人工交接，不靜默切換。
+禁止逆向 API、提取 session token、繞過額度、自動購買 credits 或自動切換付費 API。預設 `ALLOW_PAID_API=false`、`ALLOW_CLOUD_EXPORT=false`；預設逐筆確認，D5 允許使用者透過 CLI 或 React 為 CLIProxyAPI 明確選擇一次性單集授權，RSS 持久授權延後。未授權則等待，不傳送資料。額度不足保留 checkpoint，等待恢復。服務不可用時提供人工交接，不靜默切換。
 
 G11 額外提供[實驗性直連 CLI](AI_GATEWAY.md#g11-openai-api)。只允許明確開啟付費和雲端傳輸、確認服務端硬上限、設定任務預算並逐筆核准的 OpenAI API 請求。未完成付費實測。預設關閉，其他流程不自動轉用。
 
