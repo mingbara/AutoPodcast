@@ -1,0 +1,25 @@
+[download]
+max_download_mb = 250
+max_storage_mb = 64
+timeout_seconds = 60
+max_retries = 3
+
+[datasets.ascend]
+repository = "CAiRE/ASCEND"
+license = "CC-BY-SA-4.0"
+license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
+attribution = "Holy Lovenia et al., ASCEND (LREC 2022), https://aclanthology.org/2022.lrec-1.788/"
+provenance = "Human-annotated ASCEND transcription field, preserved verbatim."
+
+[datasets.ascend.selection]
+split = "test"
+min_duration = 5
+max_duration = 15
+counts = { mixed = 20, zh = 5, en = 5 }
+
+[datasets.cs-dialogue]
+repository = "BAAI/CS-Dialogue"
+license = "CC-BY-NC-SA-4.0"
+license_url = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+attribution = "Jiaming Zhou et al., CS-Dialogue (2025), https://arxiv.org/abs/2502.18913"
+provenance = "Character-level manual transcription, with short-form utterance indexes."

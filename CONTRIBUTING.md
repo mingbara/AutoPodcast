@@ -1,6 +1,6 @@
 # Contributing to AutoPodcast
 
-This guide applies to every contributor, including coding agents. The [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) defines behavior and safety constraints. The [development strategy](dev_docs/DEVELOPMENT.md) defines how we build it; the [verification plan](dev_docs/VERIFICATION.md) defines what counts as evidence. Where the spec's overview and roadmap differ on timing, use the detailed roadmap (§17): local-file CLI first, RSS automation next, web UI after that.
+This guide applies to every contributor, including coding agents. The [product specification](dev_docs/Podcast-Intelligence-Project-v2.md) defines behavior and safety constraints. The [development strategy](dev_docs/DEVELOPMENT.md) defines how we build it; the [verification plan](dev_docs/VERIFICATION.md) defines what counts as evidence. Where the spec's overview and roadmap differ on timing, use the detailed roadmap (§17). The local [React migration](dev_docs/DEVELOPMENT.md#react-migration) can precede RSS and formal private deployment; it does not change the formal phase exit gates.
 
 For current progress, verification and next steps, read [project status](dev_docs/PROJECT_STATUS.md). See [README.md](README.md) for setup.
 

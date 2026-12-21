@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17172a">
+  <title>AutoPodcast · 聆聽筆記</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="34" height="34" rx="11"/>
+          <path d="M10 18h3l2.5-6 4 13 2.5-7h4"/>
+        </svg>
+        <span>AutoPodcast</span>
+      </div>
+      <span class="mode"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg><span id="mode-label">本機唯讀</span></span>
+    </div>
+  </header>
+  <main class="frame">
+    <nav class="library" aria-label="單集列表">
+      <span class="library-label">單集</span>
+      <div id="episodes" class="episode-list"></div>
+    </nav>
+    <section id="upload-panel" class="upload-panel" aria-labelledby="upload-heading" hidden>
+      <h2 id="upload-heading">匯入音檔</h2>
+      <p class="hint" id="upload-hint">音檔只存到這台電腦，不會自動轉錄或上傳到雲端。</p>
+      <form id="upload-form" method="post" action="import">
+        <div class="upload-field">
+          <label for="upload-file">Podcast 音檔</label>
+          <input id="upload-file" name="audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-describedby="upload-hint" required>
+        </div>
+        <div class="upload-field">
+          <label for="upload-title">單集名稱（選填）</label>
+          <input id="upload-title" name="title" type="text" maxlength="120" autocomplete="off">
+        </div>
+        <button id="upload-submit" type="submit">匯入本機</button>
+      </form>
+      <p id="upload-status" class="status" role="status"></p>
+      <div id="upload-receipt" class="upload-receipt" hidden>
+        <p>待轉錄工作區：<code id="upload-workspace"></code></p>
+        <p id="upload-next" class="hint">這集已加入下方的本機轉錄清單。點「開始轉錄」即可處理。</p>
+        <p id="upload-moved" class="hint" hidden>工作區已保存到原來的匯入目錄，但該目錄的位置已變更或無法確認。請在原來的目錄中找這個工作區，不必重新匯入。</p>
+      </div>
+    </section>
+    <section id="jobs-panel" class="upload-panel" aria-labelledby="jobs-heading" hidden>
+      <div class="jobs-header">
+        <h2 id="jobs-heading">本機轉錄</h2>
+        <button type="button" id="jobs-refresh" class="job-button">重新整理</button>
+      </div>
+      <p id="jobs-hint" class="hint">每次轉錄一集。不會呼叫 Codex 或傳送逐字稿。</p>
+      <p id="jobs-status" class="status" role="status"></p>
+      <div id="jobs-find" class="upload-field" hidden>
+        <label for="jobs-name">找其他工作區</label>
+        <input id="jobs-name" type="text" maxlength="71" placeholder="import-…" autocomplete="off">
+        <button id="jobs-select" type="button" class="job-button">顯示工作區</button>
+      </div>
+      <div id="jobs-list" class="jobs-list"></div>
+      <div id="jobs-transcript" class="jobs-transcript" hidden>
+        <div class="jobs-header"><h3>逐字稿原文</h3><button id="jobs-hide" type="button" class="job-button">收起逐字稿</button></div>
+        <div id="jobs-subtitles" class="job-controls"></div>
+        <pre id="jobs-text" tabindex="0" aria-label="逐字稿原文"></pre>
+      </div>
+    </section>
+    <section id="summary-actions" class="upload-panel" aria-labelledby="summary-actions-heading" hidden>
+      <div class="jobs-header">
+        <h2 id="summary-actions-heading" tabindex="-1">摘要與筆記</h2>
+        <button id="summary-refresh" type="button" class="job-button">更新摘要狀態</button>
+      </div>
+      <p id="summary-actions-status" class="status" role="status"></p>
+      <p id="summary-send-notice" class="status" role="status"></p>
+      <form id="summary-request-options" hidden>
+        <div class="upload-field"><label for="summary-model">Codex 模型</label>
+          <input id="summary-model" name="model" placeholder="例如 gpt-6-luna" maxlength="100" required>
+        </div>
+        <div class="upload-field"><label for="summary-effort">推理強度</label>
+          <select id="summary-effort" name="effort" required>
+            <option value="">請選取</option><option value="low">low</option><option value="medium">medium</option>
+            <option value="high">high</option><option value="xhigh">xhigh</option>
+          </select>
+        </div>
+        <button type="submit" class="job-button">預覽要送出的內容</button>
+      </form>
+      <div id="summary-consent" class="upload-receipt" hidden>
+        <p id="summary-scope"></p>
+        <p class="hint">Codex 可存取整個可寫入的 Codex home，網路未限制目的地，也可能自行重新連線。應用程式無法確認帳戶費用。</p>
+        <label class="billing-check"><input id="summary-billing" type="checkbox">我確認額外 credits 為 0、auto-reload 已關閉，只使用訂閱內含額度。</label>
+        <button id="summary-send" type="button" class="job-button" disabled>確認並送出這一次</button>
+      </div>
+      <section id="summary-recovery" class="upload-receipt" aria-labelledby="summary-recovery-heading" hidden>
+        <h3 id="summary-recovery-heading">離線復原摘要</h3>
+        <p id="recovery-status" role="status"></p>
+        <div id="recovery-source" class="job-controls" hidden>
+          <a id="recovery-download" class="job-button" download>下載原始回覆</a>
+          <button id="recovery-edit" class="job-button" type="button">開啟修正副本</button>
+        </div>
+        <div id="recovery-editor" hidden>
+          <label for="recovery-json">修正後的 JSON</label>
+          <textarea id="recovery-json" rows="12" spellcheck="false" aria-describedby="recovery-hint"></textarea>
+          <p id="recovery-hint" class="hint">可在這裡修改，或選取修正後的 JSON 檔。匯入只在本機驗證，不會改寫原始回覆或聯絡摘要服務。</p>
+          <div class="job-controls">
+            <label for="recovery-file">載入 JSON 檔</label>
+            <input id="recovery-file" type="file" accept="application/json,.json">
+            <button id="recovery-import" class="job-button" type="button">驗證並匯入</button>
+          </div>
+        </div>
+      </section>
+      <details id="recovery-previous" class="upload-receipt" hidden>
+        <summary>上一個步驟的修正副本</summary>
+        <p class="hint">這份副本只能複製，不會匯入到目前的步驟。</p>
+        <label for="recovery-previous-json" class="sr-only">上一個步驟的 JSON</label>
+        <textarea id="recovery-previous-json" rows="6" readonly spellcheck="false"></textarea>
+      </details>
+      <div id="summary-complete" class="job-controls" hidden>
+        <button id="summary-open" type="button" class="job-button">查看摘要</button>
+        <a id="summary-note" class="job-button" download="Podcast.md">下載 Obsidian 筆記</a>
+      </div>
+      <section id="summary-usage" class="upload-receipt" aria-labelledby="summary-usage-heading" hidden>
+        <h3 id="summary-usage-heading">最近一筆 Codex 用量</h3>
+        <p id="summary-usage-meta" class="hint"></p>
+        <p id="summary-usage-counts" role="status"></p>
+      </section>
+    </section>
+    <section class="studio" aria-labelledby="title">
+      <div class="studio-copy">
+        <p class="show" id="show">聆聽筆記</p>
+        <h1 id="title">聆聽筆記</h1>
+        <p id="episode-meta" class="meta"></p>
+      </div>
+      <svg class="art" viewBox="0 0 360 203" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="ribbon" x1="34" y1="140" x2="327" y2="64" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#a89aff"/><stop offset=".57" stop-color="#e6b5ff"/><stop offset="1" stop-color="#ffc2a2"/>
+          </linearGradient>
+        </defs>
+        <circle class="art-orbit" cx="190" cy="103" r="89"/><circle class="art-orbit inner" cx="190" cy="103" r="67"/>
+        <circle class="art-orbit inner" cx="190" cy="103" r="45"/>
+        <path class="art-grid" d="M28 103h304M190 10v186"/>
+        <g stroke="url(#ribbon)" stroke-width="1.5" stroke-linecap="round">
+          <path opacity=".23" d="M27 125C61 111 79 164 115 147s46-98 76-91 47 86 74 69 30-71 67-74"/>
+          <path opacity=".41" d="M27 120C61 110 81 153 116 141s47-89 76-82 47 76 73 60 32-63 67-66"/>
+          <path opacity=".63" d="M27 114C62 109 81 144 116 133s48-78 76-71 48 65 74 51 31-55 66-58"/>
+          <path d="M27 108C63 106 81 134 116 124s49-65 76-57 50 53 75 39 31-47 65-48"/>
+          <path opacity=".64" d="M27 102C64 103 82 124 117 116s48-53 76-44 50 41 75 27 31-39 64-39"/>
+          <path opacity=".38" d="M27 96C64 101 83 115 118 110s49-41 76-33 50 29 74 16 32-32 64-31"/>
+          <path opacity=".2" d="M27 90C64 98 83 106 118 103s50-29 77-22 50 17 74 7 32-26 63-24"/>
+        </g>
+        <circle cx="116" cy="124" r="3" fill="#b9a8ff"/><circle cx="267" cy="106" r="3" fill="#ffc2a2"/>
+        <path class="art-grid" d="M30 170h12m-6-6v12m281-18h12m-6-6v12M45 54h12m-6-6v12"/>
+      </svg>
+      <div class="transport" aria-label="單集播放器" role="group">
+        <audio id="player" preload="metadata" hidden></audio>
+        <button id="play-toggle" type="button" class="play-toggle" aria-label="播放" disabled>
+          <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5 19 12 8 18.5z"/></svg>
+          <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg>
+        </button>
+        <div class="transport-track">
+          <label class="sr-only" for="seek">播放位置</label>
+          <input id="seek" type="range" min="0" max="0" value="0" step="0.1" disabled>
+          <div class="timecode" aria-hidden="true"><span id="elapsed">00:00</span><span id="duration">--:--</span></div>
+        </div>
+        <div class="volume-controls">
+          <button id="mute-toggle" type="button" class="mute-toggle" aria-label="靜音" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9v6h4l4 3V6L8 9H4z"/><path class="volume-wave" d="M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/><path class="volume-slash" d="m16 10 4 4m0-4-4 4"/></svg>
+          </button>
+          <label class="sr-only" for="volume">音量</label>
+          <input id="volume" type="range" min="0" max="100" value="100" step="5" disabled>
+        </div>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+    <div class="reading">
+      <section class="summary" aria-labelledby="summary-title">
+        <header class="reading-header">
+          <div class="summary-heading-row">
+            <h2 id="summary-title">整集摘要</h2>
+            <label class="summary-switch">
+              <input id="summary-timestamps" type="checkbox" role="switch" class="sr-only">
+              <span class="switch-track" aria-hidden="true"></span>
+              顯示摘要時間點
+            </label>
+          </div>
+          <p id="summary-timestamps-hint" class="hint">點一下時間，就能回到原文和音訊。</p>
+        </header>
+        <div id="sections" class="section-list"></div>
+      </section>
+      <section class="transcript" aria-labelledby="transcript-title">
+        <header class="reading-header">
+          <h2 id="transcript-title">原始逐字稿</h2>
+          <p class="hint">時間標示轉錄區間，不是逐字時間。</p>
+        </header>
+        <div id="segments" class="segments" tabindex="0" role="region" aria-label="逐字段落"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

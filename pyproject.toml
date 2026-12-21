@@ -13,13 +13,31 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+gateway = ["httpx2>=2.0.0,<3"]
 asr = ["faster-whisper>=1.1,<2"]
+sherpa = [
+    "numpy>=2,<3",
+    "sherpa-onnx==1.13.8; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+test-data = ["pyarrow>=19,<27"]
 
 [project.scripts]
 podcast-ai = "autopodcast.cli:main"
 
 [dependency-groups]
+database = [
+    "sqlalchemy>=2.0,<2.1",
+    "alembic>=1.14,<2",
+    "fastapi>=0.168.0",
+    "httpx2>=2.0.0",
+    "uvicorn>=0.56.0",
+]
+services = [
+    {include-group = "database"},
+    "psycopg[binary]>=3.2,<4",
+]
 dev = [
+    {include-group = "database"},
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",
     "pytest-socket>=0.7,<1",
@@ -27,9 +45,15 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/autopodcast"]
+packages = ["apps/backend/autopodcast"]
+artifacts = [
+    "/apps/backend/autopodcast/react_assets/index.html",
+    "/apps/backend/autopodcast/react_assets/assets/index.js",
+    "/apps/backend/autopodcast/react_assets/assets/index.css",
+]
 
 [tool.ruff]
+src = ["apps/backend"]
 target-version = "py312"
 line-length = 100
 
@@ -40,9 +64,19 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.pyright]
+include = ["apps/backend", "tests"]
+pythonVersion = "3.12"
+extraPaths = ["apps/backend"]
+
+[[tool.pyright.executionEnvironments]]
+root = "tests/e2e"
+extraPaths = ["apps/backend", "tests/integration"]
+
 [tool.mypy]
+mypy_path = "apps/backend"
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["apps/backend", "tests"]
 strict = true
 
 [tool.pytest.ini_options]
@@ -52,4 +86,5 @@ markers = [
     "live: explicitly authorized external provider tests",
     "benchmark: real ASR and resilience benchmarks",
     "services: tests requiring disposable external services",
+    "dataset: local real audio fixture tests",
 ]

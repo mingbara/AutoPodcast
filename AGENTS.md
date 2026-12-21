@@ -19,3 +19,24 @@ Follow these steps for every task involving code changes.
 9. Report the changes, independent review findings and their resolution, actual test results, and commit hash.
 
 After `nix develop` and `uv sync --locked`, use `make check` to run the full default offline gate. CI uses the same entry point. Follow project-specific testing and validation rules. Never skip required checks, bypass Git hooks, or fabricate results. Do not commit for read-only, research, or planning tasks.
+
+## Summary providers
+
+For provider changes read [ADR-003](dev_docs/AI_GATEWAY.md) and the [Gateway acceptance criteria](dev_docs/VERIFICATION.md#gateway-acceptance). Keep the default suite offline. Preserve supervised Codex and manual exchange. Test Gateway requests with an injected transport until a specific live check is authorized. Never treat provider configuration as consent to transmit, incur charges or publish artifacts.
+
+## UI/UX Development Rules
+
+Before starting any UI/UX design, frontend implementation, component development, frontend refactoring, or UI review, read all three local skills and follow the guidance that applies to the task.
+
+- `.agents/skills/react-daisyui-ui-ux/SKILL.md`
+- `.agents/skills/frontend-design/SKILL.md`
+- `.agents/skills/ui-ux-pro-max/SKILL.md`
+
+The local preview frontend in `apps/web/` uses React, TypeScript and Vite. Follow these standards when working on it.
+
+- Prefer semantic HTML and daisyUI components.
+- Use Tailwind CSS for layout and customization.
+- Introduce Base UI only when complex interaction requirements justify it.
+- Avoid unnecessary dependencies and abstractions.
+
+Apply the skills' accessibility, responsive design, testing, and definition of done requirements to both the React UI and the existing native JavaScript preview. Do not add React tooling to the native preview merely to satisfy these rules.

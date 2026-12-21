@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "repository": "CAiRE/ASCEND",
+  "revision": "737e9800ae31be9932ba8464c80366559bd28424",
+  "license": "CC-BY-SA-4.0",
+  "selection": {
+    "split": "test",
+    "min_duration": 5.0,
+    "max_duration": 15.0,
+    "counts": {
+      "mixed": 20,
+      "zh": 5,
+      "en": 5
+    }
+  },
+  "samples": [
+    {
+      "source_id": "00039",
+      "language": "en",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 0,
+      "row": 39,
+      "audio_sha256": "5d634417f2937b921f50995602ee30347118a0a41db5cd2bbe55518ec1831d82",
+      "transcript_sha256": "9ade9bf0dd1700bb3f50fa868a1d19fecb18df71405cabc9de5ce96d38956ab7"
+    },
+    {
+      "source_id": "00047",
+      "language": "en",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 0,
+      "row": 47,
+      "audio_sha256": "b06d143e1e083fb4d29c864441fe4723923ce398f86b17221fda4cd2586bd248",
+      "transcript_sha256": "723b172cc2e1ff73be59368d7b2818fc4b452c4b83448e5cbf06bb59b3d77ad2"
+    },
+    {
+      "source_id": "00048",
+      "language": "en",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 0,
+      "row": 48,
+      "audio_sha256": "9e865e43ea63ec7c2462345be626a8f3cdad3831b9c00f37e0a1a3c25bc51467",
+      "transcript_sha256": "5089d974d26f4a344d3bb1fd2dfa1d5ff4eab304929f9dcc2ecddf8c51d1bcb4"
+    },
+    {
+      "source_id": "00051",
+      "language": "en",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 0,
+      "row": 51,
+      "audio_sha256": "59f61b9d328040dcfd564c8dd1569535cd426c580ceb1db2bf733b1f244269d7",
+      "transcript_sha256": "4ee45c03807d6ebfe6a7f1e67e178448e8ef13e0397f91d3ae31f339b5e4588d"
+    },
+    {
+      "source_id": "00052",
+      "language": "en",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 0,
+      "row": 52,
+      "audio_sha256": "657c352473d543e3bd6888bb4f5f2e8875415db2384905d170c9adaa80cb24a4",
+      "transcript_sha256": "4c14af3bb4b47eaef880736a6bdfdd8fa8ab9e3ec9a79201d500840054b6a021"
+    },
+    {
+      "source_id": "00206",
+      "language": "zh",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 6,
+      "audio_sha256": "2fe21342c7acfd1d05dcdb4d879d75b259ea734bfe6cab221a208032c4880b3f",
+      "transcript_sha256": "c7106a9e637bf421e2a11c9a574e307d382aa2fd6236b4231484ba05c7f14032"
+    },
+    {
+      "source_id": "00208",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 8,
+      "audio_sha256": "59a344a7b14a0191d116aca9e2992cdbebfe68a6cc496fa78573d4e2278887b5",
+      "transcript_sha256": "3fef4542916d4b521f130d342830d876b3b26cd01527e09ad8aa7e7dc90e80cc"
+    },
+    {
+      "source_id": "00211",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 11,
+      "audio_sha256": "8fe6e89df1db5582908c26326fc0cd48e4ce35aff24edd25ae70fe69809f8db0",
+      "transcript_sha256": "d687f676496c863195e15ab3083c481f0ecccf514e61e8ae78dbb043c8812a41"
+    },
+    {
+      "source_id": "00228",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 28,
+      "audio_sha256": "8674d2d0903d2e751744035b8a2c3e2433059ef4a18423eca53c94552440d030",
+      "transcript_sha256": "437a6473cd889c7c241a625963ef23fb4dc3be5b03dd1ef90481bae78b396a5a"
+    },
+    {
+      "source_id": "00255",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 55,
+      "audio_sha256": "cca94c598aa9fc6731fed3d831b74d954063cf53e4fc1bf01c1a3fb049cc3ef8",
+      "transcript_sha256": "77746cdd966f72133f5b6416ea967817193402eef1af1e998662346f1ee75eb3"
+    },
+    {
+      "source_id": "00269",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 69,
+      "audio_sha256": "23e9ed8ac13738e796c27f0373433d7abb8c7cc873d2c7881dbdd5a717794738",
+      "transcript_sha256": "5ed16359cbbb3b4ef500103c3b8738849c052ca0f3c5815a1532ecb520fc2569"
+    },
+    {
+      "source_id": "00299",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 2,
+      "row": 99,
+      "audio_sha256": "50768d47bc810729cf5ed7877aaeac84ab09e102e56af0f157d203a573dda2b6",
+      "transcript_sha256": "95aa9c9827ac7fc8f7b5532148c99458a93447717dcc7d51b7d19d3d893575a9"
+    },
+    {
+      "source_id": "00304",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 4,
+      "audio_sha256": "6ceb8bdcecd14a8006447c3cabde6bc97936b028fa622ff63f371d87649b1225",
+      "transcript_sha256": "0427a5785278309d481d920c59b77c960d4f9d0d966a3e383256aa4f0643ef7d"
+    },
+    {
+      "source_id": "00311",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 11,
+      "audio_sha256": "b1688bd1164fcba99ce8bd2c5b11600c8ec948e62980c7ea8d2f19e5e734c488",
+      "transcript_sha256": "37834506f5415d589ac63d13dac12759f3357fe71f5a3bf202c15657f033d1e5"
+    },
+    {
+      "source_id": "00312",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 12,
+      "audio_sha256": "5aea2d8a2b24f3e0b692afbb81b6420c288fd1e9f605141419fd5da411f4c7e3",
+      "transcript_sha256": "3574a7ba667b245a8547976438f54572152d4534ef11bd219b6ea4f6e6931bae"
+    },
+    {
+      "source_id": "00319",
+      "language": "zh",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 19,
+      "audio_sha256": "f1d40c65d06447e5bfc09a54f07221feccff2cedb7b08460f0be580f9a922748",
+      "transcript_sha256": "8f2db6110b62179c22d90cc07bad727402979633fdcaa9ea276210ae417c4419"
+    },
+    {
+      "source_id": "00332",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 32,
+      "audio_sha256": "86cbadba60ab717a2a6db0165f02224a4620931a1c54915510293432621c707c",
+      "transcript_sha256": "7367b0a23aba965fcbd6176e079cce3e39e7153709dd403a9a3f825003000d71"
+    },
+    {
+      "source_id": "00337",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 37,
+      "audio_sha256": "ce484493a87e57a7644152f03eb356051653f28dc27318f416a1713d84a694fb",
+      "transcript_sha256": "65944c0c29768615ce7db7436f5b7ef86ac2ea19b33016cd2173dc9226b21e8f"
+    },
+    {
+      "source_id": "00342",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 42,
+      "audio_sha256": "b98a292d0612957ec10fb7ca16a030f3c14d57023bd7c87f647af00f86e12e0f",
+      "transcript_sha256": "57ccf3de5993de37e8bd122bf0fbf2329443674193defe5866b38d2c50a51cf7"
+    },
+    {
+      "source_id": "00347",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 47,
+      "audio_sha256": "2dec19f73ca2b68a45abbacc4343f39668e9e8fd7ca1b76eea16f5c99fcda859",
+      "transcript_sha256": "5ab68d270d584334e871ed755f62a1def452c1b3cea223b85a18507674ea5afe"
+    },
+    {
+      "source_id": "00352",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 52,
+      "audio_sha256": "d1daa5f7d89db94ba54b654afe7bd589e609f7bd7a4f912983e1529e24ce9fcd",
+      "transcript_sha256": "44b4847d96d0765724d917b13d4feec806acb398fea23e890e12d00d2e253400"
+    },
+    {
+      "source_id": "00359",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 59,
+      "audio_sha256": "e8da3ad15864bc615a2a16aada73acf415f76e4500e499052060be5e089a65db",
+      "transcript_sha256": "89721983ec88db0c1ac65a06b068716e9d3a7c7b2aecac977f35bfe80b7ce7ae"
+    },
+    {
+      "source_id": "00361",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 61,
+      "audio_sha256": "a800458f8691c55f019acfb696e0b8baad7201b017f26c2ee47ad93894f2d880",
+      "transcript_sha256": "52196a27c2d794ce0a4f44cd43169b280747bad8044a93b1014b1891c2b01fd3"
+    },
+    {
+      "source_id": "00362",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 62,
+      "audio_sha256": "2c9dcc7b247de430302cb324e03407de319d544ff94f86b5f412343ed58e7b0e",
+      "transcript_sha256": "0bc0ce5a5ac446083841ddb1c1971f9afc40620e0d7ef0af1fd066bc29c9d00e"
+    },
+    {
+      "source_id": "00363",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 63,
+      "audio_sha256": "d9d66c6f0dbe9e15c4ff940b08cf54fd2e1db4b968e86f09bf39b80191ef6e56",
+      "transcript_sha256": "806015ab8b1909da7a087464f56249c5f45ddecd6f9e85ae790446c9d00039fa"
+    },
+    {
+      "source_id": "00364",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 64,
+      "audio_sha256": "f56d299fac48875f8da1836c0ae847132801d2544d262bc987aed67fea5b768b",
+      "transcript_sha256": "1d9eb1fcb2d505b49f578667a8808aefbfbb1cacc6feee96ce206894a644b776"
+    },
+    {
+      "source_id": "00369",
+      "language": "mixed",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 3,
+      "row": 69,
+      "audio_sha256": "bc8f7fbf04ce8dfdf2609f98917312abc21956b9e0ef9a3be0173acceb21cd01",
+      "transcript_sha256": "5caab8a4c6f5a37cb13fc9029c1b4734dcd7a6ae6c9254d1e80e350c417c906e"
+    },
+    {
+      "source_id": "00420",
+      "language": "zh",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 4,
+      "row": 20,
+      "audio_sha256": "7364e8a3863dc5d407044c455484772284f58a3fe0476867bee0be8f49f0dc91",
+      "transcript_sha256": "128ece62bcb2bda5e5694a1d4cd136aae6278a0356b2b8a2b8d427e123278d55"
+    },
+    {
+      "source_id": "00593",
+      "language": "zh",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 5,
+      "row": 93,
+      "audio_sha256": "06a3acca8cdd39f9cb35dfa7f31afa15f8aef8d3d49f9170b3d2c26f513e4093",
+      "transcript_sha256": "4216473952e2cca7b8dba6e21dc5e8048c2e34e764e65bf042dbddc9eecfe1c4"
+    },
+    {
+      "source_id": "00669",
+      "language": "zh",
+      "shard": "main/test-00000-of-00001.parquet",
+      "group": 6,
+      "row": 69,
+      "audio_sha256": "be2649110a8509adadbcaba6038df4ff7b5a7ed27614a379e885b2b5cf2f728b",
+      "transcript_sha256": "af305438ffd950688651a37639ea9ea7a93b51dcd463ebbf594af3801e02e7a6"
+    }
+  ]
+}

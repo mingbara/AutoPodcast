@@ -11,6 +11,17 @@ build/
 dist/
 *.egg-info/
 
+# Local React build output and Node dependencies
+/apps/web/node_modules/
+/apps/backend/autopodcast/react_assets/
+# Older checkouts can still have a locally built preview here.
+/src/autopodcast/react_assets/
+
+# Local agent tooling
+/.agent/
+/.agents/
+/skills-lock.json
+
 # Local configuration and generated or sensitive data
 .env
 .env.*
@@ -19,6 +30,10 @@ dist/
 /exports/
 /models/
 /task-workspaces/
+
+# Downloaded test datasets, caches, and test outputs
+/.test-data/
+
 *.sqlite
 *.sqlite3
 *.db
@@ -28,3 +43,11 @@ dist/
 *.sqlite-shm
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Private development PostgreSQL socket
+/.postgres-dev/
+
+/publication-private/
+
+# Local CLIProxyAPI client key and OAuth credentials
+/.cliproxyapi/

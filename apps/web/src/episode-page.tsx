@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState } from "react";
+import { AudioTransport, type SeekAudio } from "./audio-transport";
+import {
+  get,
+  timestamp,
+  type Episode,
+  type Preview,
+  type Segment,
+} from "./library";
+
+import { sectionNames, claimNames } from "./section-names";
+
+async function readEpisode(
+  endpoint: string,
+  signal: AbortSignal,
+): Promise<Preview> {
+  const data = await get<Preview>(`${endpoint}/data`, signal);
+  if (data.version !== 1) throw new Error("Unexpected preview version");
+  return data;
+}
+
+export function EpisodePage({ item }: { item: Episode }) {
+  const [result, setResult] = useState<Preview | null>();
+  const { endpoint } = item;
+  useEffect(() => {
+    const controller = new AbortController();
+    void readEpisode(endpoint, controller.signal).then(
+      (value) => {
+        if (!controller.signal.aborted) setResult(value);
+      },
+      () => {
+        if (!controller.signal.aborted) setResult(null);
+      },
+    );
+    return () => controller.abort();
+  }, [endpoint]);
+  if (result === undefined)
+    return (
+      <p className="notice" role="status">
+        正在讀取單集…
+      </p>
+    );
+  return result ? (
+    <Playback data={result} endpoint={endpoint} />
+  ) : (
+    <p className="notice" role="alert">
+      暫時無法讀取已驗證摘要，請重新整理後再試。
+    </p>
+  );
+}
+
+// Same tab-scoped preference as the native preview, without storing episode data.
+const timestampPreference = "autopodcast-summary-timestamps";
+
+function Playback({ data, endpoint }: { data: Preview; endpoint: string }) {
+  const jump = useRef<SeekAudio>(null);
+  const [selected, setSelected] = useState<string>();
+  const [showTimestamps, setShowTimestamps] = useState(() => {
+    try {
+      return sessionStorage.getItem(timestampPreference) === "on";
+    } catch {
+      return false;
+    }
+  });
+
+  function changeTimestamps(visible: boolean) {
+    setShowTimestamps(visible);
+    try {
+      sessionStorage.setItem(timestampPreference, visible ? "on" : "off");
+    } catch {
+      // The switch still works for this episode when browser storage is unavailable.
+    }
+  }
+  const segments = new Map(
+    data.segments.map((segment) => [segment.id, segment]),
+  );
+
+  function seek(segment: Segment, reveal: boolean) {
+    setSelected(segment.id);
+    jump.current?.(segment.start_ms / 1000);
+    if (reveal) {
+      const row = document.getElementById(`raw-${segment.id}`);
+      row?.querySelector("button")?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  return (
+    <>
+      {data.labels.show && <p className="show">{data.labels.show}</p>}
+      <AudioTransport key={endpoint} src={`../${endpoint}/audio`} jump={jump} />
+      <div className="reading grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <section aria-labelledby="summary-heading" className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <h2 id="summary-heading">摘要</h2>
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                role="switch"
+                className="toggle toggle-primary"
+                checked={showTimestamps}
+                onChange={(event) =>
+                  changeTimestamps(event.currentTarget.checked)
+                }
+              />
+              顯示摘要時間點
+            </label>
+          </div>
+          {showTimestamps && (
+            <p className="hint">點時間會跳到對應的原音視窗，不會自動播放。</p>
+          )}
+          {data.sections.map((section) => (
+            <section className="group" key={section.id}>
+              <h3>{sectionNames.get(section.id) ?? section.id}</h3>
+              {section.entries.map((entry, index) => (
+                <article className="entry" key={index}>
+                  {entry.verification_status && (
+                    <p className="annotation">
+                      {claimNames.get(entry.verification_status) ?? "未查證"}
+                      {entry.speaker && ` · ${entry.speaker}`}
+                    </p>
+                  )}
+                  <p>{entry.text}</p>
+                  {entry.translation && (
+                    <p className="annotation">AI 翻譯 · {entry.translation}</p>
+                  )}
+                  {entry.ai_context && (
+                    <p className="annotation">AI 補充：{entry.ai_context}</p>
+                  )}
+                  {showTimestamps && (
+                    <div className="flex flex-wrap gap-2">
+                      {entry.segment_ids.map((id) => {
+                        const segment = segments.get(id);
+                        return (
+                          segment && (
+                            <TimeButton
+                              key={id}
+                              segment={segment}
+                              onClick={() => seek(segment, true)}
+                            />
+                          )
+                        );
+                      })}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </section>
+          ))}
+        </section>
+        <section aria-labelledby="transcript-heading" className="min-w-0">
+          <h2 id="transcript-heading">原始逐字稿</h2>
+          <p className="hint">時間標示是轉錄視窗，不是詞級時間。</p>
+          <ol className="segments">
+            {data.segments.map((segment) => (
+              <li
+                id={`raw-${segment.id}`}
+                key={segment.id}
+                aria-current={selected === segment.id ? "true" : undefined}
+              >
+                <TimeButton
+                  segment={segment}
+                  onClick={() => seek(segment, false)}
+                />
+                <p>{segment.raw_text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
+    </>
+  );
+}
+
+function TimeButton({
+  segment,
+  onClick,
+}: {
+  segment: Segment;
+  onClick: () => void;
+}) {
+  const time = timestamp(segment.start_ms);
+  return (
+    <button
+      className="btn btn-outline btn-primary min-h-11 tabular-nums"
+      type="button"
+      onClick={onClick}
+      aria-label={`跳到 ${time}`}
+    >
+      {time}
+    </button>
+  );
+}
