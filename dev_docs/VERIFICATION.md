@@ -114,7 +114,17 @@ Both receipts matched their approved request digests and model. All six segment 
 
 #### G8 English 15-minute excerpt
 
-On 2026-12-21 a private offline rehearsal used 45 contiguous 20-second English segments with the original time offsets, test IDs and no speaker metadata or audio. The standard task preparation split them into 23 and 22 segments. A mock transport selected the last segment of the first chunk and the first of the second. Both Maps and Reduce validated. The two original texts and time ranges matched the source, and all ten Markdown links resolved to the two anchors. Summary and translation strings were placeholders. This checks citation handling across the boundary only. Live quality requires separate consent for both Maps and Reduce.
+On 2026-12-21 a private offline rehearsal used 45 contiguous 20-second English segments with the original time offsets, test IDs and no speaker metadata or audio. The standard task preparation split them into 23 and 22 segments. A mock transport selected the last segment of the first chunk and the first of the second. Both Maps and Reduce validated. The two original texts and time ranges matched the source, and all ten Markdown links resolved to the two anchors. Summary and translation strings were placeholders. This checks citation handling across the boundary only. The subsequent live run had separate authorization.
+
+On 2026-12-21 around 10:05–10:09 Brisbane time, one D5 approval covered exactly two Maps and one Reduce on this excerpt through CLIProxyAPI v8.1.31, OpenAI Codex gpt-6-luna and JSON Schema. The private test requested a translated selection per Map and both selections in Reduce. The product still permits empty selections. All three requests validated on the first attempt. The live test took 209.60 seconds.
+
+| Step | Input tokens | Output tokens | Total tokens | Receipt duration | Matching source ranges |
+|---|---:|---:|---:|---:|---:|
+| Map 1 | 3,722 | 2,488 | 6,210 | 46.004 s | 23/23 |
+| Map 2 | 3,543 | 3,894 | 7,437 | 72.424 s | 22/22 |
+| Reduce | 10,679 | 4,541 | 15,220 | 83.109 s | 45/45 |
+
+Both zh-TW TL;DR points cited evidence from both chunks. Reduce retained both selected IDs and exact English originals. Both translations differed from their Map versions even after punctuation removal. Their digit and Latin-letter sequences were unchanged. The Markdown quote section kept the translations separate. All 236 links resolved to 45 anchors whose text and time ranges matched the source. Human review of meaning, terminology, attribution and audio alignment remains open. This excerpt does not establish full-episode performance. Receipts reported 28,867 tokens without prices. Account-side charges are unverified. Do not repeat any request under this approval.
 
 ### Plan D episode workflow
 
