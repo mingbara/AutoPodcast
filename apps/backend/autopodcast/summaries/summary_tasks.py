@@ -77,7 +77,13 @@ def _json(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
-def parse_stage_reply(raw: bytes, transcript: Transcript, gateway_reply: Path) -> Summary:
+def parse_stage_reply(
+    raw: bytes,
+    transcript: Transcript,
+    gateway_reply: Path,
+    *,
+    map_translations: dict[tuple[str, str], str] | None = None,
+) -> Summary:
     """Allow both retained legacy excerpts and ID-only selections in offline recovery."""
     try:
         return _parse(Summary, raw)
@@ -95,7 +101,13 @@ def parse_stage_reply(raw: bytes, transcript: Transcript, gateway_reply: Path) -
             raise SummaryError("Unknown or duplicate quote segment ID")
         seen.add(source)
         quotes.append(
-            Quote(quote=sources[source], segment_ids=item.segment_ids, translation=item.translation)
+            Quote(
+                quote=sources[source],
+                segment_ids=item.segment_ids,
+                translation=(map_translations or {}).get(
+                    (source, sources[source]), item.translation
+                ),
+            )
         )
     summary = Summary(**selected.model_dump(exclude={"quotes"}), quotes=quotes)
     if len(_json(summary.model_dump())) > _RESPONSE_LIMIT + 1:

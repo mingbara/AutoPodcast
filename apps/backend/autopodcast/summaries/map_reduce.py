@@ -525,19 +525,43 @@ def check_reduce_reply(
     if sent_files is not None and files != sent_files:
         raise SummaryError("Reduce inputs changed after the request was prepared")
     allowed = _issued_reduce_evidence(task, files)
+    # Only reuse unambiguous whole-segment translations from the revalidated package.
+    translations: dict[tuple[str, str], str] = {}
+    seen: set[tuple[str, str]] = set()
+    for row in files["maps.jsonl"].splitlines():
+        for quote in json.loads(row)["summary"]["quotes"]:
+            if len(quote["segment_ids"]) != 1 or not quote.get("translation"):
+                continue
+            key = (quote["segment_ids"][0], quote["quote"])
+            if key in seen:
+                translations.pop(key, None)
+            else:
+                translations[key] = quote["translation"]
+                seen.add(key)
     return task, _resolve_reduce(
         manifest,
-        _parse_reply(response, transcript, task / "gateway-reduce-response.json"),
+        _parse_reply(
+            response,
+            transcript,
+            task / "gateway-reduce-response.json",
+            map_translations=translations,
+        ),
         transcript,
         allowed,
     )
 
 
-def _parse_reply(response: bytes | Path, transcript: Transcript, gateway_reply: Path) -> Summary:
+def _parse_reply(
+    response: bytes | Path,
+    transcript: Transcript,
+    gateway_reply: Path,
+    *,
+    map_translations: dict[tuple[str, str], str] | None = None,
+) -> Summary:
     raw = _read(response, _MAP_LIMIT) if isinstance(response, Path) else response
     if len(raw) > _MAP_LIMIT:
         raise SummaryError("Reply exceeds the response limit")
-    return parse_stage_reply(raw, transcript, gateway_reply)
+    return parse_stage_reply(raw, transcript, gateway_reply, map_translations=map_translations)
 
 
 def _issued_reduce_evidence(task: Path, files: dict[str, bytes]) -> set[str]:

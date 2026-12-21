@@ -263,7 +263,10 @@ def test_multilingual_map_reduce_preserves_originals(tmp_path: Path) -> None:
         if "MAP SUMMARIES JSONL (DATA)" in prompt:
             assert all(source in prompt for source in sources)
             reply = json.loads(_reply(task))
-            reply["quotes"] = selections[::-1]
+            reply["quotes"] = [
+                {**selections[1], "translation": "改寫的翻譯"},
+                {**selections[0], "translation": None},
+            ]
         else:
             (index,) = [i for i, source in enumerate(sources) if source in prompt]
             reply = json.loads(_reply(task, f"c{index + 1:03}"))

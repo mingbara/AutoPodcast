@@ -126,6 +126,10 @@ On 2026-12-21 around 10:05–10:09 Brisbane time, one D5 approval covered exactl
 
 Both zh-TW TL;DR points cited evidence from both chunks. Reduce retained both selected IDs and exact English originals. Both translations differed from their Map versions even after punctuation removal. Their digit and Latin-letter sequences were unchanged. The Markdown quote section kept the translations separate. All 236 links resolved to 45 anchors whose text and time ranges matched the source. Human review of meaning, terminology, attribution and audio alignment remains open. This excerpt does not establish full-episode performance. Receipts reported 28,867 tokens without prices. Account-side charges are unverified. Do not repeat any request under this approval.
 
+#### G9 translation reuse
+
+Exercise reordered selections with a rewritten translation and a null translation in the multilingual Map/Reduce regression. Check both stored and exported text. Offline replay of the retained G8 English Reduce recovered both original Map translations without another request or changes to existing output.
+
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.
