@@ -71,6 +71,8 @@ export AI_CLIPROXY_DIR="$PWD/.cliproxyapi"
 
 For a prepared episode, run `.venv/bin/podcast-ai gateway progress --workspace "$WORKSPACE"` with `WORKSPACE` set to its directory. This offline JSON report needs no Gateway settings. It revalidates maps, shows the next step and estimates remaining requests including Reduce. A review step has no estimate. Token sums cover recorded Gateway receipts only. Missing counts and cost stay `null`, and unreadable history makes `gateway_usage` null.
 
+The React Gateway panel and offline progress report show a **full-episode estimate** from the transcript time span. The request count assumes a fresh start. On resume, use the separate remaining count. The [Luna reference price](https://developers.openai.com/api/docs/models/gpt-6-luna) uses standard uncached API rates. It says nothing about your subscription balance or actual charges. Recorded duration sums request times only.
+
 For React, use Node 24.20.0 and npm 11.19.0 to build the current bundle and open the printed private URL. Use an existing private imports directory or create one for new imports. Add `--model-dir` with a provisioned X-ASR directory and the `sherpa` extra to transcribe new imports.
 
 ```sh

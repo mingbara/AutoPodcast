@@ -223,6 +223,7 @@ test("episode totals keep decimal counts exact and reject malformed receipts", (
     { state: "unavailable" },
     { ...counts, total_tokens: 0 },
     { ...counts, receipts: "0" },
+    { ...counts, duration_ms: "NaN" },
     { ...counts, prompt_tokens: "-1" },
   ]) {
     assert.equal(
@@ -230,4 +231,24 @@ test("episode totals keep decimal counts exact and reject malformed receipts", (
       "unavailable",
     );
   }
+});
+
+test("only show well-formed full episode estimates", () => {
+  const input = { next: "direct", chunk: null, enabled: false };
+  const estimate = {
+    duration: "3:00:00",
+    requests: 26,
+    tokens: 346404,
+    luna_reference_usd: "0.0870708",
+  };
+  const read = (value: unknown) =>
+    readSummaryStatus({ ...input, gateway_estimate: value }).gateway_estimate;
+  assert.deepEqual(read(estimate), estimate);
+  for (const invalid of [
+    { requests: 0 },
+    { duration: "3:70:00" },
+    { tokens: -1 },
+    { luna_reference_usd: "free" },
+  ])
+    assert.equal(read({ ...estimate, ...invalid }), null);
 });

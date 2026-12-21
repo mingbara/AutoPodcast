@@ -31,7 +31,7 @@ from autopodcast.episodes.episode import (
     _read_finished_transcript,
 )
 from autopodcast.episodes.episode_labels import load_episode_labels
-from autopodcast.episodes.summary_plan import supervised_plan
+from autopodcast.episodes.summary_plan import estimate_plan, supervised_plan
 from autopodcast.exports.obsidian import _render
 from autopodcast.preview_import import ImportFailure, ImportInbox
 from autopodcast.providers.gateway_usage import ModelName, episode_usage, latest_gateway_usage
@@ -219,6 +219,9 @@ class PreviewSummaries:
             task = path / "summary-tasks" / identity.task_id
             gateway_usage = latest_gateway_usage(task)
             totals = None
+            estimate = None
+            if self._gateway:
+                estimate = estimate_plan(plan, _load_task(identity.task_id, source, path)[2])
             if gateway_usage:
                 try:
                     _, manifest, _ = _load_task(identity.task_id, source, path)
@@ -240,6 +243,7 @@ class PreviewSummaries:
             "usage": usage,
             "gateway_usage": gateway_usage,
             "gateway_totals": totals,
+            "gateway_estimate": estimate,
             "gateway_live": bool(self._gateway and self._gateway.live),
             "gateway_model": self._gateway.settings.model if self._gateway else None,
         }

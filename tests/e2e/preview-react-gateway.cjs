@@ -46,6 +46,9 @@ async function main() {
     const note=panel.getByRole("link",{name:"下載 Obsidian 筆記"});
     async function preview(expected) {
       await provider.selectOption("gateway");
+      const estimate=panel.getByRole("region",{name:"整集預估"});
+      assert.match(await estimate.innerText(),/Luna API 參考價約 US\$/);
+      assert.match(await estimate.innerText(),/不代表訂閱扣額/);
       assert.equal(await panel.getByLabel("推理強度").count(),0);
       assert.equal(await model.locator("option").last().getAttribute("value"),alias);
       await model.selectOption(alias);

@@ -232,3 +232,35 @@ def test_stream_stops_at_limit_and_closes(encoding: str, monkeypatch: pytest.Mon
 def test_ipv6_loopback_is_an_allowed_local_endpoint() -> None:
     settings = replace(SETTINGS, base_url="http://[::1]:8317/v1")
     assert str(settings.endpoint()) == "http://[::1]:8317/v1/chat/completions"
+
+
+def test_g8_full_episode_reference_price() -> None:
+    from autopodcast.providers.gateway_usage import episode_estimate
+
+    assert episode_estimate(10800000, 26) == {
+        "duration": "3:00:00",
+        "requests": 26,
+        "tokens": 346404,
+        "luna_reference_usd": "0.0870708",
+    }
+
+
+def test_estimate_uses_full_span_of_overlapping_segments() -> None:
+    from autopodcast.episodes.summary_plan import estimate_plan
+    from autopodcast.speech.transcript import Transcript, TranscriptSegment
+
+    transcript = Transcript(
+        schema_version="1.0",
+        episode_id="e",
+        transcript_id="t",
+        asr_model="test",
+        segments=[
+            TranscriptSegment(id="a", start_ms=5000, end_ms=25000, raw_text="a"),
+            TranscriptSegment(id="b", start_ms=6000, end_ms=7000, raw_text="b"),
+        ],
+    )
+    estimate = estimate_plan({"task_id": "t", "next": "direct", "total_chunks": 1}, transcript)
+    assert estimate and estimate["duration"] == "0:00:20" and estimate["requests"] == 1
+    assert (
+        estimate_plan({"task_id": "t", "next": "review_map", "total_chunks": 1}, transcript) is None
+    )

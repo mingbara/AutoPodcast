@@ -130,6 +130,10 @@ Both zh-TW TL;DR points cited evidence from both chunks. Reduce retained both se
 
 Exercise reordered selections with a rewritten translation and a null translation in the multilingual Map/Reduce regression. Check both stored and exported text. Offline replay of the retained G8 English Reduce recovered both original Map translations without another request or changes to existing output.
 
+#### G10 reference estimate
+
+Check a three-hour span against 346,404 tokens and USD 0.0870708. Include overlapping segments, blocked and completed plans, and malformed receipt duration. Exercise the panel on the injected Gateway browser fixture. Keep totals distinct from predicted usage and account charges.
+
 ### Plan D episode workflow
 
 - D1. Use `gateway progress` without credentials. Check remaining requests before and after each map and Reduce, no package creation, independent token sums, missing fields, invalid receipts and output redaction.

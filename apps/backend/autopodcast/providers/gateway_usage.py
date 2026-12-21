@@ -95,6 +95,7 @@ def episode_usage(task: Path, chunks: set[str]) -> dict[str, int | None]:
     """Sum reported fields independently. Never turn an unknown charge into zero."""
     directory = task / "gateway-usage"
     totals: dict[str, int | None] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    elapsed: int | None = 0
     count = 0
     if os.path.lexists(directory):
         if directory.is_symlink() or not directory.is_dir():
@@ -112,8 +113,28 @@ def episode_usage(task: Path, chunks: set[str]) -> dict[str, int | None]:
             ):
                 raise JSONInputError("Invalid episode receipt")
             count += 1
+            elapsed = (
+                None
+                if elapsed is None or receipt.duration_ms is None
+                else elapsed + receipt.duration_ms
+            )
             usage = receipt.tokens if receipt.state == "response_received" else None
             for key, previous in totals.items():
                 value = getattr(usage, key, None)
                 totals[key] = None if previous is None or value is None else previous + value
-    return {"receipts": count, **totals, "cost": None}
+    return {"receipts": count, **totals, "duration_ms": elapsed, "cost": None}
+
+
+def episode_estimate(duration_ms: int, requests: int) -> dict[str, int | str]:
+    """Full-episode G8 extrapolation, independent of the operator's billing route."""
+    # Standard uncached Luna price in tenths of a microdollar (2026-12-21).
+    prompt = (duration_ms * 17944 + 450000) // 900000
+    completion = (duration_ms * 10923 + 450000) // 900000
+    units = prompt + 5 * completion
+    seconds = (duration_ms + 999) // 1000
+    return {
+        "duration": f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}",
+        "requests": requests,
+        "tokens": prompt + completion,
+        "luna_reference_usd": f"{units // 10000000}.{units % 10000000:07}",
+    }

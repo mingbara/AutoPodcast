@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 
 from autopodcast.codex.codex_usage import unresolved_attempt
+from autopodcast.providers.gateway_usage import episode_estimate
+from autopodcast.speech.transcript import Transcript
 from autopodcast.storage.json_input import JSONInputError
 from autopodcast.summaries.direct import direct_eligible
 from autopodcast.summaries.map_reduce import ResumePlan, _resume_plan
@@ -47,6 +49,18 @@ def supervised_plan(
     return plan
 
 
+def estimate_plan(plan: ResumePlan, transcript: Transcript) -> dict[str, int | str] | None:
+    if plan["next"] not in ("direct", "map", "reduce") or not transcript.segments:
+        return None
+    duration = max(s.end_ms for s in transcript.segments) - min(
+        s.start_ms for s in transcript.segments
+    )
+    if duration <= 0:
+        return None
+    requests = 1 if plan["next"] == "direct" else plan["total_chunks"] + 1
+    return episode_estimate(duration, requests)
+
+
 def gateway_progress(workspace: Path) -> dict[str, object]:
     """Read the current task under its lock without preparing a request."""
     from autopodcast.episodes.episode import episode_summary_target
@@ -69,6 +83,7 @@ def gateway_progress(workspace: Path) -> dict[str, object]:
             "chunk": plan.get("chunk"),
             "validated_maps": sum(row["state"] == "validated" for row in maps),
             "total_chunks": len(maps),
+            "full_episode_estimate": estimate_plan(plan, _load_task(*target)[2]),
             "remaining_requests": remaining.get(action),
             "gateway_usage": usage,
         }

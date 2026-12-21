@@ -539,6 +539,8 @@ def test_gateway_browser_scope(tmp_path: Path, multi: bool, live: bool) -> None:
     with _server(root, None) as server:
         saved = _wait(server, route, "export")
         count = 3 if multi else 1
+        assert saved["gateway_estimate"] is None
+        assert saved["gateway_totals"].pop("duration_ms").isdigit()
         assert saved["gateway_totals"] == {
             "receipts": str(count),
             "prompt_tokens": str(9007199254740993 * count),

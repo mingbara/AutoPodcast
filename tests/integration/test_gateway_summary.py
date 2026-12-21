@@ -917,6 +917,8 @@ def test_gateway_progress_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     before = set(task.rglob("*"))
     assert progress()["remaining_requests"] == 3
+    estimate = progress()["full_episode_estimate"]
+    assert isinstance(estimate, dict) and estimate["requests"] == 3
     assert set(task.rglob("*")) == before
     for index, chunk in enumerate(("c001", "c002", None), 1):
         run_gateway_next(
@@ -928,7 +930,10 @@ def test_gateway_progress_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         status = progress()
         assert status["remaining_requests"] == 3 - index
         assert status["validated_maps"] == min(index, 2)
-        assert status["gateway_usage"] == {
+        counts = status["gateway_usage"]
+        assert isinstance(counts, dict)
+        assert isinstance(counts.pop("duration_ms"), int)
+        assert counts == {
             "receipts": index,
             "prompt_tokens": 12 * index,
             "completion_tokens": 5 * index,
@@ -936,6 +941,7 @@ def test_gateway_progress_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             "cost": None,
         }
     assert progress()["next"] == "export"
+    assert progress()["full_episode_estimate"] is None
     receipt = task / "gateway-usage" / "reduce.json"
     receipt.write_bytes(b"{}")
     assert progress()["gateway_usage"] is None

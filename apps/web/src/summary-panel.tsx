@@ -221,7 +221,11 @@ export function SummaryPanel({
                 </p>
                 <p className="hint">
                   依本機 {status.gateway_totals.receipts}{" "}
-                  筆收據統計，實際費用請查閱帳單。
+                  筆收據統計，請求累計耗時{" "}
+                  {status.gateway_totals.duration_ms === undefined
+                    ? "未知"
+                    : `${BigInt(status.gateway_totals.duration_ms).toLocaleString("zh-TW")} 毫秒`}
+                  ，實際費用請查閱帳單。
                 </p>
               </>
             )}
@@ -446,6 +450,24 @@ function SummaryRequest({
 
   return (
     <>
+      {gateway && status.gateway_estimate && (
+        <section
+          aria-label="整集預估"
+          className="grid gap-1 border-s-2 border-primary ps-3 [overflow-wrap:anywhere]"
+        >
+          <h3>整集預估 · 從頭處理</h3>
+          <p className="tabular-nums">
+            逐字稿長度 {status.gateway_estimate.duration} ·{" "}
+            {status.gateway_estimate.requests} 次請求 · 約{" "}
+            {status.gateway_estimate.tokens.toLocaleString("zh-TW")} tokens
+          </p>
+          <p className="hint">
+            GPT-6 Luna API 參考價約 US$
+            {status.gateway_estimate.luna_reference_usd}。依 15
+            分鐘英文樣本按時長推估，不代表訂閱扣額或實際帳單。
+          </p>
+        </section>
+      )}
       <form onSubmit={prepare}>
         <fieldset
           disabled={working}

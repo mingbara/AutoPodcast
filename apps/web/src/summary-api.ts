@@ -37,6 +37,7 @@ export type SummaryStatus = {
     stopping: boolean;
   };
   gateway_totals?: GatewayTotals | null;
+  gateway_estimate?: Estimate | null;
   chunk?: string | null;
   total_chunks?: number;
   validated_maps?: number;
@@ -87,9 +88,32 @@ type GatewayUsage = {
   };
 };
 
+type Estimate = {
+  duration: string;
+  requests: number;
+  tokens: number;
+  luna_reference_usd: string;
+};
+
+function readEstimate(value: unknown): Estimate | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Estimate;
+  return typeof row.duration === "string" &&
+    /^\d{1,6}:[0-5]\d:[0-5]\d$/.test(row.duration) &&
+    Number.isSafeInteger(row.requests) &&
+    row.requests > 0 &&
+    Number.isSafeInteger(row.tokens) &&
+    row.tokens >= 0 &&
+    typeof row.luna_reference_usd === "string" &&
+    /^\d{1,10}\.\d{7}$/.test(row.luna_reference_usd)
+    ? row
+    : null;
+}
+
 type GatewayTotals =
   | {
       receipts: string;
+      duration_ms?: string;
       prompt_tokens?: string;
       completion_tokens?: string;
       total_tokens?: string;
@@ -102,7 +126,12 @@ function readGatewayTotals(value: unknown): GatewayTotals | null {
   const row = value as Record<string, unknown>;
   if (typeof row.receipts !== "string" || !/^[1-9]\d{0,9}$/.test(row.receipts))
     return "unavailable";
-  for (const key of ["prompt_tokens", "completion_tokens", "total_tokens"]) {
+  for (const key of [
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "duration_ms",
+  ]) {
     const field = row[key];
     if (
       field !== undefined &&
@@ -202,6 +231,7 @@ export function readSummaryStatus(value: unknown): SummaryStatus {
     usage: readUsage(row.usage),
     gateway_usage: readGatewayUsage(row.gateway_usage),
     gateway_totals: readGatewayTotals(row.gateway_totals),
+    gateway_estimate: readEstimate(row.gateway_estimate),
   };
 }
 
